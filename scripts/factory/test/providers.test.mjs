@@ -17,6 +17,7 @@ import { comboProblem, parseRemote, products } from '../lib/hosting.mjs';
 import { loadAdapter, productRows } from '../lib/adapters.mjs';
 import { sweep } from '../lib/automations.mjs';
 import { workflowProblems } from '../lib/workflow-safety.mjs';
+import { pinActions } from '../../pipeline/lib/action-pins.mjs';
 
 const INSTALL = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 const FACTORY = path.join(INSTALL, 'bin/factory.mjs');
@@ -54,7 +55,8 @@ test('GitHub Actions: render writes the same workflow and action files, byte for
   // pin read is the shared snippet, templates/ci/shared/pin.sh). The rule gate then moved to a workflow of its own that
   // runs from the target branch's definition (rule-gate.yml, pull_request_target; the owner's ruling in round 3), and since council round 7 it reads
   // the owner's approvals with the token, then runs the gate with every credential removed from its environment (since round 9, FU-R9-3, the
-  // credentials of the base it gates too: `rules credentials --base`).
+  // credentials of the base it gates too: `rules credentials --base`). Since 0.2.104 every action they use is pinned by commit
+  // (scripts/pipeline/lib/action-pins.mjs) and the rule gate's engine reaches its gate step through that step's env.
   for (const [name, features] of [['all', ALL], ['default', {}]]) {
     const root = repo({}, { remote: 'https://github.com/acme/shop.git', pin: { version: '0.0.0', tools: ['claude'], features, owners: ['@acme'] } });
     render(root, INSTALL);
@@ -75,6 +77,46 @@ test('GitHub Actions: render writes the same workflow and action files, byte for
   const bare = repo({}, { pin: { version: '0.0.0', tools: ['claude'], features: ALL } });
   render(bare, INSTALL);
   assert.deepEqual(ciPart(readManifest(bare)), fixture('github-actions-render-all.json'));
+});
+
+// Found on eShop-factory-test with v0.2.103: the pin pull request that brought the new rule gate workflow failed the
+// repository's own CI. Workflow lint (zizmor) blocked its actions pinned only by tag and its writes to GITHUB_ENV and
+// GITHUB_PATH in a pull_request_target job; Secret scan (betterleaks generic-credential-uri) blocked an example URL with
+// a password in a comment of the rendered .factory/bin/redact.mjs. Every file the factory renders passes both on the
+// pull request that brings it.
+test('GitHub Actions: every action a rendered workflow or action uses is pinned by commit', () => {
+  const root = repo({}, { remote: 'https://github.com/acme/shop.git', config: { analysis: {} } });
+  render(root, INSTALL);
+  const files = Object.keys(readManifest(root).files).filter((p) => /^\.github\/(workflows|actions)\//.test(p));
+  assert.ok(['factory-rule-gate.yml', 'factory-analysis.yml'].every((f) => files.includes(`.github/workflows/${f}`)));
+  for (const rel of files) {
+    for (const [, ref] of read(root, rel).matchAll(/^\s*-?\s*uses:\s*(\S+)/gm)) assert.match(ref, /^\.\/|@[0-9a-f]{40}$/, `${rel}: ${ref}`);
+  }
+  assert.match(read(root, '.github/workflows/factory-rule-gate.yml'), /uses: actions\/download-artifact@[0-9a-f]{40} # v4\.\d+\.\d+$/m, 'the release it is in, as a comment');
+  assert.throws(() => pinActions('    - uses: someone/unknown@v1\n'), /no commit pin for someone\/unknown@v1/, 'a template cannot bring an unpinned action');
+  assert.equal(pinActions('    - uses: ./.github/actions/setup-factory\n'), '    - uses: ./.github/actions/setup-factory\n');
+});
+
+test('GitHub Actions: a workflow that runs for forks writes nothing to GITHUB_ENV or GITHUB_PATH', () => {
+  const root = repo({}, { remote: 'https://github.com/acme/shop.git' });
+  render(root, INSTALL);
+  for (const rel of Object.keys(readManifest(root).files).filter((p) => p.startsWith('.github/workflows/'))) {
+    const text = read(root, rel);
+    if (/^\s*(pull_request_target|workflow_run):/m.test(text)) assert.doesNotMatch(text, />>\s*"?\$GITHUB_(ENV|PATH)/, rel);
+  }
+});
+
+test('no file the factory renders holds a URL with a password in it', () => {
+  const root = repo({}, { remote: 'https://github.com/acme/shop.git', config: { analysis: {} } });
+  render(root, INSTALL);
+  assert.ok(exists(root, '.factory/bin/redact.mjs'), 'the analysis jobs\' copy of the redaction boundary');
+  // betterleaks' generic-credential-uri, which the factory's own secret scan blocks on.
+  const credentialUri = /\b[a-z][a-z0-9+.-]*:\/\/[^\s:/@'"`]+:[^\s/@'"`]+@[^\s/'"`]+/i;
+  for (const [rel, entry] of Object.entries(readManifest(root).files)) {
+    if (entry.kind !== 'file' || !exists(root, rel)) continue;
+    const at = read(root, rel).split('\n').findIndex((l) => credentialUri.test(l));
+    assert.equal(at, -1, `${rel}:${at + 1}`);
+  }
 });
 
 // ---- remotes ------------------------------------------------------------------------------------------

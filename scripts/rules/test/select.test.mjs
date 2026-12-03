@@ -674,9 +674,13 @@ test('GitHub: the rule gate runs from the base branch\'s workflow, and never run
   assert.match(JSON.stringify(before), /factory-engine/, 'the engine is the one the base-pinned job built');
   const after = gate.steps.slice(at + 1);
   // The gate's two commands are the shared snippet (templates/ci/shared/rule-gate.sh), filled at render.
-  const gateRun = 'gate_base="origin/$BASE_REF"\n# factory:rule-gate\n';
+  const gateRun = 'PATH="$FACTORY_HOME/bin:$PATH"\ngate_base="origin/$BASE_REF"\n# factory:rule-gate\n';
   assert.deepEqual(after.map((s) => [s.uses ?? null, s['working-directory'], s.run]), [[null, '.factory-change', gateRun]], 'nothing but the gate after the change is on disk');
   assert.ok(gate.steps.every((s) => !/factory-change/.test(s.uses ?? '')), 'no action from the change\'s folder');
+  // The engine reaches the gate step only through that step's own environment: nothing is written to GITHUB_ENV or
+  // GITHUB_PATH, which would carry into every later step (zizmor's github-env blocks it on a pull_request_target job).
+  assert.equal(after[0].env.FACTORY_HOME, '${{ runner.temp }}/ai-app-factory');
+  assert.doesNotMatch(JSON.stringify(gate), /GITHUB_(ENV|PATH)/);
   assert.equal(parse(file('gate.yml')).jobs['proven-rules'], undefined, 'no rule gate on the pull request\'s own definition');
 });
 

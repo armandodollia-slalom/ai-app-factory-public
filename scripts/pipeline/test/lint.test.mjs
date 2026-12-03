@@ -73,3 +73,17 @@ test('lint messages name the linter, not its interpreter', async () => {
   assert.equal(linterName(['dotnet', 'format', 'App.slnf', '--verify-no-changes']), 'dotnet format');
   assert.equal(linterName(['node_modules/.bin/markdownlint', 'a.md']), 'markdownlint');
 });
+
+// Found on eShop-factory-test with v0.2.103: CI installs the engine with `npm ci --omit=dev`, so the factory's ESLint
+// (packs/typescript/lint/eslint.mjs) failed on the first changed .ts file with "Cannot find module 'typescript'":
+// typescript-eslint needs it as a peer and it was only a devDependency. Every required peer of a runtime dependency is a
+// runtime dependency too.
+test('the engine\'s runtime dependencies bring every peer they require (CI installs it without dev dependencies)', () => {
+  const root = path.resolve(import.meta.dirname, '../../..');
+  const { dependencies } = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+  const missing = Object.keys(dependencies).flatMap((dep) => {
+    const pkg = JSON.parse(fs.readFileSync(path.join(root, 'node_modules', dep, 'package.json'), 'utf8'));
+    return Object.keys(pkg.peerDependencies ?? {}).filter((peer) => !pkg.peerDependenciesMeta?.[peer]?.optional && !dependencies[peer]).map((peer) => `${dep} needs ${peer}`);
+  });
+  assert.deepEqual(missing, []);
+});

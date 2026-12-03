@@ -14,6 +14,7 @@ import path from 'node:path';
 import { addendumText, escapeRe } from '../../pipeline/lib/util.mjs';
 import { MANIFEST_FILE as MANIFEST, PIN_FILE as PIN, projectModel, repoOverlay, repoSettings } from '../../pipeline/lib/config.mjs';
 import { ciOutputs as analysisCiOutputs } from '../../pipeline/lib/analysis/ci.mjs';
+import { pinActions } from '../../pipeline/lib/action-pins.mjs';
 import { resolveAnalysis } from '../../pipeline/lib/analysis/config.mjs';
 import { CI_PROVIDERS, products } from './hosting.mjs';
 import { CMD_LAUNCHER } from './launcher.mjs';
@@ -318,6 +319,7 @@ function ciOutputs(root, installRoot, provider, used, features) {
     let text = expandSecrets(fs.readFileSync(path.join(dir, rel), 'utf8'), provider, names);
     if (!features.graphify) text = stripMarked(text, 'factory:graphify');
     text = fillSnippets(text, snippets);
+    if (provider === 'github-actions') text = pinActions(text);
     const comment = /Jenkinsfile/.test(rel) ? '//' : '#';
     let target = CI_TARGET[provider](rel);
     const single = SINGLE_FILE[provider];

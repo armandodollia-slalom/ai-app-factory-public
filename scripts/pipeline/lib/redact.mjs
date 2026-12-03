@@ -126,7 +126,7 @@ function credentialLike(v) {
 // name reads like a credential (a token, secret, password, key, credentials, auth, or a personal access token: `_PAT`),
 // when the config names it as a token source (a `tokenEnv`-style setting, or `${NAME}` in its `host` or `tracker`
 // sections: configSecretNames, registered by the config loader, registerConfigSecrets, or secretEnvNames), or when its
-// value is a URL with a password in it (`DATABASE_URL=postgres://user:password@host/db`), whatever its name.
+// value is a URL with a password in it (a `DATABASE_URL` naming a user and a password before its host), whatever its name.
 const SECRET_ENV_RE = /(TOKEN|SECRET|PASSWORD|PASSWD|KEY|CREDENTIALS?|AUTH)(_|$)|(^|_)PAT$/i;
 const extraNames = new Set();
 export function secretEnvNames(names = []) {

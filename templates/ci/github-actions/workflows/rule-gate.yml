@@ -5,8 +5,9 @@ name: AI app factory rule gate
 # branch's own definition of this workflow (pull_request_target), so a pull request cannot change the job that judges it.
 # The pull request's code is read as data, in a folder of its own, and runs only inside the gate's sandbox; the job holds
 # no secret and can only read.
+# zizmor's dangerous-triggers is answered by the design above (and `factory check` keeps it so: workflow-safety.mjs).
 on:
-  pull_request_target:
+  pull_request_target: # zizmor: ignore[dangerous-triggers]
 
 # The gate reads the repository and the owner's approval records on review issues; nothing else.
 permissions:
@@ -53,12 +54,12 @@ jobs:
       with:
         name: factory-engine
         path: ${{ runner.temp }}
+    # Unpacked where the gate step finds it (FACTORY_HOME there); nothing is written to GITHUB_ENV or GITHUB_PATH, which
+    # would carry into every later step of a pull_request_target job.
     - name: The engine the target branch pins
       run: |
         mkdir -p "$RUNNER_TEMP/ai-app-factory"
         tar -xzf "$RUNNER_TEMP/factory-engine.tgz" -C "$RUNNER_TEMP/ai-app-factory"
-        echo "$RUNNER_TEMP/ai-app-factory/bin" >> "$GITHUB_PATH"
-        echo "FACTORY_HOME=$RUNNER_TEMP/ai-app-factory" >> "$GITHUB_ENV"
     # The toolchain runs before the pull request's code is fetched: it installs tools only, and cannot build the change
     # even by accident.
     - name: "Toolchain (yours, the target branch's .github/actions/factory-toolchain): installs tools only"
@@ -77,8 +78,10 @@ jobs:
       working-directory: .factory-change
       env:
         BASE_REF: ${{ github.base_ref }}
+        FACTORY_HOME: ${{ runner.temp }}/ai-app-factory
         # Reads the owner's approval records on review issues (a pull request that brings a rule's new version).
         GH_TOKEN: ${{ github.token }}
       run: |
+        PATH="$FACTORY_HOME/bin:$PATH"
         gate_base="origin/$BASE_REF"
         # factory:rule-gate
