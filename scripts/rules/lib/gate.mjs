@@ -24,7 +24,8 @@ import { checkRule, isProved, proveRule } from './prove.mjs';
 import { escalate } from '../../pipeline/lib/state.mjs';
 import { recordGate } from './pr.mjs';
 import { GateGitError, baseMissing, baseStore, changedSince, forkPoint, gateSelection, gatedRules, storeChanges } from './select.mjs';
-import { ADAPTER, adapterDir, areaFiles, formalDir, storePath, storeProblems } from './store.mjs';
+import { ADAPTER, adapterDir, areaFiles, formalDir, readLock, storePath, storeProblems } from './store.mjs';
+import { ClosureError, adapterHash } from './closure.mjs';
 import { matchGlob } from '../../implement/lib/plan.mjs';
 import { writeAdapter } from './adapter.mjs';
 import { runAgentAsync } from '../../pipeline/lib/agents.mjs';
@@ -101,6 +102,26 @@ function checkWithDiff({ count, seed, check = checkRule, diff = differential }) 
   let tested = null;
   const run = (config, rule, opts) => check(config, rule, { ...opts, within: (result, work) => (tested = isProved(result) && kernelOf(result.tool ?? rule.data.formal.tool).model ? diff(config, rule, { work, modelBinary: result.modelBinary, count, seed }) : null) });
   return { run, tested: () => tested };
+}
+
+// The adapter's trial run (dogfood c48): the rule's check on a checkout holding the adapter, its own hash admitted, then
+// the differential test on the model binary that check builds, as the gate runs them. The adapter stage runs it after
+// each of the writer's rounds, so a model binary the pinned toolchain does not build, or a code side that does not
+// answer, goes back to the writer instead of reaching the owner's review and failing only in CI. null when the cases
+// agree, else why not.
+export async function adapterTrial(config, rule, { check = checkRule, diff = differential } = {}) {
+  let hash;
+  try {
+    hash = adapterHash(adapterDir(config, rule.id)).hash;
+  } catch (error) {
+    if (!(error instanceof ClosureError)) throw error;
+    return `the adapter cannot be hashed: ${error.message}`;
+  }
+  const c = checkWithDiff({ count: setting(config, 'rules.differentialTests.inputs'), seed: Date.now() % 2147483647, check, diff });
+  const proof = await c.run(config, { ...rule, locked: { ...(readLock(config)[rule.id] ?? {}), adapterHash: hash } }, { stage: 'ticket' });
+  if (!isProved(proof)) return `the rule's check fails with this adapter (${proof.failed ? `${proof.failed.step}: ${proof.failed.detail}` : `its proof is ${proof.verdict?.status ?? 'open'}`})`;
+  const tested = await c.tested();
+  return tested?.ok ? null : diffWords(tested ?? { failed: 'the differential test did not run' });
 }
 // A rule passes only when its proof is proved and, for a model kernel, its differential test ran and agreed: a missing
 // differential result is a failure, never a pass.
@@ -341,12 +362,13 @@ export const rulesGate = (config, { base = config.baseRef, files = null, ...opts
 // A model rule with no adapter in the ticket's checkout: test automation writes it and the owner reviews it (adapter.mjs);
 // until its pull request merges, the rule waits for it (council round 2, F5), which is not a disagreement. The gate's
 // `before` hook: the rule's early result, or null.
-const adapterHold = (config, run) => async (rule) => {
+const adapterHold = (config, { run, trial }) => async (rule) => {
   if (!(rule.data.formal && Object.hasOwn(KERNELS, rule.data.formal.tool) && kernelOf(rule.data.formal.tool).model && !fs.existsSync(adapterDir(config, rule.id)))) return null;
-  const out = await writeAdapter(config, rule, { run });
+  const out = await writeAdapter(config, rule, { run, trial });
   // A stack with no adapter at all: the rule goes through the gate, which says what it lacks.
   if (out.status === 'not-supported') return null;
-  const why = { review: `its review is #${out.issue} (the adapter is on ${out.branch}; its pull request opens once the owner approves it)`, waiting: `its review is #${out.issue} (the adapter is on ${out.branch})`, 'not-passed': `test automation's council did not pass the adapter it wrote (${out.branch})` }[out.status];
+  const notPassed = out.reason ? `the adapter test automation wrote does not run as the gate runs it: ${out.reason} (${out.branch})` : `test automation's council did not pass the adapter it wrote (${out.branch})`;
+  const why = { review: `its review is #${out.issue} (the adapter is on ${out.branch}; its pull request opens once the owner approves it)`, waiting: `its review is #${out.issue} (the adapter is on ${out.branch})`, 'not-passed': notPassed }[out.status];
   return failedRule(rule, 'no adapter', `${rule.id}'s differential-test adapter is missing: ${why}`, { waiting: 'adapter' });
 };
 
@@ -425,9 +447,9 @@ export async function ticketWorker(config, { story, base, approvals, early, agen
 // rule without an adapter first gets one written by test automation, in its own change (adapter.mjs). The results go
 // to the ticket's state for the PR description. Returns null when every rule passes (or none is touched, or the rules
 // are off), else { outcome, reason }: the ticket waits for the owner. `launch`: how the worker runs (workerProcess).
-export async function ticketGate(config, { story, files = null, run, base = config.baseRef, launch = workerProcess, ...opts }) {
+export async function ticketGate(config, { story, files = null, run, adapterTrial: trial, base = config.baseRef, launch = workerProcess, ...opts }) {
   const changed = () => files ?? changedSince(config, base);
-  const gate = await ticketInWorker(config, { story, base, changed, before: adapterHold(config, run), launch, opts: { files, run, ...opts } });
+  const gate = await ticketInWorker(config, { story, base, changed, before: adapterHold(config, { run, trial }), launch, opts: { files, run, ...opts } });
   if (gate.status === 'off' || gate.status === 'none') return null;
   if (gate.status === 'no-base') return { outcome: UNPROVED, reason: gateReport(gate) };
   recordGate(config, story, gate);

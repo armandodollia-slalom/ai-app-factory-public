@@ -134,17 +134,22 @@ async function ticketWorkerCommand(config, flags) {
   return 0;
 }
 
-async function adapterCommand(config, flags, [id]) {
-  if (!rulesOn(config)) return console.log(OFF), 0;
-  const rule = id ? findRule(config, id.toUpperCase()) : null;
-  if (!rule) return console.error('Usage: factory rules adapter <RULE-n>'), 2;
-  const out = await writeAdapter(config, rule);
+// The adapter command's line and exit code for writeAdapter's outcome `out`.
+export function adapterSaid(rule, out) {
   const said = {
     review: `the adapter is on ${out.branch}; the owner approves it in review #${out.issue}, and the approval's pull request (opened by the factory) locks it`,
     waiting: `the adapter on ${out.branch} already waits for the owner's review #${out.issue}`,
   }[out.status];
-  console.log(`${rule.id}: ${said ?? `${out.status}${out.reason ? ` (${out.reason})` : ''}`}`);
-  return said ? 0 : 1;
+  return { line: `${rule.id}: ${said ?? `${out.status}${out.reason ? ` (${out.reason})` : ''}`}`, code: said ? 0 : 1 };
+}
+
+async function adapterCommand(config, flags, [id]) {
+  if (!rulesOn(config)) return console.log(OFF), 0;
+  const rule = id ? findRule(config, id.toUpperCase()) : null;
+  if (!rule) return console.error('Usage: factory rules adapter <RULE-n>'), 2;
+  const { line, code } = adapterSaid(rule, await writeAdapter(config, rule));
+  console.log(line);
+  return code;
 }
 
 // The toolchains CI needs for the rules the gate checks: the gate's own selection (select.mjs gateRules, with its

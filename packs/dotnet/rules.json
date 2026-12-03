@@ -16,7 +16,8 @@
       "q",
       "-o",
       "{work}/code-build",
-      "-p:RepoRoot={root}"
+      "-p:RepoRoot={root}",
+      "-p:NuGetAudit=false"
     ],
     "run": [
       "dotnet",

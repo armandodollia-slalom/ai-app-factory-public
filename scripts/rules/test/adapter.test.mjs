@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { appendJsonl } from '../../pipeline/lib/util.mjs';
 import { metricsFile, readMetricsLocal } from '../../pipeline/lib/state.mjs';
 import { recordCiMisses } from '../../pipeline/lib/findings.mjs';
-import { writeAdapter } from '../lib/adapter.mjs';
+import { adapterTask, writeAdapter } from '../lib/adapter.mjs';
 import { recordGate, rulesPrSection } from '../lib/pr.mjs';
 import { findRule, readRules } from '../lib/store.mjs';
 import { KERNELS } from '../lib/kernels.mjs';
@@ -25,7 +25,8 @@ import { REVIEW_KINDS } from '../../story/lib/reviews.mjs';
 import { fakeDelivery, storyRepo, tick } from '../../story/test/fixtures/board.mjs';
 import { adapterHash } from '../lib/closure.mjs';
 import { textHash } from '../lib/formalise.mjs';
-import { gateReport, rulesGate, ticketGate, ticketWorker } from '../lib/gate.mjs';
+import { adapterTrial, gateReport, rulesGate, ticketGate, ticketWorker } from '../lib/gate.mjs';
+import { adapterSaid } from '../rules.mjs';
 import { currentHash, readLock, writeLock } from '../lib/store.mjs';
 import { ADAPTER_ITEM } from '../lib/review.mjs';
 import { setting } from '../../pipeline/lib/settings.mjs';
@@ -62,10 +63,12 @@ function boardRepo(t, script) {
   return { ...s, config };
 }
 const ADAPTER_SCRIPT = { 'test-automation': [{ writeFiles: files }], 'test-automation-verifier': [{ result: { score: 10, summary: 'every operation of the model is driven', gaps: [] } }] };
+// The adapter's run as the gate runs it, passing: this machine has no Lean (the trial's own tests are below).
+const RUNS = { trial: async () => null };
 
 test('AC1, F5: test automation writes the adapter in its own change, from the pack\'s template, reviewed by its council (clean-code seat included); the owner is asked to approve that exact adapter, and it is not written again while the review is open', async (t) => {
   const s = boardRepo(t, ADAPTER_SCRIPT);
-  const out = await writeAdapter(s.config, findRule(s.config, 'RULE-1'));
+  const out = await writeAdapter(s.config, findRule(s.config, 'RULE-1'), RUNS);
   assert.equal(out.status, 'review');
   const r = s.repo;
   assert.equal(r.sh('rev-parse', '--abbrev-ref', 'HEAD').stdout.trim(), 'main', 'the ticket\'s checkout is untouched');
@@ -85,7 +88,7 @@ test('AC1, F5: test automation writes the adapter in its own change, from the pa
   const worktree = fs.realpathSync(path.join(r.dir, setting(s.config, 'stateDir'), 'rules-adapter/RULE-1'));
   assert.ok(s.fake.cwds('test-automation-verifier').length >= 1);
   assert.deepEqual([...new Set(s.fake.cwds('test-automation-verifier'))], [worktree], 'the members read the adapter\'s own checkout');
-  const again = await writeAdapter(s.config, findRule(s.config, 'RULE-1'));
+  const again = await writeAdapter(s.config, findRule(s.config, 'RULE-1'), RUNS);
   assert.deepEqual([again.status, again.issue], ['waiting', out.issue]);
   assert.equal(s.fake.calls()['test-automation'], 1, 'the writer did not run again');
 });
@@ -95,7 +98,7 @@ test('AC1, F5: test automation writes the adapter in its own change, from the pa
 // owner's record (the hash step passes; this machine has no Lean, so the check stops at the toolchain step after it).
 test('F5: the owner\'s approval of the adapter locks it on the review\'s pull request, which passes the rule check and the hash; without the record it fails', async (t) => {
   const s = boardRepo(t, ADAPTER_SCRIPT);
-  const out = await writeAdapter(s.config, findRule(s.config, 'RULE-1'));
+  const out = await writeAdapter(s.config, findRule(s.config, 'RULE-1'), RUNS);
   const c = s.gh().issues[out.issue].comments.find((x) => parseEscalationMarker(x.body));
   s.setGh((st) => (st.issues[out.issue].comments.find((x) => x.id === c.id).body = tick(c.body, 'Q1-A')));
   const res = resolveCheck(s.config, out.issue, { actor: 'shop-owner', comment: String(c.id), now: '2026-11-25T10:00:00Z', reviews: REVIEW_KINDS, deliveryDeps: fakeDelivery(s) });
@@ -126,7 +129,7 @@ test('F5: the owner\'s approval of the adapter locks it on the review\'s pull re
 // with it locks nothing.
 test('F5: an adapter that is not the one reviewed is not locked', async (t) => {
   const s = boardRepo(t, ADAPTER_SCRIPT);
-  const out = await writeAdapter(s.config, findRule(s.config, 'RULE-1'));
+  const out = await writeAdapter(s.config, findRule(s.config, 'RULE-1'), RUNS);
   const c = s.gh().issues[out.issue].comments.find((x) => parseEscalationMarker(x.body));
   s.setGh((st) => (st.issues[out.issue].comments.find((x) => x.id === c.id).body = tick(c.body, 'Q1-A').replace(/"adapterHash":"[0-9a-f]{64}"/, `"adapterHash":"${'e'.repeat(64)}"`)));
   const res = resolveCheck(s.config, out.issue, { actor: 'shop-owner', comment: String(c.id), now: '2026-11-25T10:00:00Z', reviews: REVIEW_KINDS, deliveryDeps: fakeDelivery(s) });
@@ -139,7 +142,7 @@ test('F5: an adapter that is not the one reviewed is not locked', async (t) => {
 
 test('an adapter the council does not pass is not committed', async (t) => {
   const { r, config } = repo(t, { 'test-automation': [{ writeFiles: files }], 'test-automation-verifier': [{ result: { score: 4, summary: 'the cancel operation is never driven', gaps: [{ case: 'adapter', detail: 'Ops.cs drives pay only', location: 'code/Ops.cs:1' }] } }] });
-  const out = await writeAdapter(config, findRule(config, 'RULE-1'));
+  const out = await writeAdapter(config, findRule(config, 'RULE-1'), RUNS);
   assert.equal(out.status, 'not-passed');
   assert.equal(r.sh('log', '-1', '--format=%s', out.branch).stdout.trim(), 'rule', 'nothing committed on the adapter branch');
 });
@@ -265,7 +268,7 @@ test('F5: a ticket in a model rule\'s area with no adapter waits for the adapter
   s.repo.sh('checkout', '-q', '-b', 'ticket');
   s.repo.write('src/Order.cs', 'class Order { }\n');
   s.repo.sh('commit', '-qam', 'ticket');
-  const gate = () => ticketGate(s.repo.config(), { launch: ticketWorker, story: 'SHOP-1', files: ['src/Order.cs'], base: 'origin/main', count: 1, surface: async () => [] });
+  const gate = () => ticketGate(s.repo.config(), { launch: ticketWorker, story: 'SHOP-1', files: ['src/Order.cs'], base: 'origin/main', count: 1, surface: async () => [], adapterTrial: RUNS.trial });
   const out = await gate();
   assert.equal(out.outcome, 'rule-unproved');
   assert.match(out.reason, /^RULE-1: RULE-1's differential-test adapter is missing: its review is #\d+ \(the adapter is on rules\/RULE-1-adapter; its pull request opens once the owner approves it\)/);
@@ -281,7 +284,7 @@ test('F5: a ticket in a model rule\'s area with no adapter waits for the adapter
 // FU5: an adapter item without the council's passing verdict (a review not made by writeAdapter) locks nothing.
 test('FU5: an adapter review item without test automation\'s passing verdict locks nothing', async (t) => {
   const s = boardRepo(t, ADAPTER_SCRIPT);
-  const out = await writeAdapter(s.config, findRule(s.config, 'RULE-1'));
+  const out = await writeAdapter(s.config, findRule(s.config, 'RULE-1'), RUNS);
   const c = s.gh().issues[out.issue].comments.find((x) => parseEscalationMarker(x.body));
   s.setGh((st) => (st.issues[out.issue].comments.find((x) => x.id === c.id).body = tick(c.body, 'Q1-A').replace(/,"council":\{[^}]*\}/, '')));
   const res = resolveCheck(s.config, out.issue, { actor: 'shop-owner', comment: String(c.id), now: '2026-11-25T10:00:00Z', reviews: REVIEW_KINDS, deliveryDeps: fakeDelivery(s) });
@@ -289,13 +292,62 @@ test('FU5: an adapter review item without test automation\'s passing verdict loc
   assert.match(s.gh().issues[out.issue].comments.find((x) => x.body.includes('Review resolved')).body, /Not locked: RULE-1: the adapter in the review has no passing verdict of test automation's council/);
 });
 
-// FU7 (council round 2): `factory rules adapter` says where the adapter waits and that the owner's review locks it.
-test('FU7: factory rules adapter names the adapter\'s branch and the owner\'s review that locks it', (t) => {
+// FU7 (council round 2): `factory rules adapter` says where the adapter waits and that the owner's review locks it; on a
+// machine where the adapter cannot run as the gate runs it (no Lean here), it says why and puts nothing up for review.
+test('FU7: factory rules adapter names the adapter\'s branch and the owner\'s review that locks it', async (t) => {
   const s = boardRepo(t, ADAPTER_SCRIPT);
   const cli = spawnSync(process.execPath, [path.join(ROOT, 'bin/factory.mjs'), 'rules', 'adapter', 'RULE-1'], { cwd: s.repo.dir, encoding: 'utf8' });
-  assert.equal(cli.status, 0, cli.stderr);
-  assert.match(cli.stdout, /RULE-1: the adapter is on rules\/RULE-1-adapter; the owner approves it in review #\d+, and the approval's pull request \(opened by the factory\) locks it/);
-  assert.doesNotMatch(cli.stdout, /open its pull request/);
+  assert.equal(cli.status, 1, cli.stderr);
+  assert.match(cli.stdout, /RULE-1: not-passed \(the rule's check fails with this adapter \(toolchain: /);
+  assert.equal(Object.keys(s.gh().issues).length, 0, 'no review is opened');
+  const said = adapterSaid(findRule(s.config, 'RULE-1'), await writeAdapter(s.config, findRule(s.config, 'RULE-1'), RUNS));
+  assert.equal(said.code, 0);
+  assert.match(said.line, /RULE-1: the adapter is on rules\/RULE-1-adapter; the owner approves it in review #\d+, and the approval's pull request \(opened by the factory\) locks it/);
+  assert.doesNotMatch(said.line, /open its pull request/);
+});
+
+// Dogfood c48: an adapter whose model binary the pinned Lean does not build (String.trim) reached the owner's review and
+// failed only in CI. The stage now runs each round's adapter as the gate runs it, before its council.
+test('the adapter runs as the gate runs it before its council: one that does not goes back to its writer with the gate\'s words, and one that never runs is not put up for review', async (t) => {
+  const broken = 'the rule\'s check fails with this adapter (trusted build: error: Main.lean:49:24: Invalid field `trim`)';
+  const s = boardRepo(t, { 'test-automation': [{ writeFiles: files }, { writeFiles: files }], 'test-automation-verifier': [{ result: { score: 10, summary: 'every operation of the model is driven', gaps: [] } }] });
+  const runs = [];
+  const trial = async (config, rule) => (runs.push([config.root, rule.id]), runs.length === 1 ? broken : null);
+  const out = await writeAdapter(s.config, findRule(s.config, 'RULE-1'), { trial });
+  assert.equal(out.status, 'review');
+  const worktree = path.join(s.repo.dir, setting(s.config, 'stateDir'), 'rules-adapter/RULE-1');
+  assert.deepEqual(runs, [[worktree, 'RULE-1'], [worktree, 'RULE-1']], 'each round\'s adapter ran, in its own checkout');
+  assert.match(s.fake.prompts(), /Invalid field `trim`/, 'the writer\'s second round has the gate\'s words');
+  assert.deepEqual(readMetricsLocal(s.config, 'council-rounds.jsonl').filter((x) => x.stage === 'testAutomation').map((x) => x.pass), [true], 'the council reviewed only the adapter that runs');
+
+  const n = boardRepo(t, ADAPTER_SCRIPT);
+  const never = await writeAdapter(n.config, findRule(n.config, 'RULE-1'), { trial: async () => broken });
+  assert.deepEqual([never.status, never.reason], ['not-passed', broken]);
+  assert.equal(n.fake.calls()['test-automation-verifier'] ?? 0, 0, 'the council never reviews an adapter that does not run');
+  assert.equal(Object.keys(n.gh().issues).length, 0, 'no review is opened');
+  assert.equal(n.repo.sh('log', '-1', '--format=%s', never.branch).stdout.trim(), 'rule', 'nothing committed on the adapter branch');
+});
+
+// The trial itself: the rule's check with the adapter's own hash admitted, then the differential test on its model binary.
+test('the adapter\'s trial admits its own hash, then runs the differential test on the model binary its check builds', async (t) => {
+  const s = boardRepo(t, ADAPTER_SCRIPT);
+  for (const [f, text] of Object.entries(files)) s.repo.write(f, text);
+  const rule = findRule(s.config, 'RULE-1');
+  const proved = (theorems) => ({ ok: true, theorems, verdict: { status: 'proved', refuted: [], open: [] }, modelBinary: '/work/model' });
+  let seen = null;
+  const check = async (config, r, { within }) => {
+    seen = r.locked;
+    const done = proved([]);
+    await within(done, '/work');
+    return done;
+  };
+  const agree = await adapterTrial(s.config, rule, { check, diff: async (config, r, { modelBinary }) => ({ ok: modelBinary === '/work/model', cases: 3, seed: 1 }) });
+  assert.equal(agree, null);
+  assert.deepEqual([seen.hash, seen.adapterHash], [readLock(s.config)['RULE-1'].hash, adapterHash(path.join(s.repo.dir, ADAPTER)).hash]);
+  const differs = await adapterTrial(s.config, rule, { check, diff: async () => ({ ok: false, cases: 3, differences: 1, seed: 1, first: { case: { id: 'b1' }, model: 'Paid', code: 'Cancelled' } }) });
+  assert.match(differs, /^the code disagrees with the model on 1 of 3 cases/);
+  const open = await adapterTrial(s.config, rule, { check: async () => ({ ok: false, failed: { step: 'trusted build', detail: 'Invalid field `trim`' }, theorems: [], verdict: { status: 'open', refuted: [], open: [] } }), diff: async () => assert.fail('no differential test without a proof') });
+  assert.equal(open, 'the rule\'s check fails with this adapter (trusted build: Invalid field `trim`)');
 });
 
 // FU8 (council round 2): CI installs every version the rules pin, each into its own folder under the kernel's home, and
@@ -414,6 +466,28 @@ test('install-toolchains records the language server of a rule the change does n
     if (saved === undefined) delete process.env.NUGET_PACKAGES;
     else process.env.NUGET_PACKAGES = saved;
   }
+});
+
+// Dogfood of v0.2.107 on eShop: the adapter council of RULE-1 (eShop's Order) upheld, round after round, that the entry
+// points "read inherited Entity.Id and call inherited AddDomainEvent outside the rule area", which the gate accepts (the
+// write-only sink, C14-EV: item 8 of surface-dotnet.test.mjs passes with Entity.cs outside the area). The brief the writer
+// and its council read states that exemption, so the council judges the adapter by the gate's own rule.
+test('the adapter brief states the gate\'s write-only sink exemption: a base class\'s AddDomainEvent outside the area, the event\'s construction and data an output', () => {
+  const task = adapterTask({ rule: { id: 'RULE-1', data: { title: 'An order\'s status' }, text: 'A paid order is never cancelled.' }, folder: 'rules/RULE-1/adapter', round: 1 });
+  assert.match(task, /the area rule; the input rule's write-only sink excepted/);
+  assert.match(task, /the write-only sink: a method of the app called on this whose body only appends its one parameter to a List or HashSet field of its class/);
+  assert.match(task, /in any file, a base class outside the rule's area included/);
+  assert.match(task, /the event it appends, its construction \(`new` of an event type in any file\) and its data \(a base class's Id included\), is an output, not read, but any other call in it is/);
+});
+
+// Dogfood of v0.2.108 on eShop: the RULE-1 adapter's writer, told only "the operations and their argument ranges", made
+// up its own cases.json (`{"ops": [...], "maxOps": 12}`, a string argument), which the case generator refuses ("cases.json
+// lists no sequence"). The brief states the formats the generator and the boundary reader take.
+test('the adapter brief states the formats of cases.json and boundary-cases.jsonl that the case generator reads', () => {
+  const task = adapterTask({ rule: { id: 'RULE-1', data: { title: 'An order\'s status' }, text: 'A paid order is never cancelled.' }, folder: 'rules/RULE-1/adapter', round: 1 });
+  assert.match(task, /`cases\.json` is `\{"sequences": \[\{"weight": <w>, "length": \[<lo>, <hi>\], "ops"/);
+  assert.match(task, /an argument is `\{"int": \[<lo>, <hi>\]\}` \(limits included\) or `\{"pick": \[<JSON values>\]\}`, no other kind/);
+  assert.match(task, /`boundary-cases\.jsonl` holds one case per line, `\{"ops": /);
 });
 
 // Ruling 4 (council round 3): what installs the gate's toolchains never runs in the change's checkout, so no install

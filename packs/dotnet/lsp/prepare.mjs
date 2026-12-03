@@ -103,8 +103,13 @@ function restoreSolution() {
   const missing = unrestoredProjects(target, worktree);
   if (!missing.length) return 0;
   console.error(`prepare: restoring NuGet packages for ${missing.length} project(s) of ${path.basename(target)}`);
-  return dotnet(['restore', target], restoreEnv()) === 0 ? 0 : 1;
+  return dotnet(restoreArgs(['restore', target]), restoreEnv()) === 0 ? 0 : 1;
 }
+
+// Under the gate a restore audits no package (NuGetAudit off): the audit fetches nuget.org's vulnerability data, and a
+// fetch that fails is NU1900, an error where warnings are errors (eShop's TreatWarningsAsErrors), which fails the rule
+// gate for a reason that is not the rule's. The gate checks rules; advisories are the app's own build's business.
+const restoreArgs = (args) => (process.env.FACTORY_RESTORE_PACKAGES ? [...args, '-p:NuGetAudit=false'] : args);
 
 // The restore's environment: under the gate the change's packages go to the step's own folder, the user's cache read
 // as a fallback; elsewhere the user's cache.
@@ -174,7 +179,7 @@ function fetchSdks() {
   const items = missing.map((s) => `    <PackageDownload Include="${s.id}" Version="[${s.version}]" />`).join('\n');
   fs.writeFileSync(project, `<Project Sdk="Microsoft.NET.Sdk">\n  <PropertyGroup>\n    <TargetFramework>net$(BundledNETCoreAppTargetFrameworkVersion)</TargetFramework>\n  </PropertyGroup>\n  <ItemGroup>\n${items}\n  </ItemGroup>\n</Project>\n`);
   const config = fs.readdirSync(worktree).find((f) => f.toLowerCase() === 'nuget.config');
-  const ok = dotnet(['restore', project, ...(config ? ['--configfile', path.join(worktree, config)] : [])], restoreEnv()) === 0;
+  const ok = dotnet(restoreArgs(['restore', project, ...(config ? ['--configfile', path.join(worktree, config)] : [])]), restoreEnv()) === 0;
   fs.rmSync(dir, { recursive: true, force: true });
   return ok ? 0 : 1;
 }

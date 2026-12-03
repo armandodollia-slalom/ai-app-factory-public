@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { loadPacks } from '../../factory/lib/detect.mjs';
 import { adapterRunner } from '../lib/gate.mjs';
 import { differentialTest } from '../lib/diff.mjs';
-import { gateSandbox, stepRoot } from '../lib/sandbox.mjs';
+import { bwrapArgs, gateSandbox, stepRoot } from '../lib/sandbox.mjs';
 import { trustedDirs } from '../lib/toolchain.mjs';
 import { nativeSurfaceProblems, serverSandbox, stepSandbox } from '../lib/surface.mjs';
 import { GATE_SECRETS, fakeLsp, tempRepo, withSecrets, writeRuleFile } from './fixtures/repo.mjs';
@@ -300,6 +300,22 @@ test('R3-5: on Linux the sandbox runs the step in a process namespace of its own
   // A folder the steps share under /tmp (the restore's cache), read-only in the step's fresh /tmp.
   const real = fs.realpathSync(shared);
   assert.ok(step.args.join(' ').includes(`--ro-bind ${real} ${real}`), step.args.join(' '));
+});
+
+// Dogfood c48: on GitHub's Ubuntu runners /etc/resolv.conf links to /run/systemd/resolve/stub-resolv.conf, which the
+// sandbox's empty /run took, so the surface check's restore (a step with the network) could not resolve nuget.org.
+test('on Linux a step with the network keeps the name resolver\'s file where /etc/resolv.conf links under the empty /run; a step without it does not', (t) => {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'resolv-')));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const target = path.join(dir, 'stub-resolv.conf');
+  fs.writeFileSync(target, 'nameserver 127.0.0.53\n');
+  const resolv = path.join(dir, 'resolv.conf');
+  fs.symlinkSync(target, resolv);
+  const online = bwrapArgs([dir], { network: true, resolv }).join(' ');
+  assert.ok(online.includes(`--ro-bind ${target} ${target}`), online);
+  assert.ok(online.indexOf(`--ro-bind ${target}`) > online.indexOf('--tmpfs /run'), 'bound after the empty /run, so it is not covered');
+  assert.doesNotMatch(bwrapArgs([dir], { network: false, resolv }).join(' '), /stub-resolv/, 'no network, no resolver');
+  assert.doesNotMatch(bwrapArgs([dir], { network: true, resolv: target }).join(' '), /stub-resolv/, 'a plain file stays on the read-only root');
 });
 
 // R3-5: the code side cannot read the gate's work folder (the model binary the differential test compares it with, the

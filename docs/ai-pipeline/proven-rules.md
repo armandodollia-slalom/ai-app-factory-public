@@ -326,7 +326,10 @@ record is posted by the tracker's own configured account: name that account, and
 
 A model rule's new adapter is admitted only
 when the record also carries the passing verdict of test automation's council, so an adapter no council reviewed
-cannot be locked by the owner's approval alone.
+cannot be locked by the owner's approval alone. Before the council sees a round's adapter, the stage runs it as the gate
+does (the rule's check, which builds `lean/Main.lean` with the pinned Lean, then the differential test); an adapter that
+does not build or whose cases disagree goes back to its writer with the gate's words, and one that never runs is not put
+up for the owner's review.
 
 A new rule proved on a model is approved before its differential-test adapter exists: test automation writes that
 adapter, for its own review, when a ticket first touches the rule's area. Until it lands the rule's adapter is pending

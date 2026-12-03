@@ -71,9 +71,12 @@ const macProfile = (writable, { network = false, hidden = [], readable = [], soc
 // The bubblewrap arguments: the root read-only, `hidden` folders replaced by empty ones with the `readable` folders inside
 // them read-only again, `writable` writable, a fresh /tmp, an empty /run (no service's socket, the Docker daemon's
 // included: R4-1), no network (unless `network`; a network namespace of its own also takes the abstract sockets away).
-const bwrapArgs = (writable, { network = false, hidden = [], readable = [] } = {}) => [
+// A step with the network keeps the name resolver's file: where /etc/resolv.conf links into /run (systemd-resolved, as
+// on GitHub's Ubuntu runners) the empty /run took it, and the restore could not resolve nuget.org (dogfood c48).
+export const bwrapArgs = (writable, { network = false, hidden = [], readable = [], resolv = '/etc/resolv.conf' } = {}) => [
   '--ro-bind', '/', '/', '--dev', '/dev', '--proc', '/proc', '--tmpfs', '/tmp',
   ...[...new Set(['/run', ...['/var/run'].filter((p) => fs.existsSync(p)).map(real)])].flatMap((p) => ['--tmpfs', p]),
+  ...(network && fs.existsSync(resolv) && real(resolv) !== resolv ? ['--ro-bind', real(resolv), real(resolv)] : []),
   ...hidden.flatMap((h) => ['--tmpfs', real(h)]),
   ...readable.filter((r) => fs.existsSync(r) && [...hidden, '/tmp'].some((h) => isInside(real(r), real(h)))).flatMap((r) => ['--ro-bind', real(r), real(r)]),
   ...writable.flatMap((w) => ['--bind', real(w), real(w)]),

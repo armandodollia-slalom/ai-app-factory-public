@@ -18,7 +18,7 @@ import { setting } from '../../pipeline/lib/settings.mjs';
 import { packById } from '../../factory/lib/detect.mjs';
 import { COUNCIL_STAGE, PRODUCER, councilVerifier, formatGaps } from '../../feature-verification/lib/verify.mjs';
 import { proofApproach } from './approach.mjs';
-import { CONTRACT } from './diff.mjs';
+import { CASE_FILES, CONTRACT } from './diff.mjs';
 import { adapterHash } from './closure.mjs';
 import { ADAPTER, adapterDir, readLock } from './store.mjs';
 import { INPUT_RULE } from './entries.mjs';
@@ -42,7 +42,11 @@ export function adapterTask({ rule, folder, round, gaps = [] }) {
     '',
     'Files: `code/Ops.cs` (or the pack\'s equivalent: each case through the application\'s own entry points; the pack\'s template beside it stays as it is), `lean/Main.lean` (the model binary: the same contract over the locked model\'s functions, importing only the model), `cases.json` (the operations and their argument ranges, for the shared case generator) and `boundary-cases.jsonl` (the type limits and regressions the random cases miss).',
     '',
-    `The rule's state (\`surface.json\` \`state\`) and its entry points (\`entryPoints\`) are what the surface check reads. In TypeScript and JavaScript each guarded field, and every member of its class, static or instance, that is no entry point, must be ES \`#private\` (\`surface.json\` names \`#status\`), so the runtime itself refuses every access from outside the class: the surface check fails otherwise. In C# the guarded state is a private field, exposed by a getter (\`surface.json\` names the field, \`_status\`), or a property with no setter, so a mapper such as AutoMapper does not write it by convention; an ORM still can (EF Core writes the private field it maps), so the surface check refuses EF Core's writes of the guarded state (\`ExecuteUpdate\`'s \`SetProperty\`, \`Property(...).CurrentValue\`, \`SetValues\` on its entity's entry) in every file. Each entry point names its exact parameter list, plain names only, as the adapter calls it: an instance member (\`pay()\`, \`pay(amount)\`), a getter (\`get status()\`), the constructor (\`constructor()\` or the class name) or, as \`static make()\`, a static member; no setter is an entry point. An entry point reads only what the adapter passes, by ${INPUT_RULE}. The code the entry points run in other files must be in the rule's area (the area rule), and a package the guarded code calls is listed in \`surface.json\` \`trustedPackages\` only when the owner trusts it like the toolchain. The class has no async function, generator, \`await\` or \`yield\` (the model is synchronous).`,
+    CASE_FILES,
+    '',
+    'After your round the adapter runs as the rule gate runs it: the rule\'s check builds `lean/Main.lean` with the rule\'s pinned Lean toolchain (`formal/lean-toolchain`), the code side builds in its sandbox, and the differential test runs; an adapter that does not build or whose cases disagree comes back to you with the gate\'s words before the council reviews it.',
+    '',
+    `The rule's state (\`surface.json\` \`state\`) and its entry points (\`entryPoints\`) are what the surface check reads. In TypeScript and JavaScript each guarded field, and every member of its class, static or instance, that is no entry point, must be ES \`#private\` (\`surface.json\` names \`#status\`), so the runtime itself refuses every access from outside the class: the surface check fails otherwise. In C# the guarded state is a private field, exposed by a getter (\`surface.json\` names the field, \`_status\`), or a property with no setter, so a mapper such as AutoMapper does not write it by convention; an ORM still can (EF Core writes the private field it maps), so the surface check refuses EF Core's writes of the guarded state (\`ExecuteUpdate\`'s \`SetProperty\`, \`Property(...).CurrentValue\`, \`SetValues\` on its entity's entry) in every file. Each entry point names its exact parameter list, plain names only, as the adapter calls it: an instance member (\`pay()\`, \`pay(amount)\`), a getter (\`get status()\`), the constructor (\`constructor()\` or the class name) or, as \`static make()\`, a static member; no setter is an entry point. An entry point reads only what the adapter passes, by ${INPUT_RULE}. The code the entry points run in other files must be in the rule's area (the area rule; the input rule's write-only sink excepted), and a package the guarded code calls is listed in \`surface.json\` \`trustedPackages\` only when the owner trusts it like the toolchain. The class has no async function, generator, \`await\` or \`yield\` (the model is synchronous).`,
     '',
     `## The rule in plain words`,
     '',
@@ -53,12 +57,18 @@ export function adapterTask({ rule, folder, round, gaps = [] }) {
 }
 
 // The writer's rounds and the test automation council's (councilVerifier), until it passes or the rounds run out: the
-// last verdict.
-async function writeAndReview(config, rule, { run, runMember, worktree, folder }) {
+// last verdict. Each round's adapter first runs as the gate runs it (`trial`, gate.mjs adapterTrial); one that does not
+// goes back to the writer with the gate's words, unseen by the council (`verdict.trial`).
+async function writeAndReview(config, rule, { run, runMember, worktree, folder, trial }) {
   const council = councilFor(config, COUNCIL_STAGE.automation, { subject: rule.id });
   let verdict = { gaps: [] };
   for (let round = 1; round <= council.maxCouncilRounds; round++) {
     await run({ name: PRODUCER.automation, task: adapterTask({ rule, folder, round, gaps: verdict.gaps }), mode: 'write', cwd: worktree, usage: { stage: 'rules-adapter', story: rule.id, round } });
+    const failed = await trial({ ...config, root: worktree }, rule);
+    if (failed) {
+      verdict = { passed: false, trial: failed, gaps: [{ category: 'adapter', case: 'the gate\'s run of the adapter (its check and differential test)', location: folder, detail: failed }] };
+      continue;
+    }
     const diff = git(worktree, ['diff', '--no-color', 'HEAD', '--', folder]).stdout + git(worktree, ['ls-files', '--others', '--exclude-standard', '--', folder]).stdout;
     const task = `# Review the differential-test adapter of ${rule.id}\n\n${adapterTask({ rule, folder, round: 1 })}\n\n## The change\n\n\`\`\`\`diff\n${diff.slice(0, 100_000)}\n\`\`\`\``;
     verdict = await councilVerifier(config, { stage: 'automation', story: { key: rule.id, worktree, step: 'rule-adapter' }, round, task, council, runMember });
@@ -87,9 +97,10 @@ export function adapterReview(config, rule, { branch, sha, files, adapterHash, s
 }
 
 // Writes and reviews a rule's adapter, then asks the owner to approve it. Returns { status: 'review' | 'waiting' |
-// 'not-passed' | 'not-supported', branch, worktree, merged, issue }. A rule whose adapter already waits for the owner
-// is not written again.
-export async function writeAdapter(config, rule, { run = (o) => runAgentAsync(config, o), runMember = null, base = 'HEAD' } = {}) {
+// 'not-passed' | 'not-supported', branch, worktree, merged, issue, reason }. A rule whose adapter already waits for the
+// owner is not written again. `trial`: the adapter's run as the gate runs it (gate.mjs adapterTrial, loaded when used:
+// the gate imports this module).
+export async function writeAdapter(config, rule, { run = (o) => runAgentAsync(config, o), runMember = null, base = 'HEAD', trial = async (...a) => (await import('./gate.mjs')).adapterTrial(...a) } = {}) {
   const approach = proofApproach(config, rule);
   const pack = packById(config.installRoot, approach.pack);
   if (!approach.supported || !pack?.rules?.adapter) return { status: 'not-supported', reason: approach.reason };
@@ -101,8 +112,8 @@ export async function writeAdapter(config, rule, { run = (o) => runAgentAsync(co
   const folder = path.relative(config.root, adapterDir(config, rule.id));
   const template = path.join(pack.dir, 'rules', ADAPTER);
   if (fs.existsSync(template)) fs.cpSync(template, path.join(worktree, folder), { recursive: true });
-  const verdict = await writeAndReview(config, rule, { run, runMember, worktree, folder });
-  if (!verdict.passed) return { status: 'not-passed', branch, worktree, merged: verdict };
+  const verdict = await writeAndReview(config, rule, { run, runMember, worktree, folder, trial });
+  if (!verdict.passed) return { status: 'not-passed', branch, worktree, merged: verdict, reason: verdict.trial ?? null };
   const own = { ...config, root: worktree };
   const hashed = adapterHash(adapterDir(own, rule.id));
   git(worktree, ['add', '--', folder]);

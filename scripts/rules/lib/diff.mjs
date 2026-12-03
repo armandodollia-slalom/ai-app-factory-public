@@ -35,8 +35,10 @@ function arg(next, spec) {
   throw new ContractError(`an argument schema needs "int" or "pick": ${JSON.stringify(spec)}`);
 }
 
-// `count` random cases from the adapter's schema (`cases.json`): `{"sequences": [{"weight": w, "length": [lo, hi],
-// "ops": [{"op": "<name>", "args": [<arg schema>...]}]}]}`; a sequence is picked by weight, then its operations.
+// The adapter's case files as the generator and readBoundary read them: the adapter brief quotes it (adapter.mjs).
+export const CASE_FILES = '`cases.json` is `{"sequences": [{"weight": <w>, "length": [<lo>, <hi>], "ops": [{"op": "<name>", "args": [<argument>, ...]}, ...]}, ...]}`, nothing else: a case picks a sequence by weight, then between `<lo>` and `<hi>` operations from its `ops`; an argument is `{"int": [<lo>, <hi>]}` (limits included) or `{"pick": [<JSON values>]}`, no other kind. `boundary-cases.jsonl` holds one case per line, `{"ops": [{"op": "<name>", "args": [<JSON values>]}, ...]}`; the harness gives it its id.';
+
+// `count` random cases from the adapter's schema (`cases.json`, CASE_FILES); a sequence is picked by weight, then its operations.
 export function generateCases(schema, { count, seed }) {
   const next = rng(seed);
   const seqs = schema.sequences ?? [];
