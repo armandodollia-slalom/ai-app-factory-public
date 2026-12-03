@@ -1,0 +1,18 @@
+# The trusted tree: built before the prover build, from the hashed Model.lean and Spec.lean,
+# the rule's adapter Main.lean, and the harness RuleCheck.lean. It contains no prover file.
+name = "OrderModelTrusted"
+version = "0.1.0"
+defaultTargets = ["OrderModel", "ordermodel", "rulecheck"]
+
+[[lean_lib]]
+name = "OrderModel"
+roots = ["OrderModel.Model", "OrderModel.Spec"]
+
+[[lean_exe]]
+name = "ordermodel"
+root = "Main"
+
+[[lean_exe]]
+name = "rulecheck"
+root = "RuleCheck"
+supportInterpreter = true

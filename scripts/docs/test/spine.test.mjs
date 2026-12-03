@@ -21,7 +21,8 @@ test('the compact spine carries every decision, every spine step and group, and 
   for (const g of flow.spineGroups) assert.ok(ids.has(g.id), g.id);
   assert.equal(ids.size, spineNodes(flow).length + flow.spineGroups.length);
   for (const n of flow.nodes.filter((x) => x.spine === false)) assert.ok(!ids.has(n.id), `${n.id} is left out of the compact spine`);
-  assert.ok(ids.size <= 50, `${ids.size} nodes: keep the spine readable in a narrow column`);
+  // 50 before the proven rules; the proof stage and the story council (epic #48) are one node each.
+  assert.ok(ids.size <= 52, `${ids.size} nodes: keep the spine readable in a narrow column`);
   const r = checkSpine(flow, spineMarkdown(flow));
   assert.deepEqual(r.problems, []);
   assert.equal(r.blocks, 1);

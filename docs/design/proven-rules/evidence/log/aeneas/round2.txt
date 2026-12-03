@@ -1,0 +1,63 @@
+✖ [3619/3621] Building Refinement (90s)
+trace: .> LEAN_PATH=<spike>/aeneas/proof/.lake/packages/Cli/.lake/build/lib/lean:<spike>/aeneas/proof/.lake/packages/batteries/.lake/build/lib/lean:<spike>/aeneas/proof/.lake/packages/Qq/.lake/build/lib/lean:<spike>/aeneas/proof/.lake/packages/aesop/.lake/build/lib/lean:<spike>/aeneas/proof/.lake/packages/proofwidgets/.lake/build/lib/lean:<spike>/aeneas/proof/.lake/packages/importGraph/.lake/build/lib/lean:<spike>/aeneas/proof/.lake/packages/LeanSearchClient/.lake/build/lib/lean:<spike>/aeneas/proof/.lake/packages/plausible/.lake/build/lib/lean:<spike>/aeneas/proof/.lake/packages/mathlib/.lake/build/lib/lean:<spike>/tools/aeneas-dl/aeneas/backends/lean/.lake/build/lib/lean:<spike>/aeneas/proof/.lake/build/lib/lean <spike>/tools/elan/toolchains/leanprover--lean4---v4.36.0/bin/lean <spike>/aeneas/proof/Refinement.lean -o <spike>/aeneas/proof/.lake/build/lib/lean/Refinement.olean -i <spike>/aeneas/proof/.lake/build/lib/lean/Refinement.ilean -c <spike>/aeneas/proof/.lake/build/ir/Refinement.c --setup <spike>/aeneas/proof/.lake/build/ir/Refinement.setup.json --json
+error: Refinement.lean:30:2: Invalid pattern(s): `r` is an explicit pattern variable, but it only occurs in positions that are inaccessible to pattern matching:
+  {
+    approx :=
+      .(fun x =>
+        match x with
+        | 0 => PUnit.unit
+        | n.succ =>
+          Data.Coinductive.PF.map (Data.Coinductive.ITreeF RustEffect (order_rules.Status × Bool)) (fun c => c.approx n)
+            (Data.Coinductive.ITreeF.ret r)),
+    is_coherent := ⋯ }
+warning: Refinement.lean:39:13: declaration uses `sorry`
+warning: Refinement.lean:37:8: declaration uses `sorry`
+warning: Refinement.lean:39:20: This simp argument is unused:
+  h
+
+Hint: Omit it from the simp argument list.
+  [apply] simp only [stepR]
+
+Note: This linter can be disabled with `set_option linter.unusedSimpArgs false`
+warning: Refinement.lean:40:2: Unused tactic linter: `exact congrArg Prod.fst hr` does not change the goal.
+
+Note: This linter can be disabled with `set_option linter.unusedTactic false`
+error: Refinement.lean:57:73: unsolved goals
+s : order_rules.Status
+ops : List order_rules.Op
+i j : ℕ
+hi : i < (traceR s ops).length
+hj : j < (traceR s ops).length
+hij : i ≤ j
+hc : (traceR s ops)[i] = order_rules.Status.Cancelled
+hm : List.map toM (traceR s ops) = OrderModel.trace (toM s) (List.map opM ops)
+hlen : (List.map toM (traceR s ops)).length = (traceR s ops).length
+hi' : i < (OrderModel.trace (toM s) (List.map opM ops)).length
+hj' : j < (OrderModel.trace (toM s) (List.map opM ops)).length
+this : (List.map toM (traceR s ops))[i] = toM (traceR s ops)[i]
+⊢ i < (List.map toM (traceR s ops)).length
+error: Refinement.lean:52:64: unsolved goals
+s : order_rules.Status
+ops : List order_rules.Op
+i j : ℕ
+hi : i < (traceR s ops).length
+hj : j < (traceR s ops).length
+hij : i ≤ j
+hc : (traceR s ops)[i] = order_rules.Status.Cancelled
+hm : List.map toM (traceR s ops) = OrderModel.trace (toM s) (List.map opM ops)
+hlen : (List.map toM (traceR s ops)).length = (traceR s ops).length
+hi' : i < (OrderModel.trace (toM s) (List.map opM ops)).length
+hj' : j < (OrderModel.trace (toM s) (List.map opM ops)).length
+hci : (OrderModel.trace (toM s) (List.map opM ops))[i] = OrderModel.Status.cancelled
+hr :
+  (OrderModel.trace (toM s) (List.map opM ops))[j] ≠ OrderModel.Status.paid ∧
+    (OrderModel.trace (toM s) (List.map opM ops))[j] ≠ OrderModel.Status.shipped
+hj2 : (List.map toM (traceR s ops))[j] = toM (traceR s ops)[j]
+⊢ j < (List.map toM (traceR s ops)).length
+error: Refinement.lean:71:2: failed to synthesize
+  Decidable (order_rules.add_units 2147483647#i32 1#i32 = fail Error.integerOverflow)
+
+Hint: Additional diagnostic information may be available using the `set_option diagnostics true` command.
+Some required targets logged failures:
+- Refinement
+error: build failed

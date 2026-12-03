@@ -1,0 +1,1346 @@
+{
+  "$comment": "How this pack proves the rules of epic #48 (docs/ai-pipeline/proven-rules.md, a native pack): Nagini proves the shipped Python code itself, with no differential test.",
+  "kernel": "nagini",
+  "comments": "hash",
+  "why": "Nagini 1.3.1 (Viper), run by the factory's gate on every module (it verifies only the module it is given): it catches a code bug, a dropped postcondition and a vacuous lemma; it accepts Assume and ContractOnly with exit 0, which the gate's cheat scan refuses; a changed statement or check fails at the hash (GEN-29 trial, approach.md).",
+  "ci": {
+    "size": "a Python 3.12 venv with nagini and z3, about 194 MB"
+  },
+  "surface": {
+    "writes": "python",
+    "deny": [],
+    "reflective": {
+      "$comment": "The surface check's refusals in every Python file but the verified one (reflective.mjs pythonRefs, py_facts.py), the parse of a native rule's own files (parsed.mjs) and the Nagini cheat words (kernels.mjs) read these lists, and only these (council round 6, F1). Python enforces no type, so everything is judged by name. `blanket`: names that run or reach code the check cannot read, used as code. `named`: the functions that name an attribute by a string (`stores`: those of them that store; `probes`: those that only test, which may take any name). `dunders`: the dunder names allowed as attributes and strings (any other fails, and so does a string piece that can build one: a literal holding a dunder shape, or starting or ending with `_` where strings are built (`+`, `%`, `*`, an f-string, a `builders` method), and a `spellers` call that makes characters from numbers). `imports`: the only modules a file outside the verified one may import: the standard-library modules `attributes` lists (council round 7, R6-1 and SOL-29: each with the only attributes a file may use, `allow`, a dotted key a submodule; `readOnly` ones may only be read in place: subscripted, compared or iterated, never written, called through or copied to another name; nothing here evaluates or resolves a string or stores an attribute by name), the app's own modules, its declared dependencies and the verifier's contract library (`contracts`), third-party code being trusted like the toolchain. A module attribute is never stored or deleted, and a module is never taken as a value. `frames`: interpreter internals refused as attributes anywhere (frames and tracebacks reach every module's globals). `scalars`: the built-in scalar and numeric types no class may subclass or alias (the verified code takes their values; council round 7, SOL-28), and `enums` the enum types, which are such types and class makers both (each name stated once). `defines`: the only dunder methods and attributes a class outside the verified file may define (no comparison, hashing, conversion, copying or attribute hook: a value that lies about what it is fails, SOL-28). `makers`: with `enums`, the callables that make a class from a dict of names (`type`, a metaclass, an enum type's functional API), refused by the name a name or an attribute ends in, whatever module it comes from (council round 9, R9-CC-3), but as a class statement's `metaclass=` keyword and, for `type`, but called on one argument and compared (council round 8, R8-1 and SOL-33). A dunder name is refused like a dunder attribute (`__path__`, `__spec__`). Every parameter of every function of the verified file has a plain-name annotation (a builtin, or a class the file defines; no string, `Annotated`, dotted or aliased form, no `*args` or `**kwargs`) and the function checks its exact type at entry (`if type(x) is not int: raise Exception(...)`), with only its docstring and its `contractCalls` before the checks (council round 9, R9-1, SOL-40), whose arguments are plain names, literals, comparisons, `not`, `and` and `or` over those, `contractValues` calls (Result(), Old(x)), `type(x)` and the statement's functions (council round 10); a method's own `self` or `cls` is checked against its class (`if type(self) is not Order: raise ...`), and the verified file binds no builtin's name and uses staticmethod and classmethod only as bare decorators (the builtin rule).",
+      "resolver": "python",
+      "blanket": [
+        "exec",
+        "eval",
+        "compile",
+        "globals",
+        "locals",
+        "vars",
+        "breakpoint",
+        "__import__",
+        "__builtins__"
+      ],
+      "named": [
+        "getattr",
+        "setattr",
+        "delattr",
+        "hasattr"
+      ],
+      "stores": [
+        "setattr",
+        "delattr"
+      ],
+      "probes": [
+        "hasattr"
+      ],
+      "dunders": [
+        "__name__",
+        "__file__",
+        "__doc__",
+        "__all__",
+        "__main__"
+      ],
+      "imports": {
+        "attributes": {
+          "__future__": {
+            "allow": [
+              "annotations"
+            ]
+          },
+          "abc": {
+            "allow": [
+              "ABC",
+              "ABCMeta",
+              "abstractmethod"
+            ]
+          },
+          "array": {
+            "allow": [
+              "array"
+            ]
+          },
+          "asyncio": {
+            "allow": [
+              "CancelledError",
+              "Condition",
+              "Event",
+              "Future",
+              "Lock",
+              "Queue",
+              "Semaphore",
+              "Task",
+              "TimeoutError",
+              "as_completed",
+              "create_task",
+              "gather",
+              "run",
+              "sleep",
+              "timeout",
+              "wait",
+              "wait_for"
+            ]
+          },
+          "atexit": {
+            "allow": [
+              "register",
+              "unregister"
+            ]
+          },
+          "base64": {
+            "allow": [
+              "b16decode",
+              "b16encode",
+              "b32decode",
+              "b32encode",
+              "b64decode",
+              "b64encode",
+              "standard_b64decode",
+              "standard_b64encode",
+              "urlsafe_b64decode",
+              "urlsafe_b64encode"
+            ]
+          },
+          "binascii": {
+            "allow": [
+              "Error",
+              "crc32",
+              "hexlify",
+              "unhexlify"
+            ]
+          },
+          "bisect": {
+            "allow": [
+              "bisect",
+              "bisect_left",
+              "bisect_right",
+              "insort",
+              "insort_left",
+              "insort_right"
+            ]
+          },
+          "bz2": {
+            "allow": [
+              "compress",
+              "decompress"
+            ]
+          },
+          "calendar": {
+            "allow": [
+              "MONDAY",
+              "SUNDAY",
+              "day_abbr",
+              "day_name",
+              "isleap",
+              "leapdays",
+              "month_abbr",
+              "month_name",
+              "monthcalendar",
+              "monthrange",
+              "timegm",
+              "weekday"
+            ]
+          },
+          "collections": {
+            "allow": [
+              "ChainMap",
+              "Counter",
+              "OrderedDict",
+              "UserDict",
+              "UserList",
+              "UserString",
+              "defaultdict",
+              "deque",
+              "namedtuple"
+            ]
+          },
+          "collections.abc": {
+            "allow": [
+              "AsyncGenerator",
+              "AsyncIterable",
+              "AsyncIterator",
+              "Awaitable",
+              "Callable",
+              "Collection",
+              "Container",
+              "Coroutine",
+              "Generator",
+              "Hashable",
+              "ItemsView",
+              "Iterable",
+              "Iterator",
+              "KeysView",
+              "Mapping",
+              "MutableMapping",
+              "MutableSequence",
+              "MutableSet",
+              "Reversible",
+              "Sequence",
+              "Set",
+              "Sized",
+              "ValuesView"
+            ]
+          },
+          "colorsys": {
+            "allow": [
+              "hls_to_rgb",
+              "hsv_to_rgb",
+              "rgb_to_hls",
+              "rgb_to_hsv",
+              "rgb_to_yiq",
+              "yiq_to_rgb"
+            ]
+          },
+          "concurrent.futures": {
+            "allow": [
+              "ALL_COMPLETED",
+              "FIRST_COMPLETED",
+              "FIRST_EXCEPTION",
+              "Future",
+              "ProcessPoolExecutor",
+              "ThreadPoolExecutor",
+              "TimeoutError",
+              "as_completed",
+              "wait"
+            ]
+          },
+          "configparser": {
+            "allow": [
+              "ConfigParser",
+              "Error",
+              "NoOptionError",
+              "NoSectionError"
+            ]
+          },
+          "contextlib": {
+            "allow": [
+              "AsyncExitStack",
+              "ExitStack",
+              "aclosing",
+              "asynccontextmanager",
+              "closing",
+              "contextmanager",
+              "nullcontext",
+              "redirect_stderr",
+              "redirect_stdout",
+              "suppress"
+            ]
+          },
+          "contextvars": {
+            "allow": [
+              "ContextVar"
+            ]
+          },
+          "copy": {
+            "allow": [
+              "copy",
+              "deepcopy"
+            ]
+          },
+          "csv": {
+            "allow": [
+              "DictReader",
+              "DictWriter",
+              "Error",
+              "QUOTE_ALL",
+              "QUOTE_MINIMAL",
+              "QUOTE_NONE",
+              "QUOTE_NONNUMERIC",
+              "excel",
+              "excel_tab",
+              "reader",
+              "unix_dialect",
+              "writer"
+            ]
+          },
+          "dataclasses": {
+            "allow": [
+              "FrozenInstanceError",
+              "InitVar",
+              "KW_ONLY",
+              "MISSING",
+              "asdict",
+              "astuple",
+              "dataclass",
+              "field",
+              "fields",
+              "is_dataclass"
+            ]
+          },
+          "datetime": {
+            "allow": [
+              "MAXYEAR",
+              "MINYEAR",
+              "UTC",
+              "date",
+              "datetime",
+              "time",
+              "timedelta",
+              "timezone",
+              "tzinfo"
+            ]
+          },
+          "decimal": {
+            "allow": [
+              "Context",
+              "Decimal",
+              "DivisionByZero",
+              "InvalidOperation",
+              "ROUND_CEILING",
+              "ROUND_DOWN",
+              "ROUND_FLOOR",
+              "ROUND_HALF_DOWN",
+              "ROUND_HALF_EVEN",
+              "ROUND_HALF_UP",
+              "ROUND_UP",
+              "localcontext"
+            ]
+          },
+          "difflib": {
+            "allow": [
+              "SequenceMatcher",
+              "context_diff",
+              "get_close_matches",
+              "ndiff",
+              "unified_diff"
+            ]
+          },
+          "enum": {
+            "allow": [
+              "Enum",
+              "Flag",
+              "IntEnum",
+              "IntFlag",
+              "StrEnum",
+              "auto",
+              "unique"
+            ]
+          },
+          "errno": {
+            "allow": [
+              "EACCES",
+              "EAGAIN",
+              "EEXIST",
+              "EINTR",
+              "EINVAL",
+              "EISDIR",
+              "ENOENT",
+              "ENOTDIR",
+              "EPERM",
+              "errorcode"
+            ]
+          },
+          "fnmatch": {
+            "allow": [
+              "filter",
+              "fnmatch",
+              "fnmatchcase",
+              "translate"
+            ]
+          },
+          "fractions": {
+            "allow": [
+              "Fraction"
+            ]
+          },
+          "functools": {
+            "allow": [
+              "cache",
+              "cached_property",
+              "cmp_to_key",
+              "lru_cache",
+              "partial",
+              "partialmethod",
+              "reduce",
+              "total_ordering"
+            ]
+          },
+          "getpass": {
+            "allow": [
+              "getpass",
+              "getuser"
+            ]
+          },
+          "glob": {
+            "allow": [
+              "escape",
+              "glob",
+              "iglob"
+            ]
+          },
+          "graphlib": {
+            "allow": [
+              "CycleError",
+              "TopologicalSorter"
+            ]
+          },
+          "gzip": {
+            "allow": [
+              "BadGzipFile",
+              "GzipFile",
+              "compress",
+              "decompress",
+              "open"
+            ]
+          },
+          "hashlib": {
+            "allow": [
+              "blake2b",
+              "blake2s",
+              "file_digest",
+              "md5",
+              "new",
+              "pbkdf2_hmac",
+              "scrypt",
+              "sha1",
+              "sha224",
+              "sha256",
+              "sha384",
+              "sha3_256",
+              "sha3_512",
+              "sha512"
+            ]
+          },
+          "heapq": {
+            "allow": [
+              "heapify",
+              "heappop",
+              "heappush",
+              "heappushpop",
+              "heapreplace",
+              "merge",
+              "nlargest",
+              "nsmallest"
+            ]
+          },
+          "hmac": {
+            "allow": [
+              "HMAC",
+              "compare_digest",
+              "digest",
+              "new"
+            ]
+          },
+          "html": {
+            "allow": [
+              "escape",
+              "unescape"
+            ]
+          },
+          "http": {
+            "allow": [
+              "HTTPMethod",
+              "HTTPStatus"
+            ]
+          },
+          "io": {
+            "allow": [
+              "BufferedReader",
+              "BufferedWriter",
+              "BytesIO",
+              "IOBase",
+              "RawIOBase",
+              "SEEK_CUR",
+              "SEEK_END",
+              "SEEK_SET",
+              "StringIO",
+              "TextIOBase",
+              "TextIOWrapper",
+              "UnsupportedOperation"
+            ]
+          },
+          "ipaddress": {
+            "allow": [
+              "AddressValueError",
+              "IPv4Address",
+              "IPv4Network",
+              "IPv6Address",
+              "IPv6Network",
+              "ip_address",
+              "ip_interface",
+              "ip_network"
+            ]
+          },
+          "itertools": {
+            "allow": [
+              "accumulate",
+              "batched",
+              "chain",
+              "combinations",
+              "combinations_with_replacement",
+              "compress",
+              "count",
+              "cycle",
+              "dropwhile",
+              "filterfalse",
+              "groupby",
+              "islice",
+              "pairwise",
+              "permutations",
+              "product",
+              "repeat",
+              "starmap",
+              "takewhile",
+              "tee",
+              "zip_longest"
+            ]
+          },
+          "json": {
+            "allow": [
+              "JSONDecodeError",
+              "JSONDecoder",
+              "JSONEncoder",
+              "dump",
+              "dumps",
+              "load",
+              "loads"
+            ]
+          },
+          "logging": {
+            "allow": [
+              "CRITICAL",
+              "DEBUG",
+              "ERROR",
+              "FATAL",
+              "FileHandler",
+              "Filter",
+              "Formatter",
+              "Handler",
+              "INFO",
+              "LogRecord",
+              "Logger",
+              "LoggerAdapter",
+              "NOTSET",
+              "NullHandler",
+              "StreamHandler",
+              "WARN",
+              "WARNING",
+              "basicConfig",
+              "captureWarnings",
+              "critical",
+              "debug",
+              "disable",
+              "error",
+              "exception",
+              "getLevelName",
+              "getLogger",
+              "info",
+              "log",
+              "shutdown",
+              "warning"
+            ]
+          },
+          "lzma": {
+            "allow": [
+              "compress",
+              "decompress"
+            ]
+          },
+          "math": {
+            "allow": [
+              "acos",
+              "asin",
+              "atan",
+              "atan2",
+              "ceil",
+              "comb",
+              "copysign",
+              "cos",
+              "cosh",
+              "degrees",
+              "dist",
+              "e",
+              "exp",
+              "expm1",
+              "fabs",
+              "factorial",
+              "floor",
+              "fmod",
+              "frexp",
+              "fsum",
+              "gcd",
+              "hypot",
+              "inf",
+              "isclose",
+              "isfinite",
+              "isinf",
+              "isnan",
+              "isqrt",
+              "lcm",
+              "ldexp",
+              "log",
+              "log10",
+              "log1p",
+              "log2",
+              "modf",
+              "nan",
+              "perm",
+              "pi",
+              "pow",
+              "prod",
+              "radians",
+              "remainder",
+              "sin",
+              "sinh",
+              "sqrt",
+              "tan",
+              "tanh",
+              "tau",
+              "trunc"
+            ]
+          },
+          "mimetypes": {
+            "allow": [
+              "guess_extension",
+              "guess_type"
+            ]
+          },
+          "operator": {
+            "allow": [
+              "abs",
+              "add",
+              "and_",
+              "concat",
+              "contains",
+              "countOf",
+              "eq",
+              "floordiv",
+              "ge",
+              "getitem",
+              "gt",
+              "index",
+              "indexOf",
+              "invert",
+              "is_",
+              "is_not",
+              "itemgetter",
+              "le",
+              "length_hint",
+              "lshift",
+              "lt",
+              "matmul",
+              "mod",
+              "mul",
+              "ne",
+              "neg",
+              "not_",
+              "or_",
+              "pos",
+              "pow",
+              "rshift",
+              "sub",
+              "truediv",
+              "truth",
+              "xor"
+            ]
+          },
+          "os": {
+            "allow": [
+              "PathLike",
+              "cpu_count",
+              "curdir",
+              "devnull",
+              "environ",
+              "extsep",
+              "fsdecode",
+              "fsencode",
+              "fspath",
+              "getcwd",
+              "getenv",
+              "getpid",
+              "linesep",
+              "listdir",
+              "makedirs",
+              "mkdir",
+              "name",
+              "pardir",
+              "pathsep",
+              "remove",
+              "removedirs",
+              "rename",
+              "replace",
+              "rmdir",
+              "scandir",
+              "sep",
+              "stat",
+              "unlink",
+              "urandom",
+              "walk"
+            ]
+          },
+          "os.path": {
+            "allow": [
+              "abspath",
+              "basename",
+              "commonpath",
+              "commonprefix",
+              "dirname",
+              "exists",
+              "expanduser",
+              "expandvars",
+              "getatime",
+              "getctime",
+              "getmtime",
+              "getsize",
+              "isabs",
+              "isdir",
+              "isfile",
+              "islink",
+              "join",
+              "lexists",
+              "normcase",
+              "normpath",
+              "realpath",
+              "relpath",
+              "samefile",
+              "sep",
+              "split",
+              "splitext"
+            ]
+          },
+          "pathlib": {
+            "allow": [
+              "Path",
+              "PosixPath",
+              "PurePath",
+              "PurePosixPath",
+              "PureWindowsPath",
+              "WindowsPath"
+            ]
+          },
+          "platform": {
+            "allow": [
+              "architecture",
+              "machine",
+              "node",
+              "platform",
+              "processor",
+              "python_version",
+              "release",
+              "system"
+            ]
+          },
+          "pprint": {
+            "allow": [
+              "PrettyPrinter",
+              "pformat",
+              "pp",
+              "pprint"
+            ]
+          },
+          "queue": {
+            "allow": [
+              "Empty",
+              "Full",
+              "LifoQueue",
+              "PriorityQueue",
+              "Queue",
+              "SimpleQueue"
+            ]
+          },
+          "random": {
+            "allow": [
+              "Random",
+              "SystemRandom",
+              "choice",
+              "choices",
+              "gauss",
+              "getrandbits",
+              "randint",
+              "random",
+              "randrange",
+              "sample",
+              "seed",
+              "shuffle",
+              "uniform"
+            ]
+          },
+          "re": {
+            "allow": [
+              "A",
+              "ASCII",
+              "DOTALL",
+              "I",
+              "IGNORECASE",
+              "M",
+              "MULTILINE",
+              "Match",
+              "NOFLAG",
+              "Pattern",
+              "S",
+              "U",
+              "UNICODE",
+              "VERBOSE",
+              "X",
+              "compile",
+              "error",
+              "escape",
+              "findall",
+              "finditer",
+              "fullmatch",
+              "match",
+              "purge",
+              "search",
+              "split",
+              "sub",
+              "subn"
+            ]
+          },
+          "sched": {
+            "allow": [
+              "scheduler"
+            ]
+          },
+          "secrets": {
+            "allow": [
+              "SystemRandom",
+              "choice",
+              "compare_digest",
+              "randbelow",
+              "randbits",
+              "token_bytes",
+              "token_hex",
+              "token_urlsafe"
+            ]
+          },
+          "shlex": {
+            "allow": [
+              "join",
+              "quote",
+              "split"
+            ]
+          },
+          "shutil": {
+            "allow": [
+              "copy",
+              "copy2",
+              "copyfile",
+              "copyfileobj",
+              "copytree",
+              "disk_usage",
+              "get_terminal_size",
+              "make_archive",
+              "move",
+              "rmtree",
+              "unpack_archive",
+              "which"
+            ]
+          },
+          "sqlite3": {
+            "allow": [
+              "Connection",
+              "Cursor",
+              "DatabaseError",
+              "Error",
+              "IntegrityError",
+              "OperationalError",
+              "PARSE_COLNAMES",
+              "PARSE_DECLTYPES",
+              "ProgrammingError",
+              "Row",
+              "connect"
+            ]
+          },
+          "stat": {
+            "allow": [
+              "ST_MODE",
+              "ST_MTIME",
+              "ST_SIZE",
+              "S_IMODE",
+              "S_ISDIR",
+              "S_ISLNK",
+              "S_ISREG",
+              "filemode"
+            ]
+          },
+          "statistics": {
+            "allow": [
+              "NormalDist",
+              "StatisticsError",
+              "fmean",
+              "geometric_mean",
+              "harmonic_mean",
+              "mean",
+              "median",
+              "median_grouped",
+              "median_high",
+              "median_low",
+              "mode",
+              "multimode",
+              "pstdev",
+              "pvariance",
+              "quantiles",
+              "stdev",
+              "variance"
+            ]
+          },
+          "string": {
+            "allow": [
+              "Template",
+              "ascii_letters",
+              "ascii_lowercase",
+              "ascii_uppercase",
+              "capwords",
+              "digits",
+              "hexdigits",
+              "octdigits",
+              "printable",
+              "punctuation",
+              "whitespace"
+            ]
+          },
+          "struct": {
+            "allow": [
+              "Struct",
+              "calcsize",
+              "error",
+              "iter_unpack",
+              "pack",
+              "pack_into",
+              "unpack",
+              "unpack_from"
+            ]
+          },
+          "subprocess": {
+            "allow": [
+              "CalledProcessError",
+              "CompletedProcess",
+              "DEVNULL",
+              "PIPE",
+              "Popen",
+              "STDOUT",
+              "SubprocessError",
+              "TimeoutExpired",
+              "call",
+              "check_call",
+              "check_output",
+              "run"
+            ]
+          },
+          "sys": {
+            "allow": [
+              "argv",
+              "byteorder",
+              "exc_info",
+              "exception",
+              "executable",
+              "exit",
+              "flags",
+              "float_info",
+              "getdefaultencoding",
+              "getfilesystemencoding",
+              "getrecursionlimit",
+              "getsizeof",
+              "hexversion",
+              "implementation",
+              "int_info",
+              "maxsize",
+              "maxunicode",
+              "path",
+              "platform",
+              "stderr",
+              "stdin",
+              "stdout",
+              "version",
+              "version_info"
+            ],
+            "readOnly": [
+              "path"
+            ]
+          },
+          "tarfile": {
+            "allow": [
+              "TarError",
+              "TarFile",
+              "TarInfo",
+              "is_tarfile",
+              "open"
+            ]
+          },
+          "tempfile": {
+            "allow": [
+              "NamedTemporaryFile",
+              "SpooledTemporaryFile",
+              "TemporaryDirectory",
+              "TemporaryFile",
+              "gettempdir",
+              "mkdtemp",
+              "mkstemp"
+            ]
+          },
+          "textwrap": {
+            "allow": [
+              "TextWrapper",
+              "dedent",
+              "fill",
+              "indent",
+              "shorten",
+              "wrap"
+            ]
+          },
+          "threading": {
+            "allow": [
+              "Barrier",
+              "BoundedSemaphore",
+              "BrokenBarrierError",
+              "Condition",
+              "Event",
+              "Lock",
+              "RLock",
+              "Semaphore",
+              "Thread",
+              "Timer",
+              "active_count",
+              "current_thread",
+              "get_ident",
+              "get_native_id",
+              "local",
+              "main_thread"
+            ]
+          },
+          "time": {
+            "allow": [
+              "altzone",
+              "asctime",
+              "ctime",
+              "daylight",
+              "gmtime",
+              "localtime",
+              "mktime",
+              "monotonic",
+              "monotonic_ns",
+              "perf_counter",
+              "perf_counter_ns",
+              "process_time",
+              "sleep",
+              "strftime",
+              "strptime",
+              "struct_time",
+              "time",
+              "time_ns",
+              "timezone",
+              "tzname"
+            ]
+          },
+          "tomllib": {
+            "allow": [
+              "TOMLDecodeError",
+              "load",
+              "loads"
+            ]
+          },
+          "traceback": {
+            "allow": [
+              "format_exc",
+              "format_exception",
+              "format_exception_only",
+              "print_exc",
+              "print_exception"
+            ]
+          },
+          "typing": {
+            "allow": [
+              "Annotated",
+              "Any",
+              "AnyStr",
+              "AsyncGenerator",
+              "AsyncIterable",
+              "AsyncIterator",
+              "Awaitable",
+              "BinaryIO",
+              "Callable",
+              "ChainMap",
+              "ClassVar",
+              "Collection",
+              "Concatenate",
+              "Container",
+              "Coroutine",
+              "Counter",
+              "DefaultDict",
+              "Deque",
+              "Dict",
+              "Final",
+              "FrozenSet",
+              "Generator",
+              "Generic",
+              "Hashable",
+              "IO",
+              "Iterable",
+              "Iterator",
+              "List",
+              "Literal",
+              "LiteralString",
+              "Mapping",
+              "Match",
+              "MutableMapping",
+              "MutableSequence",
+              "NamedTuple",
+              "Never",
+              "NewType",
+              "NoReturn",
+              "NotRequired",
+              "Optional",
+              "OrderedDict",
+              "ParamSpec",
+              "Pattern",
+              "Protocol",
+              "Required",
+              "Reversible",
+              "Self",
+              "Sequence",
+              "Set",
+              "Sized",
+              "SupportsAbs",
+              "SupportsFloat",
+              "SupportsIndex",
+              "SupportsInt",
+              "TYPE_CHECKING",
+              "TextIO",
+              "Tuple",
+              "Type",
+              "TypeAlias",
+              "TypeGuard",
+              "TypeVar",
+              "TypedDict",
+              "Union",
+              "Unpack",
+              "assert_never",
+              "assert_type",
+              "cast",
+              "dataclass_transform",
+              "final",
+              "get_args",
+              "get_origin",
+              "overload",
+              "override",
+              "reveal_type",
+              "runtime_checkable"
+            ]
+          },
+          "unicodedata": {
+            "allow": [
+              "category",
+              "combining",
+              "decimal",
+              "digit",
+              "east_asian_width",
+              "lookup",
+              "name",
+              "normalize",
+              "numeric"
+            ]
+          },
+          "urllib.parse": {
+            "allow": [
+              "ParseResult",
+              "SplitResult",
+              "parse_qs",
+              "parse_qsl",
+              "quote",
+              "quote_plus",
+              "unquote",
+              "unquote_plus",
+              "urldefrag",
+              "urlencode",
+              "urljoin",
+              "urlparse",
+              "urlsplit",
+              "urlunparse",
+              "urlunsplit"
+            ]
+          },
+          "uuid": {
+            "allow": [
+              "NAMESPACE_DNS",
+              "NAMESPACE_OID",
+              "NAMESPACE_URL",
+              "NAMESPACE_X500",
+              "UUID",
+              "uuid1",
+              "uuid3",
+              "uuid4",
+              "uuid5"
+            ]
+          },
+          "warnings": {
+            "allow": [
+              "catch_warnings",
+              "filterwarnings",
+              "resetwarnings",
+              "simplefilter",
+              "warn"
+            ]
+          },
+          "weakref": {
+            "allow": [
+              "WeakKeyDictionary",
+              "WeakMethod",
+              "WeakSet",
+              "WeakValueDictionary",
+              "finalize",
+              "ref"
+            ]
+          },
+          "zipfile": {
+            "allow": [
+              "BadZipFile",
+              "ZIP_BZIP2",
+              "ZIP_DEFLATED",
+              "ZIP_LZMA",
+              "ZIP_STORED",
+              "ZipFile",
+              "ZipInfo",
+              "is_zipfile"
+            ]
+          },
+          "zlib": {
+            "allow": [
+              "adler32",
+              "compress",
+              "crc32",
+              "decompress",
+              "error"
+            ]
+          },
+          "zoneinfo": {
+            "allow": [
+              "ZoneInfo",
+              "ZoneInfoNotFoundError",
+              "available_timezones"
+            ]
+          }
+        },
+        "contracts": [
+          "nagini_contracts"
+        ]
+      },
+      "frames": [
+        "f_back",
+        "f_builtins",
+        "f_code",
+        "f_globals",
+        "f_lineno",
+        "f_locals",
+        "f_trace",
+        "tb_frame",
+        "tb_next",
+        "gi_frame",
+        "gi_code",
+        "cr_frame",
+        "cr_code",
+        "ag_frame",
+        "ag_code"
+      ],
+      "scalars": [
+        "int",
+        "bool",
+        "float",
+        "complex",
+        "str",
+        "bytes",
+        "bytearray",
+        "Number",
+        "Complex",
+        "Real",
+        "Rational",
+        "Integral",
+        "Decimal",
+        "Fraction"
+      ],
+      "enums": [
+        "Enum",
+        "IntEnum",
+        "Flag",
+        "IntFlag",
+        "StrEnum",
+        "ReprEnum",
+        "EnumType",
+        "EnumMeta"
+      ],
+      "defines": [
+        "__init__",
+        "__post_init__",
+        "__repr__",
+        "__enter__",
+        "__exit__",
+        "__aenter__",
+        "__aexit__",
+        "__iter__",
+        "__next__",
+        "__aiter__",
+        "__anext__",
+        "__await__",
+        "__call__",
+        "__contains__",
+        "__getitem__",
+        "__setitem__",
+        "__delitem__",
+        "__del__",
+        "__slots__",
+        "__match_args__"
+      ],
+      "builders": [
+        "join",
+        "format",
+        "format_map",
+        "replace",
+        "translate",
+        "center",
+        "ljust",
+        "rjust",
+        "zfill",
+        "expandtabs",
+        "strip",
+        "lstrip",
+        "rstrip",
+        "removeprefix",
+        "removesuffix",
+        "partition",
+        "rpartition",
+        "split",
+        "rsplit",
+        "upper",
+        "lower",
+        "swapcase",
+        "title",
+        "capitalize",
+        "casefold",
+        "decode",
+        "encode"
+      ],
+      "spellers": [
+        "chr",
+        "fromhex"
+      ],
+      "makers": [
+        "type",
+        "ABCMeta"
+      ],
+      "contractCalls": [
+        "Requires",
+        "Ensures",
+        "Exsures"
+      ],
+      "contractValues": [
+        "Result",
+        "Old"
+      ]
+    },
+    "compiled": [
+      "**/*.pyc",
+      "**/*.pyo",
+      "**/__pycache__/**",
+      "**/*.pyd",
+      "**/*.so"
+    ]
+  },
+  "sandbox": {
+    "keep": [],
+    "env": {
+      "PYTHONDONTWRITEBYTECODE": "1"
+    },
+    "readable": []
+  }
+}

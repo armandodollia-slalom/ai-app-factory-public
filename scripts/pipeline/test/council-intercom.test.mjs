@@ -757,7 +757,7 @@ const USAGE_0_2_95 = `Usage: factory council <command> [options]
                      default baseRef) and print the merged result; exits 0 when the council passes, 1 when not
   check [--json]     validate the council section of .factory/config.json and list who sits for each stage
 
-Stages: pairVerify, pairUiVerify, architectureReview, testPlan, testAutomation, prCheck (pairUiVerify needs a leased app stack and runs only in the pipeline).
+Stages: pairVerify, pairUiVerify, architectureReview, testPlan, testAutomation, prCheck, storyWriting (pairUiVerify needs a leased app stack and runs only in the pipeline).
 `;
 
 test('off: usage and every council output are what v0.2.95 printed when the setting is absent or false; --rulings is listed only when on', () => {
@@ -775,7 +775,7 @@ test('off: usage and every council output are what v0.2.95 printed when the sett
   assert.equal(absent[0][1], USAGE_0_2_95);
   assert.equal(absent[2][2], `Unknown command "bogus".\n\n${USAGE_0_2_95}`);
   const checked = JSON.parse(absent[4][1]);
-  assert.deepEqual(checked.stages.map((x) => x.stage), ['pairVerify', 'pairUiVerify', 'architectureReview', 'testPlan', 'testAutomation', 'prCheck'], 'every verifier stage is a council');
+  assert.deepEqual(checked.stages.map((x) => x.stage), ['pairVerify', 'pairUiVerify', 'architectureReview', 'testPlan', 'testAutomation', 'prCheck', 'storyWriting'], 'every verifier stage is a council');
   assert.deepEqual(checked.stages.find((x) => x.stage === 'architectureReview'), { stage: 'architectureReview', seats: 1, maxCouncilRounds: 5, councilPassScore: 9.5, blockQuorum: 'any', onUnavailable: 'fail', members: ['its own verifier (own)', 'the clean-code seat clean-code (other, other)'] }, 'the clean-code seat (GEN-16) is listed beside the counted seat');
   assert.equal(/intercom/i.test(absent[3][1]), false);
   assert.deepEqual(outputs({ enabled: false }), absent, 'enabled: false is byte-identical to absent');

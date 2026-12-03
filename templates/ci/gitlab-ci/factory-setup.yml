@@ -22,8 +22,10 @@
     git fetch --quiet origin "+refs/heads/$CI_MERGE_REQUEST_TARGET_BRANCH_NAME:refs/remotes/origin/$CI_MERGE_REQUEST_TARGET_BRANCH_NAME"
   fi
   if [ ! -f .factory/factory.json ]; then echo "The factory is not on this branch yet; nothing to do."; export FACTORY_ABSENT=1; else
-    version=$(node -p "require('./.factory/factory.json').version")
-    source=$(node -p "require('./.factory/factory.json').source || ''")
+    # The pin the engine is installed from: the target branch's for a job whose code the merge request must not choose
+    # (FACTORY_ENGINE_FROM_BASE=1: the rule gate), else this checkout's.
+    pin_ref=""; if [ "${FACTORY_ENGINE_FROM_BASE:-0}" = 1 ] && [ -n "$CI_MERGE_REQUEST_TARGET_BRANCH_NAME" ]; then pin_ref="origin/$CI_MERGE_REQUEST_TARGET_BRANCH_NAME"; fi
+    # factory:pin
     if [ -z "$source" ]; then echo ".factory/factory.json has no \"source\" (the factory's git URL)"; exit 1; fi
     dest="/tmp/ai-app-factory"
     auth=()

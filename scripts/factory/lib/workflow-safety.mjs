@@ -2,8 +2,11 @@
 // the repository. On a public repository that is the difference between a private factory and a leaked one.
 // `factory check` fails on each problem; `factory doctor` lists them.
 //
-// - `pull_request_target` and `workflow_run` run with secrets on behalf of a pull request from a fork: a
-//   workflow with such a trigger may not use FACTORY_TOKEN, `secrets: inherit`, or check out the PR's code.
+// - `pull_request_target` and `workflow_run` run with secrets on behalf of a pull request from a fork. In a workflow with
+//   such a trigger, no job may both hold a secret (FACTORY_TOKEN, `secrets: inherit`, any `secrets.`) and check out the
+//   pull request's code, and a job that checks it out must leave no credential in it (`persist-credentials: false`) and
+//   put it in a folder of its own (`path`), as data. The factory's rule gate is such a workflow (rule-gate.yml): one job
+//   fetches the engine with the secret and never sees the pull request; the gate's job holds no secret.
 // - `issue_comment`, `discussion_comment` and `pull_request_review_comment` can be triggered by anyone on a
 //   public repository: a job that uses FACTORY_TOKEN must check `author_association` first.
 // GitLab CI (.gitlab-ci.yml, .gitlab/ci/*.yml) and Azure Pipelines (.azure-pipelines/*.yml) have no comment
@@ -66,6 +69,21 @@ function azureProblems(root) {
   return problems;
 }
 
+// A fork trigger's jobs: none holds a secret and checks out the pull request's code; a checkout of that code leaves no
+// credential and goes to a folder of its own.
+function forkJobProblems(rel, fork, jobs) {
+  const problems = [];
+  for (const [name, job] of Object.entries(jobs)) {
+    const text = JSON.stringify(job ?? {});
+    const secrets = /secrets\.|"secrets":"inherit"/.test(text);
+    const heads = (job?.steps ?? []).filter((s) => /^actions\/checkout@/.test(s?.uses ?? '') && /github\.event\.pull_request\.head\.(sha|ref)|refs\/pull\//.test(String(s?.with?.ref ?? '')));
+    if (secrets && heads.length) problems.push({ path: rel, problem: `${fork.join(', ')} runs with secrets for pull requests from forks, and job ${name} holds a secret (FACTORY_TOKEN, secrets: inherit) and checks out the pull request's own code: keep the secret in a job that never sees it` });
+    else if (secrets && /"secrets":"inherit"/.test(text)) problems.push({ path: rel, problem: `${fork.join(', ')} runs with secrets for pull requests from forks, and job ${name} passes them on (secrets: inherit)` });
+    for (const s of heads) if (s.with?.['persist-credentials'] !== false || !s.with?.path) problems.push({ path: rel, problem: `${fork.join(', ')} checks out the pull request's own code with the base repository's permissions in job ${name}: as data only, in a folder of its own (path) with persist-credentials: false` });
+  }
+  return problems;
+}
+
 function githubProblems(root) {
   const dir = path.join(root, '.github/workflows');
   if (!fs.existsSync(dir)) return [];
@@ -81,10 +99,8 @@ function githubProblems(root) {
     }
     const on = doc?.on ?? doc?.true; // YAML 1.1 reads a bare `on` as true
     const triggers = typeof on === 'string' ? [on] : Array.isArray(on) ? on : Object.keys(on ?? {});
-    const secretsUsed = /secrets\.FACTORY_TOKEN|secrets:\s*inherit/.test(text);
     const fork = triggers.filter((t) => FORK_TRIGGERS.includes(t));
-    if (fork.length && secretsUsed) problems.push({ path: rel, problem: `${fork.join(', ')} runs with secrets for pull requests from forks, and this workflow uses FACTORY_TOKEN (or secrets: inherit): use pull_request instead` });
-    if (fork.length && /ref:\s*\$\{\{\s*github\.event\.pull_request\.head\.(sha|ref)/.test(text)) problems.push({ path: rel, problem: `${fork.join(', ')} checks out the pull request's own code with the base repository's permissions` });
+    if (fork.length) problems.push(...forkJobProblems(rel, fork, doc.jobs ?? {}));
     const anyone = triggers.filter((t) => ANYONE_TRIGGERS.includes(t));
     if (anyone.length && /secrets\.FACTORY_TOKEN/.test(text) && !/author_association/.test(text)) problems.push({ path: rel, problem: `${anyone.join(', ')} can be triggered by anyone on a public repository, and this workflow uses FACTORY_TOKEN without checking author_association` });
   }

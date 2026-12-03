@@ -1,0 +1,13 @@
+{
+  "$comment": "Defaults of the storyWriting stage (`factory story write`): a council drafts a story and its rules from a rough request, and the owner approves it once at the end. See docs/ai-pipeline/story-writing.md.",
+  "storyWriting": {
+    "councilMembers": null,
+    "maxCouncilRounds": 3,
+    "councilPassScore": 9.0,
+    "timeoutSec": 1200,
+    "orchestrator": {
+      "model": null,
+      "effort": null
+    }
+  }
+}

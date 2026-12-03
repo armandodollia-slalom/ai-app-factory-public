@@ -1,0 +1,6 @@
+#!/bin/sh
+# Gobra, as the rule gate runs it: the pinned image (gobra-image beside this file, or GOBRA_IMAGE), in a container with
+# no network that sees only the current folder (the gate's assembled crate). `gobra --version` prints the image digest.
+image="${GOBRA_IMAGE:-$(cat "$(dirname "$0")/gobra-image")}"
+if [ "$1" = "--version" ]; then docker image inspect --format '{{index .RepoDigests 0}}' "$image"; exit $?; fi
+exec docker run --rm --network none --platform linux/amd64 -v "$PWD":"$PWD" "$image" "$@"

@@ -1,0 +1,186 @@
+{
+  "$comment": "How this pack proves the rules of epic #48 (docs/ai-pipeline/proven-rules.md). `kernel` is the proof tool the rule gate runs; `lean` is a Lean model of the code, proved in Lean and tied to the code by differential tests through the pack's adapter. `why` is the record's reason (docs/design/proven-rules/approach.md).",
+  "kernel": "lean",
+  "comments": "c",
+  "why": "No maintained C# verifier passed the spike's gate; the Lean model with differential tests did (spike GEN-20, approach.md).",
+  "adapter": {
+    "$comment": "The rule's adapter (rules/RULE-<n>/adapter/code/Adapter.csproj, from the template in packs/dotnet/rules/adapter) built and run from the gate's work folder, outside the checkout, so the repository's global.json, nuget.config and Directory.Build files do not apply. {adapter}: the trusted copy of the rule's adapter; {work}: the gate's work folder; {root}: the checkout.",
+    "build": [
+      "dotnet",
+      "build",
+      "{adapter}/code/Adapter.csproj",
+      "-c",
+      "Release",
+      "-nologo",
+      "-v",
+      "q",
+      "-o",
+      "{work}/code-build",
+      "-p:RepoRoot={root}"
+    ],
+    "run": [
+      "dotnet",
+      "{work}/code-build/Adapter.dll"
+    ]
+  },
+  "ci": {
+    "$comment": "The adapter builds with the .NET SDK the repository's toolchain installs in CI (.github/actions/factory-toolchain, .factory/ci/toolchain.sh); nothing more to install.",
+    "size": "Lean 4.36.0 toolchain about 3.0 GB (elan), the .NET SDK the application already uses"
+  },
+  "imports": {
+    "$comment": "Loads the import check cannot follow in the rule's adapter or area (surface.mjs importProblems): reflection and native loads.",
+    "deny": [
+      "\\bAssembly\\s*\\.\\s*Load",
+      "\\bType\\s*\\.\\s*GetType\\s*\\(",
+      "\\bActivator\\s*\\.\\s*CreateInstance",
+      "\\bDllImport\\b",
+      "\\bLoadLibrary\\b",
+      "\\bInvokeMember\\b"
+    ]
+  },
+  "surface": {
+    "$comment": "`entries`: the reader of a model rule's entry points (council round 10, SOL-41, the input rule; scripts/rules/lib/entries.mjs): each method or constructor named like an entry point takes exactly its surface.json parameters, each write of the guarded state is on its own object, and the guarded class, and what it calls or constructs in any file of the app, reads what the input rule allows (entries.mjs INPUT_RULE, the one statement of it; csharpReads, by the language server's semantic tokens and definitions). `deny`: writes the language server cannot place, among them EF Core's writes of the guarded state, which name its member (`{member}`: receivers.mjs guardedNames, the state's names and the properties whose getter returns it) or its entity's entry (council round 14, R14-CC-2 and C14-EF: EF Core writes a private backing field; round 16, R16-CC-1: through `Property(...)` or `Member(...)`); each pattern reads the code without its string literals but one marked `strings`, whose `{named}` member is a string (council round 16, acceptance H: a log message saying \"dynamic pricing\" is no `dynamic`); `parts` the pieces the patterns share, each written once (`{generic}`, `{named}`, `{lambda}`, `{parameter}`: council round 15, R15-CC-1, a lambda with parentheses or a type). No `casts`: C# checks a cast when it runs and its generics are kept, so the language server's type of a receiver is its type whatever the file casts elsewhere (council round 15, SOL-64c).",
+    "writes": "highlight",
+    "entries": "csharp",
+    "loaded": "projectContexts",
+    "conditional": {
+      "$comment": "Conditional compilation in the guarded class's file and the files that write the state (council round 12, the lead's ruling; round 13, the owner's simplification: a #if elsewhere in the app is no problem): the language server reads Debug's symbols, and the release build can compile a body it never read.",
+      "what": "conditional compilation (#if, #elif: the release build can compile a body the language server never read; while a rule exists the guarded class's file and the files that write its state have none)",
+      "scope": "state",
+      "patterns": [
+        "(?<=^|\\n)[ \\t]*#[ \\t]*(?:if|elif)\\b"
+      ]
+    },
+    "evaluate": {
+      "$comment": "What the app's build compiles (council round 12, SOL-46 and SOL-47; scripts/rules/lib/projects.mjs): lsp/evaluate.mjs evaluates the solution's projects and every tracked project file named by `projects` in Debug and Release (dotnet msbuild -getItem, -pp: no target runs), in the sandbox step `evaluate`, after the restore; and every tracked project file and file of an extension `imports` names, as written, imported by the build or not (council round 13, SOL-50). The build rules apply to the rule's projects only (council round 14, C14-MAUI).",
+      "script": "lsp/evaluate.mjs",
+      "projects": [
+        ".csproj",
+        ".fsproj",
+        ".vbproj",
+        ".proj"
+      ],
+      "imports": [
+        ".props",
+        ".targets",
+        ".projitems"
+      ],
+      "timeoutSec": 600
+    },
+    "parts": {
+      "generic": "(?:<[^<>()]*>)?",
+      "named": "(?:\"(?:{member})\"|nameof\\s*\\(\\s*(?:[\\w.]*\\.)?(?:{member})\\s*\\))",
+      "lambda": "\\(?\\s*(?:[A-Za-z_][\\w.<>?]*\\s+)?(?<receiver>[A-Za-z_]\\w*)\\s*\\)?\\s*=>\\s*\\k<receiver>\\s*\\.\\s*(?:{member})\\b",
+      "parameter": "\\(?\\s*(?:[A-Za-z_][\\w.<>?]*\\s+)?[A-Za-z_]\\w*\\s*\\)?\\s*=>"
+    },
+    "deny": [
+      {
+        "pattern": "\\.\\s*(?:SetValue|SetField)\\s*\\(\\s*(?<receiver>[A-Za-z_][\\w.]*)\\s*[,)]",
+        "receiver": true
+      },
+      "\\.\\s*(?:SetValue|SetField)\\s*\\((?!\\s*[A-Za-z_][\\w.]*\\s*[,)])",
+      {
+        "pattern": "\\bSetProperty\\s*{generic}\\s*\\(\\s*{lambda}",
+        "receiver": true
+      },
+      {
+        "pattern": "\\bProperty\\s*{generic}\\s*\\(\\s*{lambda}\\s*\\)\\s*\\.\\s*CurrentValue\\s*=(?!=)",
+        "receiver": true
+      },
+      {
+        "pattern": "\\bSetProperty\\s*{generic}\\s*\\(\\s*(?:{parameter}\\s*EF\\s*\\.\\s*Property\\s*{generic}\\s*\\(\\s*[A-Za-z_]\\w*\\s*,\\s*)?{named}",
+        "strings": true
+      },
+      {
+        "pattern": "\\b(?:Property|Member)\\s*{generic}\\s*\\(\\s*{named}\\s*\\)\\s*\\.\\s*CurrentValue\\s*=(?!=)",
+        "strings": true
+      },
+      {
+        "pattern": "\\b(?:CurrentValues|OriginalValues)\\s*\\[\\s*{named}\\s*\\]\\s*=(?!=)",
+        "strings": true
+      },
+      {
+        "pattern": "\\bEntry\\s*{generic}\\s*\\(\\s*(?<receiver>[A-Za-z_][\\w.]*)\\s*\\)\\s*\\.\\s*(?:CurrentValues|OriginalValues)\\s*\\.\\s*SetValues\\s*\\(",
+        "receiver": true
+      },
+      {
+        "pattern": "(?<![\\w.)])(?<receiver>[A-Za-z_][\\w.]*)\\s*\\.\\s*(?:CurrentValues|OriginalValues)\\s*\\.\\s*SetValues\\s*\\(",
+        "receiver": true
+      },
+      "\\bdynamic\\b",
+      "\\bUnsafe\\s*\\.\\s*As\\b"
+    ],
+    "sandbox": {
+      "$comment": "The restore (the prepare step) reaches NuGet and writes only the package cache (`restored`), the tool resolver's cache and the restore's outputs; the server then runs offline, writing only its build outputs and reading the rest (surface.mjs stepSandbox). The restore fetches into the `restored` folder (`env`: FACTORY_RESTORE_PACKAGES) what the user's cache lacks, and every MSBuild SDK a project of the solution names from NuGet (Aspire.AppHost.Sdk, MSTest.Sdk: prepare.mjs fetchSdks, council round 16, SOL-65), so the evaluation and the server read that folder as their fallback (`env`: NUGET_FALLBACK_PACKAGES, which NuGet's SDK resolver reads; council round 15, SOL-64b, a fresh runner). `{restored}` is filled with the rest of the gate's placeholders (sandbox.mjs stepVars).",
+      "network": [
+        "prepare"
+      ],
+      "restored": "nuget",
+      "writes": {
+        "prepare": [
+          "cli-home",
+          "artifacts"
+        ],
+        "evaluate": [
+          "artifacts"
+        ],
+        "server": [
+          "artifacts"
+        ]
+      },
+      "env": {
+        "prepare": {
+          "FACTORY_RESTORE_PACKAGES": "{restored}"
+        },
+        "evaluate": {
+          "NUGET_FALLBACK_PACKAGES": "{restored}"
+        },
+        "server": {
+          "NUGET_FALLBACK_PACKAGES": "{restored}"
+        }
+      }
+    },
+    "trusted": [
+      {
+        "pin": "csharp",
+        "path": "{packages}/roslyn-language-server/{version}"
+      }
+    ],
+    "compiled": [
+      "**/*.dll",
+      "**/*.exe"
+    ]
+  },
+  "sandbox": {
+    "$comment": "The change's projects build into the check's shared folder (the artifacts layout, `{shared}`), never the checkout, and load with no analyzer or source generator of theirs (lsp/gate-no-analyzers.targets); .NET keeps its named mutexes in /tmp/.dotnet whatever TMPDIR says, hence `writable`; Roslyn's build host makes its pipe at /tmp/<guid> whatever TMPDIR says, hence `sockets` (that pattern only on macOS, never another service's socket; on Linux /tmp is the step's own). `packages` is the package cache (home-relative), named once: `{packages}` in `env` and `surface.trusted`, and read by every step.",
+    "keep": [
+      "DOTNET_ROOT",
+      "NUGET_PACKAGES"
+    ],
+    "env": {
+      "DOTNET_CLI_HOME": "{shared}/cli-home",
+      "DOTNET_NOLOGO": "1",
+      "DOTNET_EnableDiagnostics": "0",
+      "DOTNET_CLI_TELEMETRY_OPTOUT": "1",
+      "DOTNET_SKIP_FIRST_TIME_EXPERIENCE": "1",
+      "MSBUILDDISABLENODEREUSE": "1",
+      "DOTNET_CLI_USE_MSBUILD_SERVER": "0",
+      "UseSharedCompilation": "false",
+      "NUGET_PACKAGES": "{packages}",
+      "RunAnalyzers": "false",
+      "CustomAfterMicrosoftCommonTargets": "{pack}/lsp/gate-no-analyzers.targets",
+      "UseArtifactsOutput": "true",
+      "ArtifactsPath": "{shared}/artifacts"
+    },
+    "packages": ".nuget/packages",
+    "readable": [
+      ".dotnet"
+    ],
+    "writable": [
+      "/tmp/.dotnet"
+    ],
+    "sockets": [
+      "^/private/tmp/[0-9a-f]+-[0-9a-f]+-[0-9a-f]+-[0-9a-f]+-[0-9a-f]+$"
+    ]
+  }
+}

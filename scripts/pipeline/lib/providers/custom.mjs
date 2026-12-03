@@ -20,10 +20,11 @@
 import { spawnSync } from 'node:child_process';
 import { CONTRACTS } from './contracts.mjs';
 import { expandEnv } from '../env.mjs';
+import { CHILD_ENV } from '../util.mjs';
 import { UnsupportedError, HostError } from '../hosts/errors.mjs';
 
 export const PROTOCOL = 1;
-const ESSENTIAL_ENV = ['PATH', 'HOME', 'USERPROFILE', 'SYSTEMROOT', 'TEMP', 'TMP', 'TMPDIR', 'APPDATA', 'LOCALAPPDATA', 'COMSPEC', 'PATHEXT', 'LANG', 'NODE_EXTRA_CA_CERTS', 'HTTPS_PROXY', 'HTTP_PROXY', 'NO_PROXY'];
+const ESSENTIAL_ENV = [...CHILD_ENV, 'USERPROFILE', 'TEMP', 'TMP', 'TMPDIR', 'APPDATA', 'LOCALAPPDATA', 'NODE_EXTRA_CA_CERTS', 'HTTPS_PROXY', 'HTTP_PROXY', 'NO_PROXY'];
 
 const argvOf = (command) => (Array.isArray(command) ? command.map(String) : String(command ?? '').trim().split(/\s+/).filter(Boolean));
 

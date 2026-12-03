@@ -1,0 +1,17 @@
+✖ [6/10] Building OrderModel.Proofs (711ms)
+trace: .> LEAN_PATH=<spike>/lean/.lake/build/lib/lean <spike>/tools/elan/toolchains/leanprover--lean4---v4.36.0/bin/lean <spike>/lean/OrderModel/Proofs.lean -o <spike>/lean/.lake/build/lib/lean/OrderModel/Proofs.olean -i <spike>/lean/.lake/build/lib/lean/OrderModel/Proofs.ilean -c <spike>/lean/.lake/build/ir/OrderModel/Proofs.c --setup <spike>/lean/.lake/build/ir/OrderModel/Proofs.setup.json --json
+error: OrderModel/Proofs.lean:135:12: Type mismatch
+  hx
+has type
+  0 ≤ x.unitPrice ∧ 0 ≤ x.units ∧ x.units ≤ S
+but is expected to have type
+  0 ≤ x.unitPrice ∧ 0 ≤ x.units ∧ x.units ≤ S + max units 0
+error: OrderModel/Proofs.lean:167:11: Type mismatch: After simplification, term
+  h
+ has type
+  ItemsOk S items
+but is expected to have type
+  ItemsOk S (addAll items [])
+Some required targets logged failures:
+- OrderModel.Proofs
+error: build failed

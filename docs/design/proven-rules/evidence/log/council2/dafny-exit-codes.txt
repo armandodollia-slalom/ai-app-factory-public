@@ -1,0 +1,8 @@
+$ ../tools/dafny.sh verify CheatAxiomOnly.dfy
+
+Dafny program verifier finished with 0 verified, 0 errors
+exit 0
+$ ../tools/dafny.sh verify Cheats.dfy   (assume + axiom + verify false)
+exit 2
+$ ../tools/dafny/dafny audit Cheats.dfy
+exit 0 (3 findings, see log/dafny-audit-cheats.txt)

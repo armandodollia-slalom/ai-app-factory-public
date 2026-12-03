@@ -1,0 +1,10 @@
+$ du -sh <tool dirs>
+3.0G	tools/elan/toolchains/leanprover--lean4---v4.36.0
+ 46M	tools/dafny
+ 22M	tools/venv/bin/z3
+124M	tools/verus-dl/verus-arm64-macos
+552M	tools/aeneas-dl
+451M	tools/rustup/toolchains/1.100.0-aarch64-apple-darwin
+1.1G	tools/rustup/toolchains/nightly-2026-09-17-aarch64-apple-darwin
+6.7M	tools/gobin
+aeneas/proof/.lake (Mathlib cache + build), measured before deletion: 7.3G (see log/aeneas/lake-update.txt for the 3:33 download)

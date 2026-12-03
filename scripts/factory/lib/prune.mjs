@@ -32,6 +32,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { defaultSettings } from '../../pipeline/lib/settings.mjs';
+import { isInside } from '../../pipeline/lib/util.mjs';
 
 // The defaults are in scripts/factory/config.json (`prune`).
 export const PRUNE_DEFAULTS = defaultSettings().prune;
@@ -71,11 +72,6 @@ const newest = (paths) => Math.max(0, ...paths.map((p) => {
     return 0;
   }
 }));
-
-const inside = (child, parent) => {
-  const rel = path.relative(parent, child);
-  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
-};
 
 // `git worktree list --porcelain` as [{ path, branch, head, gitdir }]; the first is the main checkout.
 export function listWorktrees(root, { exec = defaultExec } = {}) {
@@ -253,9 +249,9 @@ export function gather({ root, settings, implementConfig, stackConfig, stackHome
 function classify(g) {
   const idleMs = g.settings.idleSec * 1000;
   const activeRunPaths = g.runs.filter((r) => g.batchAlive && ['running', 'queued'].includes(r.status)).map((r) => r.worktree).filter(Boolean);
-  return g.worktrees.slice(1).filter((w) => inside(w.path, g.wtDir)).map((w) => {
+  return g.worktrees.slice(1).filter((w) => isInside(w.path, g.wtDir)).map((w) => {
     const run = activeRunPaths.find((p) => w.path === p || w.path.startsWith(`${p}--`));
-    const lease = g.leases.find((l) => l.live && l.cwd && inside(l.cwd, w.path));
+    const lease = g.leases.find((l) => l.live && l.cwd && isInside(l.cwd, w.path));
     const gitdir = gitDirOf(w.path);
     const touched = newest([path.join(gitdir ?? '', 'index'), path.join(gitdir ?? '', 'HEAD'), ...['.factory/state', '.factory/state/logs', '.factory/state/teststack', '.factory/metrics', 'artifacts'].map((d) => path.join(w.path, d))]);
     const recent = idleMs > 0 && g.now - touched < idleMs;
@@ -303,12 +299,12 @@ export function planPrune(g) {
   // Build output of pipeline worktrees no run and no lease uses.
   for (const w of wts) {
     if (w.inUse || removedWt.has(w.path)) continue;
-    const dirs = [...s.buildDirs.map((d) => path.join(w.path, d)).filter((p) => fs.existsSync(p)), ...ignoredBuildDirs(w.path, s.buildDirNames, g).filter((p) => !s.buildDirs.some((d) => inside(p, path.join(w.path, d))))];
+    const dirs = [...s.buildDirs.map((d) => path.join(w.path, d)).filter((p) => fs.existsSync(p)), ...ignoredBuildDirs(w.path, s.buildDirNames, g).filter((p) => !s.buildDirs.some((d) => isInside(p, path.join(w.path, d))))];
     for (const p of dirs) {
       const bytes = sizeOf(p, g);
       if (bytes) out.push({ kind: 'build', path: p, bytes, reason: `${path.basename(w.path)}: no run or lease uses this worktree` });
     }
-    if (dirs.some((p) => inside(path.join(w.path, g.stackStateDir), p))) dropped.add(w.path);
+    if (dirs.some((p) => isInside(path.join(w.path, g.stackStateDir), p))) dropped.add(w.path);
   }
 
   // Slot build folders of checkouts still in use (the main checkout, and worktrees a run or lease holds).
@@ -318,7 +314,7 @@ export function planPrune(g) {
     if (!fs.existsSync(state)) continue;
     const dirs = [{ slot: 0, dir: state }, ...fs.readdirSync(state).filter((f) => /^slot-\d+$/.test(f)).map((f) => ({ slot: Number(f.slice(5)), dir: path.join(state, f) }))];
     for (const { slot, dir } of dirs) {
-      const held = slot > 0 && g.leases.some((l) => l.live && l.slot === slot && l.cwd && inside(l.cwd, checkout));
+      const held = slot > 0 && g.leases.some((l) => l.live && l.slot === slot && l.cwd && isInside(l.cwd, checkout));
       const parts = SLOT_BUILD.map((b) => path.join(dir, b)).filter((p) => fs.existsSync(p));
       if (!parts.length) continue;
       const mtime = newest([dir, ...['images.stamp', '.env', 'images.ids'].map((f) => path.join(dir, f)), ...parts]);
@@ -394,7 +390,7 @@ function planImages(g, { dropped, slotGone }) {
     for (const f of files) {
       const ids = readIds(f);
       ids.forEach((id) => built.add(id));
-      if (!dropped.has(checkout) && ![...slotGone].some((p) => inside(f, p))) ids.forEach((id) => kept.add(id));
+      if (!dropped.has(checkout) && ![...slotGone].some((p) => isInside(f, p))) ids.forEach((id) => kept.add(id));
     }
   }
   if (!built.size) return [];
@@ -472,7 +468,7 @@ function planInstalls(g) {
   const out = [];
   for (const v of versions) {
     const dir = path.join(g.versionsDir, v);
-    if (pinned.has(v) || newestKept.has(v) || inside(g.installRoot, dir) || g.processes.includes(`${dir}/`)) continue;
+    if (pinned.has(v) || newestKept.has(v) || isInside(g.installRoot, dir) || g.processes.includes(`${dir}/`)) continue;
     out.push({ kind: 'install', path: dir, bytes: sizeOf(dir, g), reason: `engine ${v}: no live branch pins it, no process runs it` });
   }
   return out;
@@ -601,7 +597,7 @@ const broad = (dir) => !dir || dir === path.parse(dir).root || dir === realPath(
 // `p` is a resolved path (no link anywhere on it) strictly inside the resolved `dir`.
 function ownedPath(p, dir) {
   const rd = realPath(dir);
-  return Boolean(p && rd && realPath(p) === p && p !== rd && inside(p, rd) && !broad(rd));
+  return Boolean(p && rd && realPath(p) === p && p !== rd && isInside(p, rd) && !broad(rd));
 }
 
 // The base checkout of a bug's before run: `<ticket>/<stateDir>/demo-base/<sha12>`, checked from the ticket's resolved
@@ -678,7 +674,7 @@ export function remoteHas(g, branch, shas, { remote = 'origin', repo = null } = 
   return null;
 }
 const registeredAt = (g, p) => listWorktrees(g.main, g).find((w) => realPath(w.path) === p && w.path !== g.main) ?? null;
-const leased = (g, p) => g.leases.some((l) => l.live && l.cwd && inside(realPath(l.cwd) ?? l.cwd, p));
+const leased = (g, p) => g.leases.some((l) => l.live && l.cwd && isInside(realPath(l.cwd) ?? l.cwd, p));
 
 // Removes a delivered run's recorded worktree and local branch ({ worktree, branch } of its manifest; `deliveredOn`: the
 // remote branch its commits were delivered on when it is not its own, an epic ticket merged into its group; `repo`: the

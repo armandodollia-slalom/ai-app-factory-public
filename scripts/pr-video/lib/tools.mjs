@@ -13,6 +13,7 @@ import path from 'node:path';
 import { ALLOWLIST } from '../../pipeline/lib/analysis/licences.mjs';
 import { toolsDir } from '../../pipeline/lib/analysis/runner.mjs';
 import { INSTALL_ROOT, defaultSettings } from '../../pipeline/lib/settings.mjs';
+import { onPath } from '../../pipeline/lib/util.mjs';
 
 export const PINS = JSON.parse(fs.readFileSync(path.join(INSTALL_ROOT, 'packs/video/tools.json'), 'utf8'));
 
@@ -79,10 +80,6 @@ function pinnedFfmpeg(python) {
   if (!exe || !fs.existsSync(exe)) return null;
   pinned.set(python, exe);
   return exe;
-}
-function onPath(cmd) {
-  const r = spawnSync(process.platform === 'win32' ? 'where' : 'which', [cmd], { encoding: 'utf8' });
-  return r.status === 0 ? r.stdout.split('\n')[0].trim() || null : null;
 }
 
 // `factory video install`: the virtualenv with the pinned packages, and the model files checked against their pins.

@@ -30,6 +30,10 @@ export const CI_PARITY = {
     lint: { prePr: 'changed-line lint after every implementer run and every PR check fixer commit, and in the parity run (same code as factory lint --base)', run: 'lint' },
     'feature-verification': { prePr: 'feature verification stage, and the parity run: factory fv check --changed-from <base>', run: (base) => [['fv', 'check', '--changed-from', base]] },
   },
+  'rule-gate.yml': {
+    factory: { prePr: null, why: 'fetches the engine the target branch pins, for the rule gate\'s job', run: null },
+    'proven-rules': { prePr: 'the proof stage of the implement run (the rule gate on the ticket\'s change), and the parity run: factory rules gate --base <base>', run: (base) => [['rules', 'gate', '--base', base]] },
+  },
   'feature-verification-check.yml': { check: { prePr: 'the parity run: factory fv check --changed-from <base> (this workflow is what gate.yml calls)', run: (base) => [['fv', 'check', '--changed-from', base]] } },
   'pr-check.yml': { check: { prePr: 'the PR check stage before the PR opens (fix mode)', run: null } },
   'review-quorum.yml': { 'review-quorum': { prePr: null, why: 'counts approvals from people; the review gate sets how many', run: null } },

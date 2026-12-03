@@ -32,6 +32,16 @@ import { exportSlots } from '../feature-verification/lib/slots.mjs';
 
 setLogTag('implement');
 const SCRIPT = fileURLToPath(import.meta.url);
+// The story council's command, for the story rounds a requeue runs.
+const STORY_SCRIPT = path.resolve(path.dirname(SCRIPT), '../story/story.mjs');
+// A script run with its output appended to `logFile`; resolves with its exit code.
+const runLogged = (config, logFile, script, args) =>
+  new Promise((resolve) => {
+    const fd = fs.openSync(logFile, 'a');
+    const child = spawn(process.execPath, [script, ...args], { cwd: config.root, stdio: ['ignore', fd, fd], env: process.env });
+    fs.closeSync(fd);
+    child.on('exit', (code) => resolve(code ?? 1));
+  });
 
 const USAGE = `Usage: node scripts/implement/implement.mjs <command> [options]
 
@@ -376,14 +386,10 @@ async function main() {
           board: (args) => board(config.root, args),
           ticketOf: (key) => loadTicket(config, key, { update: true }),
           epicRunOf: (epic) => loadEpicRun(config, epic),
-          // Each batch is a normal `implement run`; its output goes to the requeue log.
-          runImplement: (args) =>
-            new Promise((resolve) => {
-              const fd = fs.openSync(logFile, 'a');
-              const child = spawn(process.execPath, [SCRIPT, ...args], { cwd: config.root, stdio: ['ignore', fd, fd], env: process.env });
-              fs.closeSync(fd);
-              child.on('exit', (code) => resolve(code ?? 1));
-            }),
+          // Each batch is a normal `implement run`, each story round a normal `story write`; their output goes to the
+          // requeue log.
+          runImplement: (args) => runLogged(config, logFile, SCRIPT, args),
+          runStory: (key) => runLogged(config, logFile, STORY_SCRIPT, ['write', key]),
         },
       );
       if (!dryRun && r.status !== 'nothing' && r.status !== 'skipped') console.log(`Log: ${path.relative(config.root, logFile)}`);

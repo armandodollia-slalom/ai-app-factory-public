@@ -1,0 +1,12 @@
+$ (Spec.lean header: public import OrderModel.Model) spec-hash.py
+spec-hash: cannot read the dependency on line 1 of build-tmp/sh/OrderModel/Spec.lean: 'public import OrderModel.Model' (only plain `import A` lines are understood; failing closed)
+exit 1
+$ (Spec.lean header: import all OrderModel.Model) spec-hash.py
+spec-hash: cannot read the dependency on line 1 of build-tmp/sh/OrderModel/Spec.lean: 'import all OrderModel.Model' (only plain `import A` lines are understood; failing closed)
+exit 1
+$ (Spec.lean header: meta import OrderModel.Model) spec-hash.py
+spec-hash: cannot read the dependency on line 1 of build-tmp/sh/OrderModel/Spec.lean: 'meta import OrderModel.Model' (only plain `import A` lines are understood; failing closed)
+exit 1
+$ (Spec.lean header: module) spec-hash.py
+spec-hash: cannot read the dependency on line 1 of build-tmp/sh/OrderModel/Spec.lean: 'module' (only plain `import A` lines are understood; failing closed)
+exit 1

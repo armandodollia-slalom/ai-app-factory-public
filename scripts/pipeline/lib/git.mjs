@@ -82,14 +82,14 @@ export function gitReader(root, rev) {
       return result.status === 0 ? result.stdout : null;
     },
     list(relDir) {
-      const result = git(root, ['ls-tree', '--name-only', `${rev}:${relDir}`]);
-      return result.status === 0 ? result.stdout.split('\n').filter(Boolean).sort() : [];
+      const result = git(root, ['ls-tree', '--name-only', '-z', `${rev}:${relDir}`]);
+      return result.status === 0 ? result.stdout.split('\0').filter(Boolean).sort() : [];
     },
     walk(relDir) {
-      const result = git(root, ['ls-tree', '-r', '--name-only', rev, '--', relDir]);
+      const result = git(root, ['ls-tree', '-r', '--name-only', '-z', rev, '--', relDir]);
       return result.status === 0
         ? result.stdout
-            .split('\n')
+            .split('\0')
             .filter((f) => f && !f.split('/').some((part) => SKIP_DIRS.has(part)))
             .sort()
         : [];

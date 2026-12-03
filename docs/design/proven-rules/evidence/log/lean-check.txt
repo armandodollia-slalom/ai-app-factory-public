@@ -1,0 +1,10 @@
+$ build/model/.lake/build/bin/rulecheck build/prover/.lake/build/lib/lean build/model/.lake/build/lib/lean rule/adapter/checks.txt
+rulecheck: OrderModel.rule1a : OrderModel.Rule1a
+rulecheck: OrderModel.rule1b : OrderModel.Rule1b
+rulecheck: OrderModel.rule2_false : Not OrderModel.Rule2
+rulecheck: OrderModel.rule2_nonneg_prices_false : Not OrderModel.Rule2NonNegPrices
+rulecheck: OrderModel.rule2_bounded : OrderModel.Rule2Bounded
+rulecheck: OrderModel.trace_results_link : OrderModel.TraceResultsLink
+rulecheck: 243 declarations in 4 project modules [OrderModel.Model, OrderModel.Spec, OrderModel.Proofs, OrderModel]
+rulecheck: ok
+exit 0

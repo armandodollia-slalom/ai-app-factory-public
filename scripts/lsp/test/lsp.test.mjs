@@ -490,6 +490,11 @@ describe('lspd daemon: config-driven servers', { timeout: 120000 }, () => {
     const fallback = harness(lsp, { 'a.hv': '' });
     assert.equal(fallback.lspd('start', '--worktree', fallback.worktree, '--owns', 'nothing/**').servers.heavy.scope, 'the whole checkout');
     assert.match(fs.readFileSync(path.join(fallback.worktree, '.git/lsp/lspd.log'), 'utf8'), /heavy: no scope for nothing\/\*\* \(nothing matches\); loading the whole checkout/);
+
+    // Council round 17, FU-R17-CC-3: a scope module that fails is named by the file it was loaded from.
+    const missing = harness({ servers: [fakeServer('heavy', '.hv', { scope: { module: '${worktree}/no-such-scope.mjs' } })] }, { 'a.hv': '' });
+    const failed = spawnSync(process.execPath, [path.join(LSP_DIR, 'scope.mjs'), '--worktree', missing.worktree], { encoding: 'utf8', env: missing.env });
+    assert.ok(JSON.parse(failed.stdout).scopes.heavy.error.startsWith(`scope module ${path.join(missing.worktree, 'no-such-scope.mjs')} failed: `), failed.stdout);
   });
 
   test('a leased server that does not report its state runs under the launcher, which records running and exited', async () => {

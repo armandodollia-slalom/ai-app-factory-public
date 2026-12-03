@@ -1,0 +1,112 @@
+$ diff -u csharp/Ordering.Domain/AggregatesModel/OrderAggregate/Order.cs csharp/dafny-backed/Order.cs
+--- /dev/fd/12	2026-11-23 22:15:35
++++ csharp/dafny-backed/Order.cs	2026-11-23 21:48:37
+@@ -96,68 +96,74 @@
+         PaymentId = paymentId;
+     }
+     
++    // ---- Status logic delegated to the Dafny-verified OrderRules.Step (dafny/OrderRules.dfy).
++    // Everything below this line and above the next marker is unverified glue.
++    private static readonly OrderRules._IStatus[] ToDafny =
++    [
++        null, OrderRules.Status.create_Submitted(), OrderRules.Status.create_AwaitingValidation(),
++        OrderRules.Status.create_StockConfirmed(), OrderRules.Status.create_Paid(),
++        OrderRules.Status.create_Shipped(), OrderRules.Status.create_Cancelled(),
++    ];
++
++    private static OrderStatus FromDafny(OrderRules._IStatus s) =>
++        s.is_Submitted ? OrderStatus.Submitted : s.is_AwaitingValidation ? OrderStatus.AwaitingValidation :
++        s.is_StockConfirmed ? OrderStatus.StockConfirmed : s.is_Paid ? OrderStatus.Paid :
++        s.is_Shipped ? OrderStatus.Shipped : OrderStatus.Cancelled;
++
++    // Applies one verified step; throws like the original when the step says so.
++    // Returns true when the original would run its side effects (event, description).
++    private bool Apply(OrderRules._IOp op, OrderStatus target, bool effectsWhenUnchanged)
++    {
++        var r = OrderRules.__default.Step(ToDafny[(int)OrderStatus], op);
++        if (r.dtor__1) StatusChangeException(target);
++        var next = FromDafny(r.dtor__0);
++        bool run = next != OrderStatus || effectsWhenUnchanged;
++        OrderStatus = next;
++        return run;
++    }
++
+     public void SetAwaitingValidationStatus()
+     {
+-        if (OrderStatus == OrderStatus.Submitted)
+-        {
++        if (Apply(OrderRules.Op.create_SetAwaitingValidation(), OrderStatus.AwaitingValidation, false))
+             AddDomainEvent(new OrderStatusChangedToAwaitingValidationDomainEvent(Id, _orderItems));
+-            OrderStatus = OrderStatus.AwaitingValidation;
+-        }
+     }
+ 
+     public void SetStockConfirmedStatus()
+     {
+-        if (OrderStatus == OrderStatus.AwaitingValidation)
++        if (Apply(OrderRules.Op.create_SetStockConfirmed(), OrderStatus.StockConfirmed, false))
+         {
+             AddDomainEvent(new OrderStatusChangedToStockConfirmedDomainEvent(Id));
+-
+-            OrderStatus = OrderStatus.StockConfirmed;
+             Description = "All the items were confirmed with available stock.";
+         }
+     }
+ 
+     public void SetPaidStatus()
+     {
+-        if (OrderStatus == OrderStatus.StockConfirmed)
++        if (Apply(OrderRules.Op.create_SetPaid(), OrderStatus.Paid, false))
+         {
+             AddDomainEvent(new OrderStatusChangedToPaidDomainEvent(Id, OrderItems));
+-
+-            OrderStatus = OrderStatus.Paid;
+             Description = "The payment was performed at a simulated \"American Bank checking bank account ending on XX35071\"";
+         }
+     }
+ 
+     public void SetShippedStatus()
+     {
+-        if (OrderStatus != OrderStatus.Paid)
+-        {
+-            StatusChangeException(OrderStatus.Shipped);
+-        }
+-
+-        OrderStatus = OrderStatus.Shipped;
++        Apply(OrderRules.Op.create_SetShipped(), OrderStatus.Shipped, true);
+         Description = "The order was shipped.";
+         AddDomainEvent(new OrderShippedDomainEvent(this));
+     }
+ 
+     public void SetCancelledStatus()
+     {
+-        if (OrderStatus == OrderStatus.Paid ||
+-            OrderStatus == OrderStatus.Shipped)
+-        {
+-            StatusChangeException(OrderStatus.Cancelled);
+-        }
+-
+-        OrderStatus = OrderStatus.Cancelled;
++        Apply(OrderRules.Op.create_SetCancelled(), OrderStatus.Cancelled, true);
+         Description = "The order was cancelled.";
+         AddDomainEvent(new OrderCancelledDomainEvent(this));
+     }
+ 
+     public void SetCancelledStatusWhenStockIsRejected(IEnumerable<int> orderStockRejectedItems)
+     {
+-        if (OrderStatus == OrderStatus.AwaitingValidation)
++        if (Apply(OrderRules.Op.create_SetCancelledStockRejected(), OrderStatus.Cancelled, false))
+         {
+-            OrderStatus = OrderStatus.Cancelled;
+-
+             var itemsStockRejectedProductNames = OrderItems
+                 .Where(c => orderStockRejectedItems.Contains(c.ProductId))
+                 .Select(c => c.ProductName);
+@@ -166,6 +172,7 @@
+             Description = $"The product items don't have stock: ({itemsStockRejectedDescription}).";
+         }
+     }
++    // ---- end of glue
+ 
+     private void AddOrderStartedDomainEvent(string userId, string userName, int cardTypeId, string cardNumber,
+             string cardSecurityNumber, string cardHolderName, DateTime cardExpiration)

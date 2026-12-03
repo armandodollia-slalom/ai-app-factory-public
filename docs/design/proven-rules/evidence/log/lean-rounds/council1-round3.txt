@@ -1,0 +1,117 @@
+✖ [6/10] Building OrderModel.Proofs (744ms)
+trace: .> LEAN_PATH=<spike>/lean/.lake/build/lib/lean <spike>/tools/elan/toolchains/leanprover--lean4---v4.36.0/bin/lean <spike>/lean/OrderModel/Proofs.lean -o <spike>/lean/.lake/build/lib/lean/OrderModel/Proofs.olean -i <spike>/lean/.lake/build/lib/lean/OrderModel/Proofs.ilean -c <spike>/lean/.lake/build/ir/OrderModel/Proofs.c --setup <spike>/lean/.lake/build/ir/OrderModel/Proofs.setup.json --json
+error: OrderModel/Proofs.lean:130:12: Application type mismatch: The argument
+  map_ok S S items ?m.194 (fun x hx => ?m.197) h
+has type
+  ItemsOk S (List.map ?m.194 items)
+but is expected to have type
+  ItemsOk (S + max units 0)
+    (List.map
+      (fun x =>
+        if x.productId = pid then
+          { productId := it.productId, unitPrice := it.unitPrice, discount := disc, units := it.units }
+        else x)
+      items)
+in the application
+  map_ok (S + max units 0) (S + max units 0)
+    (List.map
+      (fun x =>
+        if x.productId = pid then
+          { productId := it.productId, unitPrice := it.unitPrice, discount := disc, units := it.units }
+        else x)
+      items)
+    (fun x =>
+      if x.productId = pid then
+        { productId := x.productId, unitPrice := x.unitPrice, discount := x.discount,
+          units := wrap32 (x.units + units) }
+      else x)
+    (fun x hx => ?m.191) (map_ok S S items ?m.194 (fun x hx => ?m.197) h)
+error: OrderModel/Proofs.lean:130:44: Tactic `split` failed: Could not split an `if` or `match` expression in the goal
+
+Hint: If you meant to destruct this conjunction, use the `cases` tactic instead
+
+Hint: Use `set_option trace.split.failure true` to display additional diagnostic information
+
+S : Int
+items : List Item
+pid : Nat
+price disc units : Int
+hp : 0 ≤ price
+hS : 0 ≤ S
+hb : S + max units 0 ≤ 2147483647
+h : ItemsOk S items
+mono : ∀ (T : Int), ItemsOk T items → T ≤ S + max units 0 → ItemsOk (S + max units 0) items
+hle : S ≤ S + max units 0
+x✝ : Option Item
+it : Item
+hfind : List.find? (fun x => decide (x.productId = pid)) items = some it
+hit : 0 ≤ it.unitPrice ∧ 0 ≤ it.units ∧ it.units ≤ S
+h✝² : disc > it.discount
+h✝¹ : ¬disc < 0
+h✝ : ¬units < 0
+x : Item
+hx : 0 ≤ x.unitPrice ∧ 0 ≤ x.units ∧ x.units ≤ S
+⊢ 0 ≤ Item.unitPrice (?m.194 x) ∧ 0 ≤ Item.units (?m.194 x) ∧ Item.units (?m.194 x) ≤ S
+error: OrderModel/Proofs.lean:133:43: omega could not prove the goal:
+a possible counterexample may satisfy the constraints
+  k ≥ 0
+  j ≥ 0
+  i ≥ 0
+  g ≥ 1
+  g + j ≥ 2147483648
+  e ≥ 0
+  e - f ≥ 1
+  d ≥ 0
+  c ≥ 0
+  b ≥ 0
+  b - d ≥ 0
+  b + g ≤ 2147483647
+  b + g - j ≥ 0
+  a ≥ 0
+where
+ a := price
+ b := S
+ c := it.unitPrice
+ d := it.units
+ e := disc
+ f := it.discount
+ g := units
+ i := x.unitPrice
+ j := x.units
+ k := ↑pid
+error: OrderModel/Proofs.lean:134:12: omega could not prove the goal:
+a possible counterexample may satisfy the constraints
+  k ≥ 0
+  j ≥ 0
+  i ≥ 0
+  g ≥ 1
+  e ≥ 0
+  e - f ≥ 1
+  d ≥ 0
+  c ≥ 0
+  b ≥ 0
+  b - d ≥ 0
+  b - j ≤ -1
+  b + g ≤ 2147483647
+  b + g - j ≥ 0
+  a ≥ 0
+where
+ a := price
+ b := S
+ c := it.unitPrice
+ d := it.units
+ e := disc
+ f := it.discount
+ g := units
+ i := x.unitPrice
+ j := x.units
+ k := ↑pid
+error: OrderModel/Proofs.lean:167:11: Type mismatch: After simplification, term
+  h
+ has type
+  ItemsOk S items
+but is expected to have type
+  ItemsOk S (addAll items [])
+Some required targets logged failures:
+- OrderModel.Proofs
+error: build failed

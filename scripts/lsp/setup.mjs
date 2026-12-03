@@ -12,7 +12,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { ensureToolPath } from '../pipeline/lib/config.mjs';
-import { INSTALL_ROOT, LSP_DIR, expand, isMain, loadConfig, realWorktree, resolveBridge, resolveCommand, stateDir, worktreeOf } from './lib/common.mjs';
+import { INSTALL_ROOT, LSP_DIR, expand, isMain, loadConfig, pinned, realWorktree, resolveBridge, resolveCommand, stateDir, worktreeOf } from './lib/common.mjs';
 
 const OS = { darwin: 'macos', linux: 'linux', win32: 'windows' }[process.platform] ?? process.platform;
 
@@ -28,7 +28,8 @@ export function packInstalls(root = INSTALL_ROOT) {
       const data = JSON.parse(fs.readFileSync(file, 'utf8'));
       const optional = Object.values(data.optional ?? {}).flatMap((o) => o.config?.lsp?.servers ?? []);
       for (const server of [...(data.config?.lsp?.servers ?? []), ...optional]) {
-        if (!out.has(server.id)) out.set(server.id, { pack, install: data.install?.[server.id] ?? null });
+        const install = data.install?.[server.id];
+        if (!out.has(server.id)) out.set(server.id, { pack, install: install ? Object.fromEntries(Object.entries(install).map(([os, lines]) => [os, lines.map((l) => pinned(data, server.id, l))])) : null });
       }
     } catch {
       // a broken pack file is that pack's problem, not this checkout's
@@ -39,7 +40,7 @@ export function packInstalls(root = INSTALL_ROOT) {
 
 export function inspect(worktree) {
   const config = loadConfig(worktree);
-  ensureToolPath(config.project?.toolPaths);
+  ensureToolPath(config.project?.toolPaths, process.env, { root: worktree });
   const vars = { worktree, factory: INSTALL_ROOT, stateDir: stateDir(worktree) };
   const bridge = resolveBridge(worktree);
   const packs = packInstalls();

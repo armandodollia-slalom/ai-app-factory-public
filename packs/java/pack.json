@@ -22,7 +22,8 @@
   "toolPaths": [
     "~/.sdkman/candidates/java/current/bin",
     "~/.sdkman/candidates/maven/current/bin",
-    "~/.sdkman/candidates/gradle/current/bin"
+    "~/.sdkman/candidates/gradle/current/bin",
+    "~/.local/bin"
   ],
   "testHints": {
     "dir": "(^|/)src/test(/|$)|(^|/)[\\w-]*-?(it|tests?)$",

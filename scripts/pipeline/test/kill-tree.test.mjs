@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -24,6 +24,25 @@ test('a timeout ends the whole process tree, so a grandchild holding the pipe ca
 test('killTree signals descendants deepest first', () => {
   const tree = killTree(10, 0, { list: () => [{ pid: 10, ppid: 1 }, { pid: 11, ppid: 10 }, { pid: 12, ppid: 11 }, { pid: 20, ppid: 1 }] });
   assert.deepEqual(tree, [12, 11, 10]);
+});
+
+// Round 11 (FU-R11-1): the test watchdog ends what a blocked test file started, reports it, then ends the file itself.
+test('killTree with self: false signals every descendant but leaves the process itself running', async () => {
+  const root = spawn(process.execPath, ['-e', "require('node:child_process').spawn('sleep', ['300']); setInterval(() => {}, 1000);"], { stdio: 'ignore' });
+  try {
+    let tree = [];
+    for (let i = 0; i < 50 && tree.length < 2; i++) {
+      await new Promise((r) => setTimeout(r, 100));
+      tree = killTree(root.pid, 0, { self: false });
+    }
+    assert.equal(tree.length, 2, 'the root and its sleep');
+    killTree(root.pid, 'SIGKILL', { self: false });
+    await new Promise((r) => setTimeout(r, 300));
+    const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+    assert.deepEqual([alive(tree[0]), alive(root.pid)], [false, true]);
+  } finally {
+    root.kill('SIGKILL');
+  }
 });
 
 test('`implement stop` is routed to the stop command, not read as a story', () => {

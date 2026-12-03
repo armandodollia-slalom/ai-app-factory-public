@@ -22,6 +22,12 @@ definitions:
         name: feature verification
         script:
           - bash .factory/ci/factory-ci.sh feature-verification
+    - step: &factory-proven-rules
+        name: proven rules
+        script:
+          - |
+            # factory:base
+            # factory:base-gate
     - step: &review-quorum
         name: review-quorum
         script:
@@ -33,6 +39,7 @@ pipelines:
           - step: *factory-gate
           - step: *factory-lint
           - step: *review-quorum
+          - step: *factory-proven-rules
           # factory:analysis-steps
       - step: *factory-fv
   custom:

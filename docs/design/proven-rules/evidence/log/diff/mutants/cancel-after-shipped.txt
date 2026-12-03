@@ -1,0 +1,26 @@
+surface check: ok (7 status ops, 3 item writers, 1 order money op)
+DIFF case 7600
+  input: S 0 0 1 2 3 2 4
+  C#   : S 2:0 2:0 3:0 4:0 5:0 5:0 6:0
+  model: S 2:0 2:0 3:0 4:0 5:0 5:0 5:1
+DIFF case 22354
+  input: S 0 1 2 3 4 5 0 3
+  C#   : S 2:0 3:0 4:0 5:0 6:0 6:0 6:0 6:1
+  model: S 2:0 3:0 4:0 5:0 5:1 5:0 5:0 5:1
+DIFF case 26380
+  input: S 0 1 5 2 1 3 4
+  C#   : S 2:0 3:0 3:0 4:0 4:0 5:0 6:0
+  model: S 2:0 3:0 3:0 4:0 4:0 5:0 5:1
+DIFF case 29718
+  input: S 0 1 2 3 4 2 4 2
+  C#   : S 2:0 3:0 4:0 5:0 6:0 6:0 6:0 6:0
+  model: S 2:0 3:0 4:0 5:0 5:1 5:0 5:1 5:0
+DIFF case 32816
+  input: S 0 1 1 2 3 1 4 2
+  C#   : S 2:0 3:0 3:0 4:0 5:0 5:0 6:0 6:0
+  model: S 2:0 3:0 3:0 4:0 5:0 5:0 5:1 5:0
+cases: 100000 (0 fixed + 100000 random; status 50000, money 50000), seed 1, maxlen 8
+time: C# 369 ms, model 379 ms
+coverage: (status, op) pairs 36/36; status visits Submitted=117442, AwaitingValidation=28713, StockConfirmed=7824, Paid=2124, Shipped=370, Cancelled=93916
+money cases with a throw: 33219; with a negative total at some step: 31; calls on the existing-product path: 70490
+RESULT: 32 differences

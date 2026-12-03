@@ -1,0 +1,8 @@
+Cheats.dfy(5,80): Warning: assume statement has no {:axiom} annotation
+Cheats.dfy(7,24): Warning: The {:verify false} attribute should only be used during development. Consider using a bodyless lemma together with the {:axiom} attribute instead
+Cheats.dfy(5,80): Warning: WithAssume: Definition has `assume` statement in body. Possible mitigation: Replace with `assert` and prove or add `{:axiom}`.
+Cheats.dfy(6,17): Warning: WithAxiom: Declaration has explicit `{:axiom}` attribute. Possible mitigation: Provide a proof or test.
+Cheats.dfy(7,24): Warning: WithVerifyFalse: Declaration has `{:verify false}` attribute. Possible mitigation: Remove `{:verify false}` attribute and prove if possible.
+Dafny auditor completed with 3 findings
+
+Dafny program verifier did not attempt verification

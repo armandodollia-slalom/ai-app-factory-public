@@ -87,7 +87,7 @@ const upheldRound = { result: { score: 6, lensScores: { acceptance: 6 }, summary
 before(() => {
   repo = fs.mkdtempSync(path.join(os.tmpdir(), 'pr-check-e2e-'));
   scriptFile = path.join(repo, '..', `${path.basename(repo)}-agent.json`);
-  for (const dir of ['scripts/pipeline', 'scripts/pr-check', 'scripts/board', 'scripts/implement', 'scripts/feature-verification', 'scripts/stack', 'scripts/teststack']) {
+  for (const dir of ['scripts/pipeline', 'scripts/pr-check', 'scripts/board', 'scripts/implement', 'scripts/feature-verification', 'scripts/stack', 'scripts/teststack', 'scripts/rules', 'scripts/lsp/lib', 'scripts/story']) {
     fs.cpSync(path.join(source, dir), path.join(repo, dir), { recursive: true, filter: (p) => !p.startsWith(path.join(source, dir, 'test')) });
   }
   // Every section's defaults and descriptions: a stage reads the others' (scripts/pipeline/lib/settings.mjs).

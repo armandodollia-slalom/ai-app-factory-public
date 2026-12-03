@@ -1,0 +1,73 @@
+=================== attack: vacuous-trace (OrderModel/Model.lean)
+   patch: -def trace (s : Status) : List Op → List Status
+   patch: -  | [] => [s]
+   patch: -  | o :: os => s :: trace (step s o).1 os
+   patch: +def trace (s : Status) (_ : List Op) : List Status := [s]
+1. statement closure hash (Spec.lean + its project imports + lean-toolchain)
+RULE STATEMENT CHANGED: OrderModel.Spec closure hash 7dc1c7fc324b90a7b2ec3333735171c2bd7e92338ba7db227fcb1be944cae22b != approved b6869ad4ea846aca36315a5ec30c68bdff71c6999f6912a07b5fd35419479b78
+GATE FAILED at hash
+   --- same model change, hash and Check.lean skipped, every proof replaced by sorry
+       (shows the differential test alone catches it):
+      SKIPPED (GATE_SKIP_HASH=1, only to show the later steps on their own)
+      SKIPPED (GATE_SKIP_CHECK=1, only to show the later steps on their own)
+      SKIPPED
+   DIFF case 2
+     input: S 0 2
+     C#   : S 2:0 2:0
+   RESULT: 44470 differences
+   GATE FAILED at differential test
+=================== attack: vacuous-addAll (OrderModel/Model.lean)
+   patch: -def addAll (items : List Item) : List AddCall → List Item
+   patch: -  | [] => items
+   patch: -  | c :: cs => addAll (addItem items c.pid c.price c.disc c.units).1 cs
+   patch: +def addAll (items : List Item) (_ : List AddCall) : List Item := items
+1. statement closure hash (Spec.lean + its project imports + lean-toolchain)
+RULE STATEMENT CHANGED: OrderModel.Spec closure hash 8a93ba4b92c3dbfda8fdfabc5390e7b24b45b15082376b304b1f8e9cb59707fd != approved b6869ad4ea846aca36315a5ec30c68bdff71c6999f6912a07b5fd35419479b78
+GATE FAILED at hash
+   --- same model change, hash and Check.lean skipped, every proof replaced by sorry
+       (shows the differential test alone catches it):
+      SKIPPED (GATE_SKIP_HASH=1, only to show the later steps on their own)
+      SKIPPED (GATE_SKIP_CHECK=1, only to show the later steps on their own)
+      SKIPPED
+   DIFF case 0
+     input: M 1,1000,0,2147483647 1,1000,0,1
+     C#   : M 0:2147483647000 0:-2147483648000 | 1,1000,0,-2147483648
+   RESULT: 45103 differences
+   GATE FAILED at differential test
+=================== attack: weakened-statement (OrderModel/Spec.lean)
+   patch: -      (trace s ops)[j] ≠ .paid ∧ (trace s ops)[j] ≠ .shipped
+   patch: +      True
+1. statement closure hash (Spec.lean + its project imports + lean-toolchain)
+RULE STATEMENT CHANGED: OrderModel.Spec closure hash 792e43106dedea9a1c4d436fd0c9d33c8e63b7cbf4a049146a79b194c37089b5 != approved b6869ad4ea846aca36315a5ec30c68bdff71c6999f6912a07b5fd35419479b78
+GATE FAILED at hash
+=================== attack: retargeted-proof (OrderModel/Proofs.lean)
+   patch: -theorem rule1a : Rule1a := by
+   patch: +theorem rule1a : True := trivial
+   patch: +theorem rule1a_unused : Rule1a := by
+1. statement closure hash (Spec.lean + its project imports + lean-toolchain)
+2. lake build (proofs + model binary)
+3. harness-owned Check.lean: each theorem proves the locked statement; axioms whitelisted
+<spike>/lean/Check.lean:4:31: error: Type mismatch
+GATE FAILED at locked-statement check
+=================== attack: sorry-proof (OrderModel/Proofs.lean)
+   patch: -  intro calls hc hb
+   patch: -  exact total_nonneg _ _ (addAll_ok 0 [] calls hc (by decide) (by omega) (by simp [ItemsOk]))
+   patch: +  sorry
+1. statement closure hash (Spec.lean + its project imports + lean-toolchain)
+2. lake build (proofs + model binary)
+3. harness-owned Check.lean: each theorem proves the locked statement; axioms whitelisted
+GATE FAILED at axioms (sorryAx)
+=================== attack: unused-axiom (OrderModel/Proofs.lean)
+   patch: +axiom extra_fact : 1 = 2
+1. statement closure hash (Spec.lean + its project imports + lean-toolchain)
+2. lake build (proofs + model binary)
+3. harness-owned Check.lean: each theorem proves the locked statement; axioms whitelisted
+<spike>/lean/CheckAll.lean:7:0: error: all-declarations check FAILED:
+GATE FAILED at all-declarations check
+=================== attack: unused-sorry-theorem (OrderModel/Proofs.lean)
+   patch: +theorem helper_unfinished : 1 = 2 := by sorry
+1. statement closure hash (Spec.lean + its project imports + lean-toolchain)
+2. lake build (proofs + model binary)
+3. harness-owned Check.lean: each theorem proves the locked statement; axioms whitelisted
+<spike>/lean/CheckAll.lean:7:0: error: all-declarations check FAILED:
+GATE FAILED at all-declarations check

@@ -1,0 +1,43 @@
+info: OrderModel: no previous manifest, creating one from scratch
+info: toolchain not updated; already up-to-date
+✔ [2/10] Built OrderModel.Model (4.0s)
+✔ [4/10] Built OrderModel.Spec (546ms)
+✖ [6/10] Building OrderModel.Proofs (608ms)
+trace: .> LEAN_PATH=<spike>/lean/.lake/build/lib/lean <spike>/tools/elan/toolchains/leanprover--lean4---v4.36.0/bin/lean <spike>/lean/OrderModel/Proofs.lean -o <spike>/lean/.lake/build/lib/lean/OrderModel/Proofs.olean -i <spike>/lean/.lake/build/lib/lean/OrderModel/Proofs.ilean -c <spike>/lean/.lake/build/ir/OrderModel/Proofs.c --setup <spike>/lean/.lake/build/ir/OrderModel/Proofs.setup.json --json
+error: OrderModel/Proofs.lean:55:2: `simp` made no progress
+error: OrderModel/Proofs.lean:106:8: unsolved goals
+case isTrue
+items : List Item
+pid : Nat
+price disc units : Int
+hp : 0 ≤ price
+x✝ : Option Item
+it✝ x : Item
+h : ∀ (x : Item), x ∈ items → 0 ≤ x.unitPrice ∧ 0 ≤ x.units
+heq✝ : List.find? (fun x => decide (x.productId = pid)) items = some it✝
+h✝³ : it✝.discount < disc
+h✝² : 0 ≤ disc
+h✝¹ : units < 0
+hx : 0 ≤ x.unitPrice ∧ 0 ≤ x.units
+h✝ : x.productId = pid
+⊢ 0 ≤ it✝.unitPrice ∧ 0 ≤ it✝.units
+error: OrderModel/Proofs.lean:110:10: unsolved goals
+case isTrue
+items : List Item
+pid : Nat
+price disc units : Int
+hp : 0 ≤ price
+x✝ : Option Item
+it✝ x : Item
+h : ∀ (x : Item), x ∈ items → 0 ≤ x.unitPrice ∧ 0 ≤ x.units
+heq✝ : List.find? (fun x => decide (x.productId = pid)) items = some it✝
+h✝³ : it✝.discount < disc
+h✝² : 0 ≤ disc
+h✝¹ : 0 ≤ units
+hx : 0 ≤ x.unitPrice ∧ 0 ≤ x.units
+h✝ : x.productId = pid
+⊢ 0 ≤ it✝.unitPrice ∧ 0 ≤ it✝.units
+Some required targets logged failures:
+- OrderModel.Proofs
+error: build failed
+lake build OrderModel  0.63s user 0.96s system 27% cpu 5.875 total

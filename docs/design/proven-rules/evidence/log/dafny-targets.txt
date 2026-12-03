@@ -1,0 +1,55 @@
+== cs
+exit 0
+Dafny program verifier did not attempt verification
+OrderRules.Status.AwaitingValidation:false OrderRules.Status.StockConfirmed:false OrderRules.Status.Paid:false OrderRules.Status.Shipped:false OrderRules.Status.Shipped:true 
+total -1
+real 13.40
+user 1.58
+sys 0.39
+== js
+exit 3
+  ]
+}
+Node.js v20.19.4
+real 0.89
+user 0.47
+sys 0.10
+== py
+exit 0
+Dafny program verifier did not attempt verification
+OrderRules.Status.AwaitingValidation:false OrderRules.Status.StockConfirmed:false OrderRules.Status.Paid:false OrderRules.Status.Shipped:false OrderRules.Status.Shipped:true 
+total -1
+real 0.80
+user 0.43
+sys 0.09
+== java
+exit 0
+Dafny program verifier did not attempt verification
+OrderRules.Status.AwaitingValidation:false OrderRules.Status.StockConfirmed:false OrderRules.Status.Paid:false OrderRules.Status.Shipped:false OrderRules.Status.Shipped:true 
+total -1
+real 2.22
+user 3.48
+sys 0.34
+== go
+exit 3
+Dafny program verifier did not attempt verification
+Error occurred while invoking goimports:Error: Unable to start goimports: An error occurred trying to start process 'goimports' with working directory '<spike>/dafny'. No such file or directory
+real 0.65
+user 0.39
+sys 0.06
+== js
+exit 0
+Dafny program verifier did not attempt verification
+OrderRules.Status.AwaitingValidation:false OrderRules.Status.StockConfirmed:false OrderRules.Status.Paid:false OrderRules.Status.Shipped:false OrderRules.Status.Shipped:true 
+total -1
+real 0.73
+user 0.42
+sys 0.08
+== go
+exit 0
+Dafny program verifier did not attempt verification
+OrderRules.Status.AwaitingValidation:false OrderRules.Status.StockConfirmed:false OrderRules.Status.Paid:false OrderRules.Status.Shipped:false OrderRules.Status.Shipped:true 
+total -1
+real 2.27
+user 0.89
+sys 0.33

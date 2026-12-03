@@ -422,7 +422,10 @@ export function codeFiles(root = INSTALL_ROOT) {
 // Keys on the loaded settings object that are not settings (the loader adds them), and names that end a chain.
 // `agent.cmd` is PIPELINE_AGENT_CMD, which the loader puts on the settings (not a setting of its own).
 const RUNTIME_READS = new Set(['agent.cmd']);
-const RUNTIME = new Set(['root', 'mainRoot', 'abs', 'stage', 'installRoot', 'warnings', 'json', 'mjs', 'ts', 'yml', 'yaml', 'toml', 'local', 'js', 'cjs', 'md', 'jsonl', 'txt', 'env', 'stack']);
+// A loaded config's own fields, not settings (loadConfig): where the checkout and the factory are, the stage, its
+// warnings; `checkout`, the live checkout a rule gate's fresh export was made from (rules/lib/gate.mjs).
+export const RUNTIME_FIELDS = ['root', 'mainRoot', 'abs', 'stage', 'installRoot', 'warnings', 'checkout'];
+const RUNTIME = new Set([...RUNTIME_FIELDS, 'json', 'mjs', 'ts', 'yml', 'yaml', 'toml', 'local', 'js', 'cjs', 'md', 'jsonl', 'txt', 'env', 'stack']);
 const TAIL = new Set(['length', 'map', 'some', 'every', 'filter', 'find', 'forEach', 'includes', 'join', 'slice', 'push', 'concat', 'flatMap', 'split', 'replace', 'startsWith', 'endsWith', 'trim', 'toLowerCase', 'indexOf', 'at', 'get', 'has', 'set', 'keys', 'values', 'entries', 'sort', 'reduce', 'test', 'exec', 'toString', 'call', 'apply', 'bind', 'then', 'catch']);
 // In a tool's own code, `config` is that tool's section.
 const TOOL_CODE = { 'scripts/teststack/lib/stores/': 'teststack.stores.<store>', 'scripts/lsp/': 'lsp', 'scripts/stack/': 'stack', 'scripts/teststack/': 'teststack', 'scripts/models/': 'models' };

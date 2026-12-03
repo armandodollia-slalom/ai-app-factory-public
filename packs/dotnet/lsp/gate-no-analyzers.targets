@@ -1,0 +1,13 @@
+<Project>
+  <!-- Imported under the rule gate (packs/dotnet/rules.json sandbox: CustomAfterMicrosoftCommonTargets): the change's
+       projects load with no analyzer or source generator of theirs, so code the change ships never runs inside the
+       language server whose answers decide the surface check (council round 3, CC-25). -->
+  <PropertyGroup>
+    <RunAnalyzers>false</RunAnalyzers>
+  </PropertyGroup>
+  <Target Name="FactoryGateNoAnalyzers" BeforeTargets="CoreCompile">
+    <ItemGroup>
+      <Analyzer Remove="@(Analyzer)" />
+    </ItemGroup>
+  </Target>
+</Project>

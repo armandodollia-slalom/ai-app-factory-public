@@ -1,9 +1,8 @@
 {
-  "$comment": "Language servers of this pack. `config` is the fragment `factory init` merges into the app repo's .factory/config.json (lsp.servers entries, see docs/code-intelligence.md for every field). `optional` holds further fragments to merge by hand. `install` says how to get each server's binary, per OS (`all` = every OS); `factory lsp setup` prints these lines for a server it cannot find. `verified` says whether this file was proven by running the server through the factory or written from the server's documentation.",
   "verified": {
     "status": "executed",
     "on": "macOS arm64, .NET SDK, roslyn-language-server 5.13.0-1.26514.10, 2026-11-12",
-    "how": "factory lsp check on a scratch solution (hover, definition, references, diagnostics; prepare ran dotnet tool restore and dotnet restore; --owns wrote a solution filter). This is the eShop setup moved out of the engine. Linux and Windows not run."
+    "how": "factory lsp check on a scratch solution (hover, definition, references, diagnostics; prepare ran dotnet tool restore and dotnet restore; --owns wrote a solution filter). This is the eShop setup moved out of the engine. Linux arm64 (.NET SDK 10.0.404, bubblewrap 0.9.0, an empty NuGet cache, no workload): the rule gate's surface check on eShop's real repository, its prepare step restoring and Roslyn loading the rule's projects through a generated solution filter (scripts/rules/test/eshop-ci.test.mjs), 2026-12-01. Windows not run."
   },
   "config": {
     "lsp": {
@@ -55,14 +54,26 @@
   "leased": {
     "csharp": "yes: Roslyn loads every project of the solution (several GB on a large one). scope.mjs narrows it to the owned projects and their references when lspd starts with --owns."
   },
+  "pins": {
+    "$comment": "Under the rule gate the csharp server must be this version (prepare.mjs, FACTORY_LSP_PIN): the repository's tool manifest names the version the factory's code intelligence runs, and a change could name another.",
+    "csharp": {
+      "version": "5.13.0-1.26514.10"
+    }
+  },
   "install": {
     "csharp": {
       "all": [
         "dotnet new tool-manifest   # only when the repository has no dotnet-tools.json (.config/ or the root; .NET 10 writes it at the root)",
-        "dotnet tool install --local roslyn-language-server --version 5.13.0-1.26514.10",
+        "dotnet tool install --local roslyn-language-server --version {version}",
         "git add dotnet-tools.json .config/dotnet-tools.json   # whichever exists; the pinned version is part of the repository; `prepare` runs `dotnet tool restore` in every checkout"
       ]
     }
+  },
+  "ci": {
+    "$comment": "The pinned package into the NuGet cache, from nuget.org only, never through the repository's manifest or NuGet config; the gate then verifies it by content (rules.json surface.trusted).",
+    "csharp": [
+      "d=\"$(mktemp -d)\" && cp \"$FACTORY_HOME/packs/dotnet/lsp/nuget-org.config\" \"$d/nuget.config\" && (cd \"$d\" && dotnet new tool-manifest >/dev/null && dotnet tool install --local roslyn-language-server --version {version})"
+    ]
   },
   "requires": [
     "the .NET SDK the repository builds with, on PATH or in project.toolPaths (~/.dotnet, ~/.dotnet/tools)"
@@ -70,6 +81,7 @@
   "notes": [
     "scope.options.solution: solution file relative to the repository root. Needed when the root holds more than one .sln/.slnx, or none.",
     "scope.options.restoreSolution: what to `dotnet restore` when the whole solution is opened, for a solution with projects that cannot be restored everywhere (MAUI workloads, ...).",
+    "scope.options.referrers (set by the rule gate's surface check, never by hand): with owned globs, the projects that reference an owned one join it, so the filter holds every project that can name the rule's types.",
     "roslyn-proxy.mjs sends Roslyn's solution/open notification, reports the load state (reportsState), asks for pull diagnostics and drops locations in source-generated files.",
     ".razor and .cshtml have no server here: Roslyn's Razor support needs the editor's Razor extension host."
   ]

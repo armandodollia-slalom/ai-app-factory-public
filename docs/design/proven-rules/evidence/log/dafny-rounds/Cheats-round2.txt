@@ -1,0 +1,14 @@
+Cheats.dfy(5,80): Warning: assume statement has no {:axiom} annotation
+  |
+5 |   lemma WithAssume(calls: seq<AddCall>) ensures Total(AddAll([], calls)) >= 0 { assume false; }
+  |                                                                                 ^^^^^^
+
+Cheats.dfy(7,24): Warning: The {:verify false} attribute should only be used during development. Consider using a bodyless lemma together with the {:axiom} attribute instead
+  |
+7 |   lemma {:verify false} WithVerifyFalse(calls: seq<AddCall>) ensures Total(AddAll([], calls)) >= 0 {}
+  |                         ^^^^^^^^^^^^^^^
+
+
+Dafny program verifier finished with 1 verified, 0 errors
+Compilation failed because warnings were found and --allow-warnings is false
+../tools/dafny.sh verify $f.dfy  0.61s user 0.10s system 76% cpu 0.920 total

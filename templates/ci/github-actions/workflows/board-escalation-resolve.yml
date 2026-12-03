@@ -8,6 +8,13 @@ name: Board escalation resolve
 # Only edits trigger it, not new comments: every comment on every issue and PR would otherwise start a run
 # (the review gate and the board post many). A `Qn:` reply is read when Resolved is ticked (or re-ticked).
 # See docs/ai-pipeline/escalations.md.
+# An owner review that carries rules (a story review, a rules review) is applied on the base branch: the job commits the
+# rule store's changes to a review branch, pushes it and opens its pull request through the factory's shared delivery,
+# once the branch's CI passes (hence `contents: write` and `pull-requests: write`). Its reply on the issue names the
+# branch and records the versions the owner approved, which the rule gate of that pull request checks. The push and the
+# pull request are made as the pipeline's PR bot (PIPELINE_BOT_APP_ID and PIPELINE_BOT_PRIVATE_KEY): a push or pull
+# request made with github.token starts no workflow, so without the bot the branch's CI never runs and the pull request
+# stays a draft. See docs/ai-pipeline/proven-rules.md.
 on:
   issue_comment:
     types: [edited]
@@ -15,8 +22,9 @@ on:
     types: [labeled]
 
 permissions:
-  contents: read
+  contents: write
   issues: write
+  pull-requests: write
 
 concurrency:
   group: board-escalation-${{ github.event.issue.number }}
@@ -46,6 +54,8 @@ jobs:
     - name: Check the answers
       env:
         GH_TOKEN: ${{ github.token }}
+        PIPELINE_BOT_APP_ID: ${{ secrets.PIPELINE_BOT_APP_ID }}
+        PIPELINE_BOT_PRIVATE_KEY: ${{ secrets.PIPELINE_BOT_PRIVATE_KEY }}
         ISSUE: ${{ github.event.issue.number }}
         ACTOR: ${{ github.event.sender.login }}
         COMMENT: ${{ github.event_name == 'issue_comment' && contains(github.event.comment.body, 'pipeline-escalation:') && github.event.comment.id || '' }}

@@ -1,0 +1,6 @@
+$ (in the prover build, a spike demo: this elaborates the cheat file) lake env lean <spike>/lean/cheats/Cheats.lean
+../../lean/cheats/Cheats.lean:4:8: warning: declaration uses `sorry`
+'OrderModel.withSorry' depends on axioms: [sorryAx]
+'OrderModel.withAxiom' depends on axioms: [OrderModel.trustMe]
+'OrderModel.withNative' depends on axioms: [OrderModel.withNative._native.native_decide.ax_1_1]
+exit 0

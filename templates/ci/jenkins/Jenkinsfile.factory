@@ -26,6 +26,14 @@ pipeline {
       steps { sh 'bash .factory/ci/factory-ci.sh lint' }
     }
     // factory:analysis
+    stage('proven rules') {
+      steps {
+        sh '''
+          # factory:base
+          # factory:base-gate
+        '''
+      }
+    }
     stage('feature verification') {
       steps { sh 'bash .factory/ci/factory-ci.sh feature-verification' }
     }

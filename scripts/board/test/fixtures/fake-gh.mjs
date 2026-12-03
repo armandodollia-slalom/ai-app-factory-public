@@ -84,7 +84,9 @@ function main() {
   if (a === 'issue' && b === 'comment') {
     const it = issue(args[2]);
     const id = (state.nextComment = (state.nextComment ?? 1000) + 1);
-    it.comments = [...(it.comments ?? []), { id, body: stdin() }];
+    // A token `fake-bot:<login>` (a test's PR bot) posts as that login; any other as the logged-in account.
+    const bot = /^fake-bot:(.+)$/.exec(process.env.GH_TOKEN ?? '')?.[1];
+    it.comments = [...(it.comments ?? []), { id, body: stdin(), ...(bot ? { author: bot } : {}) }];
     return out(`${url(args[2])}#issuecomment-${id}\n`);
   }
   if (a === 'issue' && b === 'edit') {
@@ -95,6 +97,21 @@ function main() {
     }
     if (opt('--remove-label')) it.labels = (it.labels ?? []).filter((l) => l !== opt('--remove-label'));
     if (args.includes('--body-file')) it.body = stdin();
+    return out('');
+  }
+  if (a === 'issue' && b === 'create') {
+    const n = String((state.nextIssue = (state.nextIssue ?? 100) + 1));
+    const labels = args.flatMap((x, i) => (x === '--label' ? [args[i + 1]] : []));
+    state.issues[n] = { title: opt('--title'), body: stdin(), labels, state: 'OPEN', comments: [] };
+    return out(`${url(n)}\n`);
+  }
+  if (a === 'project' && b === 'item-add') {
+    const it = issue(opt('--url').split('/').pop());
+    Object.assign(it, { item: `item-${opt('--url').split('/').pop()}`, column: 'Backlog' });
+    return out('{}');
+  }
+  if (a === 'issue' && b === 'close') {
+    Object.assign(issue(args[2]), { state: 'CLOSED', stateReason: opt('--reason') ?? null });
     return out('');
   }
   if (a === 'project' && b === 'item-edit') {

@@ -18,6 +18,7 @@ export const COUNCIL_STAGES = {
   testPlan: { agent: 'test-plan-verifier', section: 'testPlan', mode: 'read', title: 'Test plan verifier' },
   testAutomation: { agent: 'test-automation-verifier', section: 'testAutomation', mode: 'read', title: 'Test automation verifier' },
   prCheck: { agent: 'pr-check critics', section: 'prCheck', mode: 'read', title: 'PR check critics' },
+  storyWriting: { agent: 'story-verifier', section: 'storyWriting', mode: 'read', title: 'Story council' },
 };
 // The lens of a council's sole member: it reviews everything.
 export const SOLE_LENS = 'all';
@@ -29,6 +30,7 @@ export const COUNCIL_LENSES = {
   'test-value': 'Tests that add bloat. See "Useless tests".',
   rewrite: 'A simpler design. See "Rewrite".',
   ui: 'The running app against the mockup, with screenshots.',
+  rules: 'The business rules the story touches: each kept, changed or new; the formal read-back says what the plain words say and lists every assumption it adds.',
   // The fixed seat's lens (GEN-16): never a counted seat's, never in STAGE_LENSES.
   [CLEAN_CODE_LENS]: 'The clean-code rules (CC-<n>): one source of truth, no copied logic, names, functions, comments, dead code, tests. A strict arbiter: every upheld breach blocks.',
 };
@@ -170,6 +172,7 @@ export const STAGE_LENSES = {
   testPlan: ['test-value', 'acceptance', 'correctness'],
   testAutomation: ['test-value', 'correctness', 'acceptance', 'rewrite'],
   prCheck: ['acceptance', 'correctness', 'security', 'rewrite', 'test-value'],
+  storyWriting: ['acceptance', 'correctness', 'security', 'rewrite', 'rules'],
 };
 
 // Whether an entry's CLI can drive a browser (the `ui` lens): Codex's sandbox cannot start one.

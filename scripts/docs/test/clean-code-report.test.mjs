@@ -5,7 +5,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { closingProblems, functionProblems, functionRows, markdown } from '../clean-code-report.mjs';
+import { spawnSync } from 'node:child_process';
+import os from 'node:os';
+import { closingProblems, functionProblems, functionRows, functionsOf, isCode, markdown } from '../clean-code-report.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 const doc = (name) => JSON.parse(fs.readFileSync(path.join(ROOT, 'docs/clean-code', name), 'utf8'));
@@ -209,4 +211,20 @@ test('sol-08 r4: the page lists a new occurrence under its own reason and the ba
   const page = markdown(baseline, triage, closing);
   assert.match(page, /the adapters keep their own copy\.\n\n<details>\n\n- `a\.mjs:10-15 and b\.mjs:10-15`/);
   assert.match(page, /a third adapter of the same interface\.\n\n<details>\n\n- `a\.mjs:90-95 and b\.mjs:90-95`/);
+});
+
+// Ruling H (council round 5): the report measures the factory's Python, Go and Java too (the rule gate's parsers), not
+// only its JavaScript: each is code, and lizard reads its functions.
+const LIZARD = [process.env.FACTORY_LIZARD, path.join(ROOT, '.venv/bin/lizard')].find((p) => p && fs.existsSync(p)) ?? (spawnSync('lizard', ['--version']).status === 0 ? 'lizard' : null);
+test('H: the report measures Python, Go and Java as code, and reads their functions', { skip: LIZARD ? false : 'lizard is not installed (pip install lizard, or FACTORY_LIZARD)' }, (t) => {
+  for (const f of ['scripts/rules/lib/parsers/py_facts.py', 'scripts/rules/lib/parsers/gofacts/surface.go', 'scripts/rules/lib/parsers/JavaFacts.java', 'scripts/a.mjs']) assert.ok(isCode(f), f);
+  for (const f of ['scripts/rules/test/fixtures/native/nagini/code.py', 'docs/a.md']) assert.ok(!isCode(f), f);
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cc-langs-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const files = { 'a.py': 'def area(w, h):\n    return w * h\n', 'b.go': 'package b\n\nfunc Area(w, h int) int {\n\treturn w * h\n}\n', 'C.java': 'class C {\n    int area(int w, int h) {\n        return w * h;\n    }\n}\n' };
+  for (const [f, text] of Object.entries(files)) fs.writeFileSync(path.join(root, f), text);
+  process.env.FACTORY_LIZARD = LIZARD;
+  t.after(() => delete process.env.FACTORY_LIZARD);
+  const found = functionsOf({ root, read: (f) => fs.readFileSync(path.join(root, f), 'utf8') }, Object.keys(files)).map((f) => `${f.file} ${f.name}`).sort();
+  assert.deepEqual(found, ['C.java C::area', 'a.py area', 'b.go Area']);
 });

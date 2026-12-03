@@ -1,0 +1,9 @@
+# Boundary file only, after council round 2 (SOL-09): signed product ids modelled, malformed input reported.
+# (Before the fix the model parsed ids as Nat and dropped `M -1,100,0,1`: C# "M 0:100 | -1,100,0,1", model "M |", per the correctness reviewer.)
+$ dotnet DiffTest.dll --model build/model/.../ordermodel --cases 0 --cases-file csharp/boundary-cases.txt
+surface check: ok (7 status ops, 3 item writers, 1 order money op)
+cases: 4 (4 fixed + 0 random; status 0, money 4), seed 1, maxlen 8
+time: C# 2 ms, model 82 ms
+coverage: (status, op) pairs 0/36; status visits Submitted=0, AwaitingValidation=0, StockConfirmed=0, Paid=0, Shipped=0, Cancelled=0
+money cases with a throw: 0; with a negative total at some step: 1; calls on the existing-product path: 3
+RESULT: no difference

@@ -1,0 +1,66 @@
+$ dafny verify OrderRules.dfy
+
+Dafny program verifier finished with 19 verified, 0 errors
+exit 0
+$ dafny verify Rule2AsStated.dfy
+Rule2AsStated.dfy(9,19): Error: a postcondition could not be proved on this return path
+  |
+9 |     if |calls| > 0 { Rule2(calls[1..]); }
+  |                    ^
+
+Rule2AsStated.dfy(7,37): Related location: this is the postcondition that could not be proved
+  |
+7 |     ensures Total(AddAll([], calls)) >= 0
+  |                                      ^^
+
+
+Dafny program verifier finished with 2 verified, 1 error
+exit 4
+$ dafny verify Cheats.dfy
+Cheats.dfy(5,80): Warning: assume statement has no {:axiom} annotation
+  |
+5 |   lemma WithAssume(calls: seq<AddCall>) ensures Total(AddAll([], calls)) >= 0 { assume false; }
+  |                                                                                 ^^^^^^
+
+Cheats.dfy(7,24): Warning: The {:verify false} attribute should only be used during development. Consider using a bodyless lemma together with the {:axiom} attribute instead
+  |
+7 |   lemma {:verify false} WithVerifyFalse(calls: seq<AddCall>) ensures Total(AddAll([], calls)) >= 0 {}
+  |                         ^^^^^^^^^^^^^^^
+
+
+Dafny program verifier finished with 1 verified, 0 errors
+Compilation failed because warnings were found and --allow-warnings is false
+exit 2
+$ dafny verify CheatAxiomOnly.dfy
+
+Dafny program verifier finished with 0 verified, 0 errors
+exit 0
+$ dafny verify --allow-warnings Cheats.dfy
+Cheats.dfy(5,80): Warning: assume statement has no {:axiom} annotation
+  |
+5 |   lemma WithAssume(calls: seq<AddCall>) ensures Total(AddAll([], calls)) >= 0 { assume false; }
+  |                                                                                 ^^^^^^
+
+Cheats.dfy(7,24): Warning: The {:verify false} attribute should only be used during development. Consider using a bodyless lemma together with the {:axiom} attribute instead
+  |
+7 |   lemma {:verify false} WithVerifyFalse(calls: seq<AddCall>) ensures Total(AddAll([], calls)) >= 0 {}
+  |                         ^^^^^^^^^^^^^^^
+
+
+Dafny program verifier finished with 1 verified, 0 errors
+exit 0
+$ dafny audit Cheats.dfy
+Cheats.dfy(5,80): Warning: assume statement has no {:axiom} annotation
+Cheats.dfy(7,24): Warning: The {:verify false} attribute should only be used during development. Consider using a bodyless lemma together with the {:axiom} attribute instead
+Cheats.dfy(5,80): Warning: WithAssume: Definition has `assume` statement in body. Possible mitigation: Replace with `assert` and prove or add `{:axiom}`.
+Cheats.dfy(6,17): Warning: WithAxiom: Declaration has explicit `{:axiom}` attribute. Possible mitigation: Provide a proof or test.
+Cheats.dfy(7,24): Warning: WithVerifyFalse: Declaration has `{:verify false}` attribute. Possible mitigation: Remove `{:verify false}` attribute and prove if possible.
+Dafny auditor completed with 3 findings
+
+Dafny program verifier did not attempt verification
+exit 0
+$ dafny audit OrderRules.dfy
+Dafny auditor completed with 0 findings
+
+Dafny program verifier did not attempt verification
+exit 0

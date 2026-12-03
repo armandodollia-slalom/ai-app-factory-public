@@ -40,7 +40,7 @@ before(() => {
   tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'implement-e2e-')));
   repo = path.join(tmp, 'shop');
   scriptFile = path.join(tmp, 'agent.json');
-  for (const dir of ['scripts/pipeline', 'scripts/review', 'scripts/feature-verification', 'scripts/implement', 'scripts/pr-check', 'scripts/board', 'scripts/models', 'scripts/pr-video', 'scripts/review-gate', 'scripts/retro', 'scripts/factory', 'scripts/stack', 'scripts/teststack'].filter((d) => fs.existsSync(path.join(source, d)))) {
+  for (const dir of ['scripts/pipeline', 'scripts/review', 'scripts/feature-verification', 'scripts/implement', 'scripts/pr-check', 'scripts/board', 'scripts/models', 'scripts/pr-video', 'scripts/review-gate', 'scripts/retro', 'scripts/factory', 'scripts/stack', 'scripts/teststack', 'scripts/rules', 'scripts/lsp', 'scripts/story'].filter((d) => fs.existsSync(path.join(source, d)))) {
     fs.cpSync(path.join(source, dir), path.join(repo, dir), { recursive: true, filter: (p) => !p.startsWith(path.join(source, dir, 'test')) });
   }
   // Every section's defaults and descriptions: a stage reads the others' (scripts/pipeline/lib/settings.mjs).
@@ -347,4 +347,35 @@ test('side effects said twice in other words are listed once, the more detailed 
   assert.equal(out[1], list[1]);
   assert.ok(out.includes(list[2]) && out.includes(list[3]) && out.includes(list[4]));
   assert.equal(sideEffectsSection(list).split('\n').filter((l) => l.startsWith('- ')).length, 5);
+});
+
+// GEN-25 (AC3, AC4): with the proven rules on, a story whose change touches an approved rule's area has the rule's proofs
+// rebuilt before the review; a rule its checker does not accept within rules.maxProofRounds stops the story with
+// `rule-unproved` and an escalation note for the owner, and the review never runs, so nothing merges.
+test('implement run: a story in an approved rule\'s area whose proof the checker does not accept waits for the owner, before the review', () => {
+  // The rule store reads YAML front matter: the copied engine finds its dependency above the repository and its worktrees.
+  fs.symlinkSync(path.join(source, 'node_modules'), path.join(tmp, 'node_modules'), 'dir');
+  write(repo, '.factory/config.json', JSON.stringify({ rules: { enabled: true, maxProofRounds: 1 } }));
+  write(repo, 'rules/RULE-1.md', '---\nid: RULE-1\ntitle: coupons never stack\nstatus: approved\narea:\n  - src/Basket/Coupons.cs\nsource:\n  kind: story-writing\n  ref: DEMO-1\napprovedBy: owner\napprovedAt: 2026-11-24\nformal:\n  tool: lean\n  spec: Rule/Spec.lean\nhistory:\n  - at: 2026-11-24\n    by: owner\n    change: approved\n---\n\nA basket never holds two coupons.\n');
+  write(repo, 'rules/RULE-1/formal/Rule/Spec.lean', 'def Rule1 : Prop := True\n');
+  // Its adapter is written (else the change waits for it, not for the proof: SOL-11).
+  write(repo, 'rules/RULE-1/adapter/cases.json', '{}');
+  write(repo, 'rules/rules.lock', JSON.stringify({ 'RULE-1': { version: 1, hash: '0'.repeat(64) } }));
+  sh(repo, 'git', ['add', '-A']);
+  sh(repo, 'git', ['commit', '-qm', 'a proven rule over the coupons']);
+  seedTicket(repo, { key: 'DEMO-9', slug: 'DEMO-9-coupon-limit', text: '# DEMO-9 Coupon limit\n\nRule: one coupon per basket.\n' });
+  fs.rmSync(`${scriptFile}.calls.json`, { force: true });
+  fs.writeFileSync(scriptFile, JSON.stringify({ implementer: [{ writeImpl: 'src/Basket/Coupons.cs', result: { status: 'done', reason: 'limit added' } }], 'stage-orchestrator': [{ result: { decision: 'delegate', reason: 'the prover proves it' } }], 'rule-prover': [{ result: { proved: [] } }] }));
+  try {
+    const result = pipeline(['implement', 'run', 'DEMO-9']);
+    assert.match(result.stdout, /DEMO-9 +rule-unproved/);
+    assert.match(result.stdout, /RULE-1: not proved by the checker after rules\.maxProofRounds rounds; the owner is asked/);
+    const wt = path.join(tmp, 'shop-worktrees', 'demo-9');
+    assert.match(fs.readFileSync(path.join(wt, '.factory/state/escalations/DEMO-9-proofs.md'), 'utf8'), /RULE-1 is not proved[\s\S]*## Open goal[\s\S]*## Last attempt/);
+    assert.equal(calls()['rule-prover'], 1, 'one prover round (rules.maxProofRounds: 1)');
+    assert.equal(calls()['architecture-reviewer'], undefined, 'the review never ran');
+  } finally {
+    sh(repo, 'git', ['revert', '--no-edit', 'HEAD']);
+    fs.rmSync(path.join(tmp, 'node_modules'));
+  }
 });

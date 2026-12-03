@@ -1,0 +1,3 @@
+✔ [6/10] Built OrderModel.Proofs (742ms)
+✔ [8/10] Built OrderModel (551ms)
+Build completed successfully (10 jobs).

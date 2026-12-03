@@ -1,0 +1,3 @@
+$ ../tools/verus.sh --no-cheating order_rules.rs
+verification results:: 10 verified, 0 errors
+exit 0

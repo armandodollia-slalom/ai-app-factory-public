@@ -10,13 +10,14 @@ import { runAgentAsync } from '../pipeline/lib/agents.mjs';
 import { parseArgs, runMain } from '../pipeline/lib/cli.mjs';
 import { loadConfig } from '../pipeline/lib/config.mjs';
 import { familyOf, poolOf } from '../pipeline/lib/pool.mjs';
-import { councilReadOnly, COUNCIL_STAGES, stageTimeoutSec, councilDoctorRows, councilFor, memberCount, memberRunEnv, councilReviewSection, memberScore, memberTask, mergeCouncil, planCases, recordCouncilRound, runCouncil, testProtection } from '../pipeline/lib/council.mjs';
+import { councilReadOnly, COUNCIL_STAGES, stageTimeoutSec, councilDoctorRows, councilFor, memberCount, memberRunEnv, councilReviewSection, mergeCouncil, planCases, recordCouncilRound, testProtection } from '../pipeline/lib/council.mjs';
 import { SOLE_LENS, resolveIntercom } from '../pipeline/lib/council-config.mjs';
-import { applyRulings, checkoutState, intercomStateDir, runIntercomDiscussion } from '../pipeline/lib/intercom.mjs';
+import { applyRulings, checkoutState, intercomStateDir } from '../pipeline/lib/intercom.mjs';
+import { councilMerge } from '../pipeline/lib/council-round.mjs';
 import { intercomDoctor } from '../pipeline/lib/intercom-server.mjs';
 import { git } from '../pipeline/lib/git.mjs';
 import { resolveStory, activeStory } from '../pipeline/lib/stories.mjs';
-import { extractResult, setLogTag, sha } from '../pipeline/lib/util.mjs';
+import { fence, setLogTag, sha } from '../pipeline/lib/util.mjs';
 import { COUNCIL_CRITIC, LENSES as PR_LENSES } from '../pr-check/lib/loop.mjs';
 
 setLogTag('council');
@@ -33,13 +34,11 @@ const usage = (rulings = false) => `Usage: factory council <command> [options]
 Stages: ${Object.keys(COUNCIL_STAGES).join(', ')} (pairUiVerify needs a leased app stack and runs only in the pipeline).`;
 
 // The stage folder whose config.json the stage's settings come from.
-export const STAGE_CONFIG = { pairVerify: 'implement', pairUiVerify: 'implement', architectureReview: 'review', testPlan: 'feature-verification', testAutomation: 'feature-verification', prCheck: 'pr-check' };
+export const STAGE_CONFIG = { pairVerify: 'implement', pairUiVerify: 'implement', architectureReview: 'review', testPlan: 'feature-verification', testAutomation: 'feature-verification', prCheck: 'pr-check', storyWriting: 'story' };
 // For a PR check council, the critic agent each lens runs (the PR check's own map, COUNCIL_CRITIC). A one-seat council's
 // sole member reviews every lens (`all`): by hand it runs the acceptance critic, the stage's core lens.
 const prCritic = (lens) => (lens === SOLE_LENS ? PR_LENSES.acceptance : PR_LENSES[COUNCIL_CRITIC[lens]])?.agent;
-const ORDER = ['architectureReview', 'pairVerify', 'prCheck', 'testAutomation', 'testPlan'];
-
-const fence = (text, lang = '') => `\`\`\`\`${lang}\n${String(text).trimEnd()}\n\`\`\`\``;
+const ORDER = ['architectureReview', 'pairVerify', 'prCheck', 'testAutomation', 'testPlan', 'storyWriting'];
 
 export function reviewTask({ branch, base, story, storyText, diff, stage }) {
   return [
@@ -53,17 +52,6 @@ export function reviewTask({ branch, base, story, storyText, diff, stage }) {
     '',
     'Whatever output format the instructions above give, end with one line: `AGENT_RESULT: {"score": <0-10>, "verdict": "APPROVED" | "CHANGES_REQUESTED", "summary": "...", "findings": [...], "followUps": [...]}`, each finding with `severity`, `file`, `line`, `issue` and the council fields below.',
   ].join('\n');
-}
-
-// A member's answer in any of the stage contracts: findings (verifiers, critics) or gaps (test verifiers).
-export function parseAny(output) {
-  const raw = extractResult(output ?? '');
-  if (!raw || typeof raw !== 'object') return null;
-  const list = Array.isArray(raw.findings) ? raw.findings : Array.isArray(raw.gaps) ? raw.gaps : null;
-  if (!list) return null;
-  const score = memberScore(raw);
-  const verdict = ['APPROVED', 'CHANGES_REQUESTED'].includes(raw.verdict) ? raw.verdict : null;
-  return { score, verdict, summary: String(raw.summary ?? ''), findings: list.filter((f) => f && typeof f === 'object').map((f) => ({ ...f, issue: f.issue ?? f.title ?? f.detail })), disputes: raw.disputes, followUps: raw.followUps };
 }
 
 function pickStage(config, wanted) {
@@ -97,19 +85,9 @@ async function review(flags) {
   const subject = story?.key ?? `branch:${branch}`;
   const agentOf = (m) => (stage === 'prCheck' ? prCritic(m.lens) : COUNCIL_STAGES[stage].agent);
   const runMember = (m, t, o) => runAgentAsync(config, { name: agentOf(m), task: t, mode: 'read', entry: m.entry, timeoutSec: m.timeoutSec ?? stageTimeoutSec(config, stage), noSubagents: true, extraEnv: memberRunEnv(m), intercom: o?.intercom ?? null, usage: { stage: `council-${stage}`, story: subject, round: 1, step: o?.purpose === 'intercom' ? `intercom-${m.name}` : m.name } });
-  const out = await runCouncil({
-    council,
-    round: 1,
-    retries: config.agent.resultParseRetries,
-    taskFor: (m) => memberTask(task, { council, member: m, round: 1 }),
-    run: runMember,
-    parse: parseAny,
-    readOnly,
-  });
   // A discussion, when enabled: a split waits for `--rulings` (the person or model running this rules on it).
-  const intercom = await runIntercomDiscussion({ config, council, results: out.results, subject, stage, violation: out.violation, readOnly, reviewed: sha(`${mergeBase}\n${task}`, 16), run: runMember, deferRulings: true });
   const cases = story ? planCases(config.root, config.featureVerification.plansDir, story.key) : [];
-  const merged = mergeCouncil(council, out.results, { protect: (f) => testProtection(f, { keys: story ? [story.key] : [], cases }), violation: out.violation, ...(intercom ? { intercom } : {}) });
+  const merged = await councilMerge(config, { stage, subject, council, task, run: runMember, readOnly, deferRulings: true, reviewed: sha(`${mergeBase}\n${task}`, 16), protect: (f) => testProtection(f, { keys: story ? [story.key] : [], cases }) });
   return report(config, { stage, subject, council, merged, flags, base, step: 'by-hand' });
 }
 

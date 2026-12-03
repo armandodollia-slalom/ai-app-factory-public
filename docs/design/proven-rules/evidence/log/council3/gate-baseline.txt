@@ -1,0 +1,20 @@
+1. statement closure hash (Spec.lean + its project imports + lean-toolchain)
+statement hash ok: b6869ad4ea846aca36315a5ec30c68bdff71c6999f6912a07b5fd35419479b78 (lean-toolchain, OrderModel/Model.lean, OrderModel/Spec.lean)
+2. lake build (proofs + model binary)
+3. harness-owned Check.lean: each theorem proves the locked statement; axioms whitelisted
+'OrderModel.rule1a' depends on axioms: [propext, Quot.sound]
+'OrderModel.rule1b' depends on axioms: [propext, Quot.sound]
+'OrderModel.rule2_false' does not depend on any axioms
+'OrderModel.rule2_nonneg_prices_false' does not depend on any axioms
+'OrderModel.rule2_bounded' depends on axioms: [propext, Classical.choice, Quot.sound]
+'OrderModel.trace_results' depends on axioms: [propext]
+3b. harness-owned CheckAll.lean: no declared axiom, no sorry, anywhere in OrderModel.*
+   all-declarations check: ok (241 declarations in OrderModel.*)
+4. differential test: boundary file + 100000 random cases, seed 1
+surface check: ok (7 status ops, 3 item writers, 1 order money op)
+cases: 100002 (2 fixed + 100000 random; status 50000, money 50002), seed 1, maxlen 8
+time: C# 385 ms, model 470 ms
+coverage: (status, op) pairs 36/36; status visits Submitted=117442, AwaitingValidation=28713, StockConfirmed=7824, Paid=2124, Shipped=428, Cancelled=93858
+money cases with a throw: 33219; with a negative total at some step: 32; calls on the existing-product path: 70492
+RESULT: no difference
+GATE PASSED

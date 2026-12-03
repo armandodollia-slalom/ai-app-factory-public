@@ -1,0 +1,9 @@
+MSTest v4.0.2 (UTC 11/11/2025) [osx-arm64 - .NET 10.0.10]
+
+Test run summary: Passed! - <spike>/build/dt/orig/DomainTests.dll (net10.0|arm64)
+  total: 10
+  failed: 0
+  succeeded: 10
+  skipped: 0
+  duration: 82ms
+exit 0

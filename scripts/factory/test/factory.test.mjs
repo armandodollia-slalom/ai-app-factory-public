@@ -71,6 +71,26 @@ test('detect: a Maven multi-module project pairs a service with its test module'
   assert.deepEqual(found.ci, ['.github/workflows/ci.yml']);
 });
 
+// CC-27 (council round 3): the fields every pack shares are described once (docs/contributing.md); a pack's comment on one
+// says what is particular to it, never the shared description again.
+test('no pack repeats another pack\'s comment on a shared field', () => {
+  const seen = new Map();
+  const walk = (node, where) => {
+    if (!node || typeof node !== 'object') return;
+    for (const [k, v] of Object.entries(node)) {
+      if (k === '$comment' && where.includes('.')) {
+        const [pack, ...field] = where.split('.');
+        const at = field.join('.');
+        const same = seen.get(`${at}\n${v}`);
+        assert.ok(!same || same === pack, `${pack} and ${same} repeat the same ${at}.$comment: describe the field once in docs/contributing.md`);
+        seen.set(`${at}\n${v}`, pack);
+      } else walk(v, `${where}.${k}`);
+    }
+  };
+  for (const p of packs) for (const file of ['lsp', 'rules']) walk(p[file], `${p.id}.${file}`);
+  assert.ok(seen.size > 0, 'the packs were read');
+});
+
 test('detect: a codebase no pack knows still gets a (empty) project model', () => {
   const found = detect(repo({ 'main.zig': 'pub fn main() void {}\n' }), packs);
   assert.deepEqual(found.languages, []);
@@ -570,6 +590,14 @@ test('workflow safety: no FACTORY_TOKEN for forks or for anyone who can comment;
   assert.ok(problems.some((p) => /target\.yml: pull_request_target runs with secrets/.test(p)));
   assert.ok(problems.some((p) => /target\.yml: pull_request_target checks out the pull request's own code/.test(p)));
   assert.ok(problems.some((p) => /comment\.yml: issue_comment can be triggered by anyone/.test(p)));
+  // The rule gate's shape (council round 3): the secret in a job that never sees the pull request, its code checked out
+  // as data with no credential in the job that holds none; the same checkout in a job that holds a secret is refused.
+  const data = '    - uses: actions/checkout@v4\n      with:\n        ref: ${{ github.event.pull_request.head.sha }}\n        path: change\n        persist-credentials: false\n';
+  wf('split.yml', `on: pull_request_target\njobs:\n  engine:\n    runs-on: ubuntu-latest\n    steps:\n    - run: echo \${{ secrets.FACTORY_TOKEN }}\n  gate:\n    runs-on: ubuntu-latest\n    steps:\n${data}`);
+  wf('mixed.yml', `on: pull_request_target\njobs:\n  gate:\n    runs-on: ubuntu-latest\n    steps:\n${data}    - run: echo \${{ secrets.FACTORY_TOKEN }}\n`);
+  const shapes = workflowProblems(root).map((p) => `${p.path}: ${p.problem}`);
+  assert.deepEqual(shapes.filter((p) => p.includes('split.yml')), [], 'the secret and the pull request\'s code in separate jobs');
+  assert.ok(shapes.some((p) => /mixed\.yml: pull_request_target runs with secrets .* job gate holds a secret/.test(p)));
   const r = factory(root, ['check']);
   assert.equal(r.status, 1);
   assert.match(r.stdout, /target\.yml: pull_request_target runs with secrets/);

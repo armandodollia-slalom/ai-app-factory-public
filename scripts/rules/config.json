@@ -1,0 +1,29 @@
+{
+  "$comment": "Defaults of the proven rules (epic #48): the rule store, the formalising and proof steps, the question round, the codebase pass and the differential tests. Off by default: nothing reads a rule while `rules.enabled` is false. See docs/ai-pipeline/proven-rules.md.",
+  "rules": {
+    "enabled": false,
+    "dir": "rules",
+    "maxProofRounds": 5,
+    "orchestrator": {
+      "model": null,
+      "effort": null
+    },
+    "toolchains": {},
+    "questionRound": {
+      "maxQuestions": 3
+    },
+    "discover": {
+      "maxRulesPerArea": 5
+    },
+    "differentialTests": {
+      "inputs": 100000,
+      "timeoutSec": 900,
+      "buildTimeoutSec": 900
+    },
+    "parseTimeoutSec": 300,
+    "verifierTimeoutSec": 1800,
+    "approvals": {
+      "trustedAuthors": []
+    }
+  }
+}

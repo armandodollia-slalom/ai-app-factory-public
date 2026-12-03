@@ -1,0 +1,6 @@
+$ LEAN_PATH=build/prover/.lake/build/lib/lean leanchecker --verbose OrderModel
+replaying OrderModel
+replaying OrderModel.Model
+replaying OrderModel.Spec
+replaying OrderModel.Proofs
+exit 0

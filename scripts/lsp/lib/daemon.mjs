@@ -5,7 +5,6 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
 import { ensureToolPath } from '../../pipeline/lib/config.mjs';
 import {
   definitionElsewhere,
@@ -17,12 +16,16 @@ import {
   daemonPaths,
   expand,
   loadConfig,
+  loadScope,
+  loadState,
   protectSocket,
   readJson,
   releaseLease,
   removeSocket,
   resolveBridge,
   resolveCommand,
+  runPrepare,
+  scopeFile,
   serverForFile,
   stateDir,
   writeJsonAtomic,
@@ -54,10 +57,9 @@ export async function resolveScopes(config, { worktree, sdir, owns = [], log = (
   const vars = { worktree, factory: INSTALL_ROOT, stateDir: sdir };
   for (const server of config.servers) {
     if (!server.scope?.module) continue;
-    const file = path.resolve(worktree, expand(server.scope.module, vars));
     const call = async (globs) => {
-      const mod = await import(pathToFileURL(file).href);
-      return (await mod.scope({ worktree, owns: globs, stateDir: sdir, options: server.scope.options ?? {}, server })) ?? { ok: false, error: 'no answer' };
+      const { scope } = await loadScope(server, { root: worktree, vars });
+      return (await scope({ worktree, owns: globs, stateDir: sdir, options: server.scope.options ?? {}, server })) ?? { ok: false, error: 'no answer' };
     };
     let result;
     try {
@@ -67,7 +69,7 @@ export async function resolveScopes(config, { worktree, sdir, owns = [], log = (
         result = await call([]);
       }
     } catch (error) {
-      result = { ok: false, error: `scope module ${file} failed: ${error.message}` };
+      result = { ok: false, error: `scope module ${scopeFile(server, { root: worktree, vars })} failed: ${error.message}` };
     }
     if (!result.ok) log(`${server.id}: scope unavailable (${result.error ?? 'no reason given'})`);
     scopes.set(server.id, { ok: Boolean(result.ok), env: result.ok ? (result.env ?? {}) : {}, description: result.description ?? null, error: result.ok ? null : (result.error ?? null) });
@@ -109,7 +111,7 @@ export function lspMcpConfig(config, worktree, { sdir = worktree, scopes = new M
 
 export async function serve({ worktree, owns = [] }) {
   const config = loadConfig(worktree);
-  ensureToolPath(config.project?.toolPaths);
+  ensureToolPath(config.project?.toolPaths, process.env, { root: worktree });
   const paths = daemonPaths(worktree);
   const sdir = stateDir(worktree);
   const startedAt = new Date().toISOString();
@@ -229,7 +231,8 @@ export async function serve({ worktree, owns = [] }) {
   const tracked = new Map(
     config.servers.filter((s) => s.leased).map((cfg) => [cfg.id, { cfg, lease: null, info: { status: 'unavailable', reason: 'not started' }, exitedSince: null }]),
   );
-  const serverState = (t) => readJson(stateFileOf(sdir, t.cfg.id));
+  // The load state through the LSP tooling's one reader (common.mjs loadState): starting until the file says otherwise.
+  const serverState = (t) => loadState(stateFileOf(sdir, t.cfg.id));
   const vars = { worktree, factory: INSTALL_ROOT, stateDir: sdir };
 
   // Runs the server's `prepare` command (restore packages, fetch dependencies, ...) before it starts. The
@@ -242,24 +245,11 @@ export async function serve({ worktree, owns = [] }) {
     log(`${t.cfg.id}: ${label} before starting`);
     const resolved = resolveCommand(worktree, expand(prepare.command, vars), (prepare.args ?? []).map((a) => expand(a, vars)));
     const out = fs.openSync(path.join(sdir, `prepare-${t.cfg.id}.log`), 'w');
-    const proc = spawn(resolved.command, resolved.args, { cwd: worktree, stdio: ['ignore', out, out], env: { ...process.env, ...serverEnv(t.cfg, { worktree, sdir, scopes }) }, windowsHide: true });
-    fs.closeSync(out);
-    let done = false;
-    const finish = (what) => {
-      if (done) return;
-      done = true;
-      clearTimeout(timer);
+    runPrepare(resolved, { cwd: worktree, env: { ...process.env, ...serverEnv(t.cfg, { worktree, sdir, scopes }) }, timeoutSec: prepare.timeoutSec ?? config.prepareTimeoutSec, out }).then(({ what }) => {
       log(`${t.cfg.id}: prepare ${what}`);
       next();
-    };
-    const limitSec = prepare.timeoutSec ?? config.prepareTimeoutSec;
-    const timer = setTimeout(() => {
-      proc.kill('SIGTERM');
-      finish(`timed out after ${limitSec}s`);
-    }, limitSec * 1000);
-    timer.unref();
-    proc.on('error', (error) => finish(`failed to start: ${error.message}`));
-    proc.on('exit', (code) => finish(`exited ${code}`));
+    });
+    fs.closeSync(out);
   }
 
   function startLeased(t) {
@@ -306,11 +296,11 @@ export async function serve({ worktree, owns = [] }) {
     const elapsed = Math.round((Date.now() - t.info.startedAt) / 1000);
     const loadLimit = t.cfg.loadTimeoutSec ?? config.loadTimeoutSec;
     if (t.info.preparing) return `${t.info.preparing} (${elapsed}s so far)`;
-    if (!state || state.state === 'starting' || state.state === 'loading') {
+    if (state === 'starting' || state === 'loading') {
       if (elapsed > loadLimit) return null; // never got the "ready" report; try anyway
       return `still loading${scopes.get(t.cfg.id)?.description ? ` ${scopes.get(t.cfg.id).description}` : ''} (${elapsed}s so far)`;
     }
-    if (state.state === 'exited') return 'the server exited; it restarts on the next request';
+    if (state === 'exited') return 'the server exited; it restarts on the next request';
     return null;
   }
 
@@ -318,7 +308,7 @@ export async function serve({ worktree, owns = [] }) {
   const leaseWatch = setInterval(() => {
     for (const t of tracked.values()) {
       if (!t.lease?.ok) continue;
-      if (serverState(t)?.state === 'exited') {
+      if (serverState(t) === 'exited') {
         t.exitedSince ??= Date.now();
         if (Date.now() - t.exitedSince > 15000) {
           log(`${t.cfg.id}: server stopped; releasing lease`);
@@ -435,7 +425,7 @@ export async function serve({ worktree, owns = [] }) {
           t.cfg.id,
           {
             status: t.info.status,
-            state: up ? (t.info.preparing ? 'preparing' : (serverState(t)?.state ?? 'starting')) : null,
+            state: up ? (t.info.preparing ? 'preparing' : serverState(t)) : null,
             reason: up ? null : t.info.reason,
             leaseSlot: t.lease?.ok ? t.lease.slot : null,
             scope: scopes.get(t.cfg.id)?.description ?? null,

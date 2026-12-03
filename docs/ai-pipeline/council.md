@@ -60,6 +60,7 @@ round limit the stage escalates.
 | test plan | `testPlan.maxCouncilRounds` | 5 | `testPlan.councilPassScore` | 9.0 |
 | test automation | `testAutomation.maxCouncilRounds` | 5 | `testAutomation.councilPassScore` | 9.0 |
 | PR check | `prCheck.maxCouncilRounds` | 3 | `prCheck.councilPassScore` | 9.5 |
+| story council ([story writing](story-writing.md)) | `storyWriting.maxCouncilRounds` | 3 | `storyWriting.councilPassScore` | 9.0 |
 
 The PR check reads `prCheck.maxCouncilRounds` in every caller (delivery, an epic, a CI fix and a run by hand, where
 `--max-rounds` overrides it for that run). A test stage is verified once its council passes; nothing asks for a repeated
@@ -117,7 +118,7 @@ entries of the model pool, `models.pool` ([models.md](models.md)), and the counc
 | Setting | Meaning |
 | --- | --- |
 | `council.members` | how many members a council seats (default 1: the stage's own verifier alone) |
-| `<section>.councilMembers` | the same for one section's stages: `implement` (both pair verifiers), `architectureReview`, `testPlan`, `testAutomation` or `prCheck`; `null` uses `council.members` |
+| `<section>.councilMembers` | the same for one section's stages: `implement` (both pair verifiers), `architectureReview`, `testPlan`, `testAutomation`, `prCheck` or `storyWriting`; `null` uses `council.members` |
 | `council.blockQuorum` | `any`, `majority` or `all` blocking members must object for a finding to block (no effect with one member) |
 | `council.onUnavailable` | `fail` the round, or `report` and go on without the member, when a member cannot run (one member always fails) |
 | `council.explorationSeat.enabled` | with two or more seats, one seat goes to the pool entry with the fewest seats in the stage (default on) |
@@ -176,6 +177,7 @@ pool, the pick, the lenses, the reasons, the scorecard version seen, which seat 
 | `testPlan` | test-value, acceptance, correctness | `test-plan-verifier` ([feature-verification.md](feature-verification.md)) |
 | `testAutomation` | test-value, correctness, acceptance, rewrite | `test-automation-verifier` |
 | `prCheck` | acceptance, correctness, security, rewrite, test-value | the critic closest to the lens: acceptance → `pr-check-acceptance`, correctness and security → `pr-check-flow`, test-value and rewrite → `pr-check-style`, clean-code (the fixed seat) → `pr-check-clean-code`. The defender, the judge and the fixer stay, and so do the stage's own critics no member covers: acceptance (unless a member has that lens), flow (the list of behaviour changes outside the ticket, unless a member's lens is correctness or security), design on a frontend PR (unless a member's lens is ui) and video when there are recordings ([pr-check.md](pr-check.md)) |
+| `storyWriting` | acceptance, correctness, security, rewrite, rules | `story-verifier` on the drafted story, its rule items and questions ([story writing](story-writing.md)); the harness's format check is a blocking finding of every round |
 
 The `ui` lens goes only to an entry whose CLI can drive a browser: a Codex entry's sandbox cannot start one, so the lens
 moves to another seat, and with no such seat nobody takes it. A Codex member still sits for `pairUiVerify` with another

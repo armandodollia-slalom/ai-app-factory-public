@@ -1,0 +1,2 @@
+SURFACE CHECK FAILED (public methods that change modelled state but are not in the model):
+  Order..ctor(System.String,System.String,eShop.Ordering.Domain.AggregatesModel.OrderAggregate.Address,System.Int32,System.String,System.String,System.String,System.DateTime,System.Nullable`1[System.Int32],System.Nullable`1[System.Int32]) creates a delegate to a writer of Order.{set_OrderStatus}

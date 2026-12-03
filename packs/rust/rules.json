@@ -1,0 +1,53 @@
+{
+  "$comment": "How this pack proves the rules of epic #48 (docs/ai-pipeline/proven-rules.md). Verus proves the shipped Rust function itself; the rule's adapter is its verification root main.rs and its check check.rs (written outside a ticket's pull request, locked in rules.lock), plus native.json naming the shipped code file. No differential test: the rule gate checks the shipped file is the one verified and refuses cfg in it.",
+  "kernel": "verus",
+  "comments": "c",
+  "why": "Verus with --no-cheating, run by the factory's gate on the spike's locked split, rejected every attack: a changed statement (hash), a dropped postcondition, a code bug, a retargeted proof, admit, assume, external_body, external, a branch main.rs or check.rs (ignored), a shadowed predicate, and cfg decoupling of the shipped code (GEN-29 trial, approach.md).",
+  "ci": {
+    "size": "Verus release about 124 MB and its pinned Rust toolchain about 451 MB (the spike's measurement on macOS arm64)"
+  },
+  "surface": {
+    "$comment": "Unsafe code has no receiver whose type the check can read, so each `deny` entry always fails (receivers.mjs), read in the code without its comments and string literals (council round 16: a message saying \"unsafe\" is no unsafe code).",
+    "writes": "highlight",
+    "deny": [
+      "\\bunsafe\\b",
+      "\\bptr\\s*::\\s*write",
+      "\\btransmute\\b"
+    ],
+    "conditional": {
+      "$comment": "Conditional compilation in every Rust file of the app while a rule exists (council round 13, R13-4: `#[cfg(feature = ...)] mod admin;` or `cfg_attr(..., path = ...)` chose a module, and with it a writer, that rust-analyzer never read): cfg, cfg_attr and cfg! fail, and #[path] on a mod; `#[cfg(test)]` alone passes (test code never ships). The one definition: the Verus gate's shipped step reads these patterns for the verified file too (kernels.mjs packConditional; council round 14, FU-R14-1).",
+      "what": "conditional compilation (cfg, cfg_attr, cfg!, #[path]: a build can compile a module or a body rust-analyzer never read; while a rule exists the app has none but #[cfg(test)])",
+      "patterns": [
+        "#\\s*!?\\[\\s*cfg(?:_attr)?\\b(?!\\s*\\(\\s*test\\s*\\)\\s*\\])",
+        "\\bcfg!\\s*[(\\[{]",
+        "#\\s*!?\\[\\s*path\\b"
+      ]
+    },
+    "compiled": [
+      "**/*.rlib",
+      "**/*.rmeta",
+      "**/*.o",
+      "**/*.a",
+      "**/*.so",
+      "**/*.dylib",
+      "**/*.dll"
+    ]
+  },
+  "sandbox": {
+    "keep": [
+      "CARGO_HOME",
+      "RUSTUP_HOME",
+      "RUSTUP_TOOLCHAIN"
+    ],
+    "env": {
+      "CARGO_TARGET_DIR": "{dir}/target",
+      "CARGO_NET_OFFLINE": "true",
+      "CARGO_HOME": "{home}/.cargo",
+      "RUSTUP_HOME": "{home}/.rustup"
+    },
+    "readable": [
+      ".cargo",
+      ".rustup"
+    ]
+  }
+}

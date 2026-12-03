@@ -1,17 +1,29 @@
-// A test file whose test passes although it starts the real `claude` (it reads the failure as an unavailable provider),
-// for the agent CLI guard test (test-temp.test.mjs). With REAL_AGENT_FAKE_BIN, a fake `claude` comes first on PATH and
-// nothing real starts. Not run by `npm test` (not *.test.mjs).
-import { spawnSync } from 'node:child_process';
+// A test file that launches an agent through the launcher (agents.mjs runAgent) and reads a failed run as an unavailable
+// provider, for the agent guard test (test-temp.test.mjs): without a fake, the launcher refuses the run, naming this file,
+// and the test fails. With REAL_AGENT_FAKE_BIN, fake CLIs come first on PATH and run. REAL_AGENT_VERSION: only a version
+// probe of REAL_AGENT_CLI, which sees no CLI. Not run by `npm test` (not *.test.mjs).
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { loadConfig } from '../../lib/config.mjs';
+import { runAgent } from '../../lib/agents.mjs';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../..');
 
 test('treats a failed agent run as an unavailable provider', () => {
-  const fake = process.env.REAL_AGENT_FAKE_BIN;
-  // REAL_AGENT_BARE_ENV: the agent gets a bare environment (PATH only), so no file can be named; the run still fails.
-  const env = fake ? { ...process.env, PATH: `${fake}${path.delimiter}${process.env.PATH}` } : process.env.REAL_AGENT_BARE_ENV ? { PATH: process.env.PATH } : process.env;
-  // REAL_AGENT_CLI: which agent CLI (claude by default). REAL_AGENT_VERSION: only a version probe, which sees no CLI.
-  const cli = process.env.REAL_AGENT_CLI ?? 'claude';
-  if (process.env.REAL_AGENT_VERSION) assert.equal(spawnSync(cli, ['--version'], { env, encoding: 'utf8' }).status, 127, 'a version probe sees a machine without the CLI');
-  else spawnSync(cli, ['-p', '--model', 'claude-opus-5-5'], { input: 'review this', env, encoding: 'utf8' });
+  if (process.env.REAL_AGENT_VERSION) {
+    assert.equal(spawnSync(process.env.REAL_AGENT_CLI ?? 'claude', ['--version'], { encoding: 'utf8' }).status, 127, 'a version probe sees a machine without the CLI');
+    return;
+  }
+  if (process.env.REAL_AGENT_FAKE_BIN) process.env.PATH = `${process.env.REAL_AGENT_FAKE_BIN}${path.delimiter}${process.env.PATH}`;
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'real-agent-'));
+  fs.mkdirSync(path.join(root, 'agents'));
+  fs.writeFileSync(path.join(root, 'agents/echo.agent.md'), '---\nname: echo\n---\nAnswer.\n');
+  const base = loadConfig(null, ROOT);
+  const result = runAgent({ ...base, root, metricsDir: '.factory/metrics', agent: { ...base.agent, cmd: '' } }, { name: 'echo', task: 'review this' });
+  assert.equal(typeof result.ok, 'boolean');
 });

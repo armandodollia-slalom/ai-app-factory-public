@@ -165,8 +165,12 @@ export function syncBoard(config, { listStories, log = () => {}, findVideo, gate
   const reopened = [...new Set([...gated.reopens, ...reopenedItems(config, items, gated.reopenedLabel).map((i) => i.key)])].filter((k) => !resolved.includes(k));
   const epics = syncEpicColumns(config, items, { log });
   const videos = syncVideos(config, items, { log, ...(findVideo ? { findVideo } : {}) });
-  return { done, outcomes, archived, epics, videos, requeued, resolved, reopened, regated: gated.regated, refreshed };
+  return { done, outcomes, archived, epics, videos, requeued, resolved, reopened, regated: gated.regated, refreshed, storyRounds: storyRounds(config, items) };
 }
+
+// Backlog cards whose story review a person answered with a change (`escalation-resolved`, no `needs-human`): the
+// story council's next round (`factory story write <KEY>`), not an implement run; their cards stay in Backlog.
+export const storyRounds = (config, items) => items.filter((i) => i.key && i.state !== 'CLOSED' && i.column === 'backlog' && i.labels.includes(resolvedLabel(config)) && !i.labels.includes(config.board.blockedLabel)).map((i) => i.key);
 
 // Open story cards a human resolved (`escalation-resolved`, no `needs-human`): Failed ones move to Ready.
 // Returns the keys moved and every resolved key (also those already in Ready).

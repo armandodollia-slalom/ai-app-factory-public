@@ -1,0 +1,1 @@
+{ "state": [{ "file": "src/AggregatesModel/OrderAggregate/Order.cs", "symbol": "_orderStatus" }], "entryPoints": ["static NewDraft()", "SetAwaitingValidationStatus()", "SetStockConfirmedStatus()", "SetPaidStatus()", "SetShippedStatus()", "SetCancelledStatus()", "SetCancelledStatusWhenStockIsRejected(rejectedProductNames)"] }

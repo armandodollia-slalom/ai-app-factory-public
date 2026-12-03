@@ -15,6 +15,8 @@ export const TOOLS = {
   'feature-verification': 'scripts/feature-verification/feature-verification.mjs',
   review: 'scripts/review/review.mjs',
   council: 'scripts/council/council.mjs',
+  rules: 'scripts/rules/rules.mjs',
+  story: 'scripts/story/story.mjs',
   'pr-check': 'scripts/pr-check/pr-check.mjs',
   'review-gate': 'scripts/review-gate/review-gate.mjs',
   'review-quorum': 'scripts/review-gate/quorum.mjs',

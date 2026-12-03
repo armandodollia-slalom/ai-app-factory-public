@@ -100,7 +100,7 @@ function context(env, config, agents, extra = {}) {
     branch: 'feat/demo-1-thing',
     worktree: env.repo,
     base: 'main',
-    deps: { runAgent: agents.runAgent, lsp: extra.lsp ?? fakeLsp(), stack: extra.stack, acquire: async () => () => {} },
+    deps: { runAgent: agents.runAgent, lsp: extra.lsp ?? fakeLsp(), stack: extra.stack, acquire: async () => () => {}, questionRound: extra.questionRound },
     log: () => {},
   });
 }
@@ -680,4 +680,15 @@ test('F7: the plan record counts the graphify and language-server searches of th
   await orchestrate(context(env, makeConfig(env.repo), agents));
   const decisions = readJsonl(path.join(env.repo, '.factory/metrics/decisions.jsonl')).filter((d) => d.stage === 'implement-plan');
   assert.deepEqual(decisions.map((d) => [d.decision, d.searches]), [['plan-written', 2]]);
+});
+
+test('F9: the plan\'s own files go through the question round; a plan in an approved rule\'s area waits for the owner before any pair runs', async () => {
+  const env = makeRepo();
+  const agents = fakeAgents({ implementer: [async () => plan([sub('api', ['src/Catalog.API/**'])])] });
+  const asked = [];
+  const questionRound = async (owns) => (asked.push(owns), { outcome: 'skipped', reason: 'waits for its owner\'s review of the rules of its area (RULE-1) on #7' });
+  const r = await orchestrate(context(env, makeConfig(env.repo), agents, { questionRound }));
+  assert.deepEqual([r.ok, r.outcome, r.reason], [false, 'skipped', 'waits for its owner\'s review of the rules of its area (RULE-1) on #7']);
+  assert.deepEqual(asked, [['src/Catalog.API/**']]);
+  assert.deepEqual(agents.calls.map((c) => c.name), ['implementer'], 'no pair started');
 });

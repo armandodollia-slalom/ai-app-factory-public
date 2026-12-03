@@ -6,6 +6,8 @@
 //   options.solution         solution file relative to the checkout (default: the only .slnx or .sln at its root)
 //   options.restoreSolution  what to `dotnet restore` when the whole solution is opened, for a solution holding
 //                            projects that cannot be restored on every machine (default: the solution itself)
+//   options.referrers        with owned globs, the projects that reference an owned one join it (the rule gate's
+//                            surface check: every project that can name the rule's types; slnf.mjs)
 //
 // With owned globs it writes a solution filter (<state dir>/scope.slnf) holding the projects that own those
 // globs plus their transitive ProjectReferences, so Roslyn loads a few projects instead of the whole solution.
@@ -37,9 +39,9 @@ export function scope({ worktree, owns = [], stateDir, options = {} }) {
 
   if (owns.length) {
     const out = path.join(stateDir, 'scope.slnf');
-    const filter = generateSlnf({ root: worktree, owns, solution, out });
+    const filter = generateSlnf({ root: worktree, owns, solution, out, referrers: Boolean(options.referrers) });
     if (!filter.ok) return { ok: false, error: filter.error };
-    return { ok: true, env: { ROSLYN_SOLUTION: out, ROSLYN_RESTORE_SOLUTION: out }, description: `${filter.projects.length} project(s) of ${solution}`, projects: filter.projects };
+    return { ok: true, env: { ROSLYN_SOLUTION: out, ROSLYN_RESTORE_SOLUTION: out }, description: `${filter.projects.length} project(s) of ${solution}`, projects: filter.projects, solution: solutionFile };
   }
   const restore = options.restoreSolution && fs.existsSync(path.resolve(worktree, options.restoreSolution)) ? path.resolve(worktree, options.restoreSolution) : solutionFile;
   return { ok: true, env: { ROSLYN_SOLUTION: solutionFile, ROSLYN_RESTORE_SOLUTION: restore }, description: solution };

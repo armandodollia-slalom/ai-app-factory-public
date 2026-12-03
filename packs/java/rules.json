@@ -1,0 +1,76 @@
+{
+  "$comment": "How this pack proves the rules of epic #48 (docs/ai-pipeline/proven-rules.md, a native pack): OpenJML proves the shipped Java code itself, with no differential test.",
+  "kernel": "openjml",
+  "comments": "c",
+  "why": "OpenJML 21.0.29 (ESC), run by the factory's gate: it catches a code bug, a dropped postcondition and a vacuous lemma (requires false) through the rule's locked Check.java; it accepts assume and skipesc with exit 0, which the gate's cheat scan refuses; a changed statement or check fails at the hash (GEN-29 trial, approach.md). KeY was not tried: OpenJML passed first.",
+  "ci": {
+    "size": "the OpenJML release with its own JDK and solvers, about 466 MB (Linux)"
+  },
+  "surface": {
+    "writes": "highlight",
+    "deny": [
+      {
+        "pattern": "\\.\\s*set(?:Int|Long|Boolean|Object|Short|Byte|Char|Float|Double)?\\s*\\(\\s*(?<receiver>[A-Za-z_][\\w.]*)\\s*,",
+        "receiver": true
+      },
+      "\\bField\\b[\\s\\S]{0,200}?\\.\\s*set(?:Int|Long|Boolean|Object|Short|Byte|Char|Float|Double)?\\s*\\((?!\\s*[A-Za-z_][\\w.]*\\s*,)"
+    ],
+    "casts": "\\(\\s*[A-Z][\\w.]*(?:<[^()]*>)?(?:\\[\\])*\\s*\\)\\s*[\\w(]",
+    "reflective": {
+      "$comment": "Refused by resolution in every Java file of the app, test code included (council round 10: Java has no test root), whatever the receiver (the owner's ruling, round 6): javac attributes the app's files together. `jdk` (council round 9, SOL-38): the only JDK packages (of a named module) Java code of the app may use, each by its exact name (java.lang is not java.lang.reflect): a type, an expression's type or the owner of a member called or read in any other fails (the JDK rule): so no java.lang.reflect, java.lang.invoke or Unsafe (reflection and method handles), no java.beans (Statement, Expression, XMLDecoder), no XML decoding, logging configuration, JDBC driver loading or naming. `names` (the reflection rule): in the listed packages, what loads code or reaches fields by name, each a type (its subtypes too: council round 8, SOL-35, a ClassLoader subclass) or a method (`Class#forName`): a class loader, `ServiceLoader`, `Class.forName`, `newInstance`, ResourceBundle, ObjectInputStream, ProcessBuilder, Runtime.exec, native libraries, the atomic field updaters. A file javac cannot attribute fails closed. Third-party packages fail closed (javac reads the app's files alone).",
+      "resolver": "java",
+      "names": [
+        "java.lang.ClassLoader",
+        "java.util.ServiceLoader",
+        "java.lang.Class#forName",
+        "java.lang.Class#newInstance",
+        "java.util.ResourceBundle",
+        "java.io.ObjectInputStream",
+        "java.lang.ProcessBuilder",
+        "java.lang.Runtime#exec",
+        "java.lang.Runtime#load",
+        "java.lang.Runtime#loadLibrary",
+        "java.lang.System#load",
+        "java.lang.System#loadLibrary",
+        "java.util.concurrent.atomic.AtomicIntegerFieldUpdater",
+        "java.util.concurrent.atomic.AtomicLongFieldUpdater",
+        "java.util.concurrent.atomic.AtomicReferenceFieldUpdater"
+      ],
+      "jdk": [
+        "java.lang",
+        "java.lang.annotation",
+        "java.util",
+        "java.util.function",
+        "java.util.stream",
+        "java.util.regex",
+        "java.util.concurrent",
+        "java.util.concurrent.atomic",
+        "java.util.concurrent.locks",
+        "java.time",
+        "java.time.format",
+        "java.time.temporal",
+        "java.time.chrono",
+        "java.time.zone",
+        "java.math",
+        "java.text",
+        "java.io",
+        "java.nio.charset"
+      ]
+    },
+    "compiled": [
+      "**/*.class",
+      "**/*.jar",
+      "**/*.jnilib",
+      "**/*.dylib",
+      "**/*.so",
+      "**/*.dll"
+    ]
+  },
+  "sandbox": {
+    "keep": [
+      "JAVA_HOME"
+    ],
+    "env": {},
+    "readable": []
+  }
+}

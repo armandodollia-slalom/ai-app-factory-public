@@ -1,0 +1,23 @@
+transcript: 2026-11-24T03:37:09.090000+00:00 .. 2026-11-24T06:45:56.418000+00:00, 342 API calls
+0 read tickets, pick rule, installs calls= 10 minutes=  3.5 in=     20 cache_write=   51896 cache_read=    653966 out=  6247 usd= 0.52- 0.67
+L1 Lean model + proofs             calls=  8 minutes=  1.6 in=     16 cache_write=   17175 cache_read=    719085 out= 14246 usd= 0.51- 0.57
+L2 Lean executable                 calls=  3 minutes=  0.5 in=      6 cache_write=    3036 cache_read=    300996 out=  2276 usd= 0.12- 0.13
+L3 C# differential harness+mutants calls= 11 minutes=  3.5 in=     22 cache_write=   18855 cache_read=   1222045 out= 13045 usd= 0.60- 0.66
+D Dafny (proofs, C#, 5 targets)    calls= 23 minutes=  4.2 in=     46 cache_write=   31778 cache_read=   3154681 out= 20433 usd= 1.20- 1.29
+V Verus                            calls=  7 minutes=  1.7 in=     14 cache_write=   10437 cache_read=   1098834 out=  8481 usd= 0.44- 0.47
+Ae Aeneas (extract + proof)        calls= 15 minutes= 19.5 in=     30 cache_write=   32932 cache_read=   2664807 out= 13025 usd= 0.96- 1.06
+W after Aeneas (cleanup, record)   calls= 16 minutes= 11.2 in=     34 cache_write=   86382 cache_read=   3991933 out= 34433 usd= 1.92- 2.18
+C1 council round 1 fixes           calls= 26 minutes= 10.6 in=     52 cache_write=   62095 cache_read=   8206509 out= 41978 usd= 2.79- 2.98
+between C1 and C2 (report, wait)   calls=  3 minutes=  1.3 in=      8 cache_write=    4396 cache_read=   1037074 out=  7430 usd= 0.38- 0.39
+C2 council round 2 fixes           calls= 19 minutes=  8.5 in=     38 cache_write=   40305 cache_read=   7035373 out= 29220 usd= 2.19- 2.31
+between C2 and C3 (report, wait)   calls=  5 minutes=  1.9 in=     12 cache_write=    8378 cache_read=   1965497 out=  5135 usd= 0.54- 0.56
+C3 council evidence fixes          calls= 17 minutes= 17.4 in=     34 cache_write=   31041 cache_read=   6993245 out= 20623 usd= 1.97- 2.06
+between C3 and round 2 (report, wait) calls=  3 minutes=  5.8 in=      8 cache_write=    5236 cache_read=   1289300 out=  7616 usd= 0.44- 0.45
+R2 council round 2 fixes (all three members) calls= 73 minutes= 33.6 in=    156 cache_write=  111510 cache_read=  35905400 out= 71762 usd= 9.17- 9.51
+between R2 and R3 (report, wait)   calls=  6 minutes=  4.6 in=     14 cache_write=    7726 cache_read=   3288404 out=  7311 usd= 0.84- 0.87
+R3a council round 3 fixes (acceptance F7, M3) calls= 22 minutes= 14.6 in=     44 cache_write=   40867 cache_read=  12647716 out= 25279 usd= 3.24- 3.36
+between R3a and R3b (report, wait) calls=  4 minutes=  0.9 in=     10 cache_write=    5048 cache_read=   2383251 out=  5189 usd= 0.61- 0.62
+R3b council round 3 fixes (correctness) calls= 19 minutes= 11.7 in=     38 cache_write=   36693 cache_read=  11730282 out= 25539 usd= 3.04- 3.15
+R3c council round 3 fixes (evidence: T11, T12, T13) calls= 52 minutes= 32.3 in=    106 cache_write=   94956 cache_read=  35870146 out= 61868 usd= 8.89- 9.17
+after R3c (report)                 calls=  0 minutes= -0.0 in=      0 cache_write=       0 cache_read=         0 out=     0 usd= 0.00- 0.00
+TOTAL                              calls=342 minutes=188.8 in=    708 cache_write=  700742 cache_read= 142158544 out=421136 usd=40.36-42.46

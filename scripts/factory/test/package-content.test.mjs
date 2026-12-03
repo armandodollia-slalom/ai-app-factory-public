@@ -31,6 +31,20 @@ test('what an install keeps holds no real ticket key, run document or story text
   assert.deepEqual(offending, []);
 });
 
+// Release 0.2.102: the GEN-20 spike's evidence logs held the owner's home folder, and the public snapshot exports
+// every tracked file. A home folder in a committed file is a placeholder user's (me, dev, x, runner).
+test('no committed file holds a real home folder, only a placeholder user\'s', () => {
+  const files = execFileSync('git', ['ls-files'], { cwd: root, encoding: 'utf8' }).split('\n').filter(Boolean);
+  const home = /(?:\/Users\/|\/home\/|[A-Z]:\\{1,2}Users\\{1,2})(?!(?:me|dev|x|runner|\.veracode)[/\\])[A-Za-z0-9._-]+[/\\]/;
+  const offending = files.filter((f) => {
+    const abs = path.join(root, f);
+    if (!fs.existsSync(abs) || fs.statSync(abs).size > 2_000_000) return false;
+    const text = fs.readFileSync(abs, 'utf8');
+    return !/\0/.test(text) && home.test(text);
+  });
+  assert.deepEqual(offending, []);
+});
+
 test('a machine install (a shallow clone) leaves out tests and example material; a developer checkout is never pruned', () => {
   const dest = fs.mkdtempSync(path.join(os.tmpdir(), 'install-'));
   for (const d of ['test', 'scripts/board/test', 'scripts/board/lib', 'examples/eshop/docs/runs', 'examples/eshop/.factory/stack', 'docs/ai-pipeline']) fs.mkdirSync(path.join(dest, d), { recursive: true });

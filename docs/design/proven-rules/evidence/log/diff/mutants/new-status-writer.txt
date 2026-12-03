@@ -1,0 +1,2 @@
+SURFACE CHECK FAILED (public methods that change modelled state but are not in the model):
+  Order.Reopen() reaches Order.{set_OrderStatus}

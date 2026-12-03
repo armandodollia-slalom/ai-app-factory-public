@@ -1,0 +1,3 @@
+SURFACE CHECK FAILED (public methods that change modelled state but are not in the model):
+  Order.NewDraft() reaches Order.{set_OrderStatus}
+  Order..ctor() creates a delegate to a writer of Order.{set_OrderStatus}

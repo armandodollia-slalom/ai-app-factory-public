@@ -1,0 +1,2 @@
+SURFACE CHECK FAILED (public methods that change modelled state but are not in the model):
+  Order.Admin.Reopen(eShop.Ordering.Domain.AggregatesModel.OrderAggregate.Order) reaches Order.{set_OrderStatus}

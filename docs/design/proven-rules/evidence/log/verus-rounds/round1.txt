@@ -1,0 +1,2 @@
+verification results:: 10 verified, 0 errors
+../tools/verus.sh order_rules.rs  0.34s user 0.11s system 23% cpu 1.894 total

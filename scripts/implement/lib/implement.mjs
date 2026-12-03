@@ -14,7 +14,7 @@ import { IMPLEMENTER, ceiling, runAgent } from '../../pipeline/lib/agents.mjs';
 import { INSTALL_ROOT, deepMerge, loadConfig } from '../../pipeline/lib/config.mjs';
 import { formatBugs, normalizeBugs } from '../../pipeline/lib/decisions.mjs';
 import { addWorktree, git, implChanges, revExists } from '../../pipeline/lib/git.mjs';
-import { HUMAN_DECISIONS_FILE, decisionsBlock, readDecisions } from '../../pipeline/lib/human-decisions.mjs';
+import { TICKET_FILES, decisionsBlock, readDecisions } from '../../pipeline/lib/human-decisions.mjs';
 import { loadState, RUN_CONDITIONS_FILE, metricsFile, readMetrics, readMetricsLocal, updateState } from '../../pipeline/lib/state.mjs';
 import { runDied } from '../../pipeline/lib/recovery.mjs';
 import { prsDisabled, runTags } from '../../pipeline/lib/run-tags.mjs';
@@ -57,6 +57,8 @@ import { keyFolder } from '../../pr-video/lib/pr-video.mjs';
 import { pruneRunLocal, removeDelivered } from '../../factory/lib/prune.mjs';
 import { defaultSettings, setting } from '../../pipeline/lib/settings.mjs';
 import { fvEnabled } from '../../feature-verification/lib/enabled.mjs';
+import { RULES_STAGE, UNPROVED, rulesOn } from '../../rules/lib/enabled.mjs';
+import { rulesPrSection } from '../../rules/lib/pr.mjs';
 
 // With a PR check council, the implementer answering a return says which lines answer which finding (council.mjs
 // fixDeclarationText); '' otherwise.
@@ -134,7 +136,7 @@ export const keepPendingOpen = (rec) => (openPending(rec) ? { pendingOpen: rec.p
 // the story's worktree (.factory/state/escalations/<KEY>-<stage>.md), a later run keeps the outcome
 // instead of running the story again to the same end. Handling the escalation (a stage re-run that
 // passes clears its note, or a human deletes it) or --force runs it again.
-const ESCALATION_STAGE = { 'fv-escalated': 'automation', 'fv-blocked-on-plan': 'plan', 'review-escalated': 'review' };
+const ESCALATION_STAGE = { 'fv-escalated': 'automation', 'fv-blocked-on-plan': 'plan', 'review-escalated': 'review', [UNPROVED]: RULES_STAGE };
 const escalationStands = (config, s, prev) => {
   const stage = ESCALATION_STAGE[prev?.outcome];
   const wt = prev?.worktree ?? worktreeFor(config, s);
@@ -525,16 +527,7 @@ export function prepareWorktree(config, { key, file, base: base0, branch, worktr
       writeTicket(wtConfig, key, { content: text, meta: metaFor({ key, type: 'story', title: /^#\s+(.+)$/m.exec(text)?.[1] ?? key, slug, source: null }, text), origin: 'file' });
     }
   }
-  // A human's decisions (decisions.md, written by `board fetch`) always follow the issue: a re-run reuses
-  // the worktree, so they are refreshed even when its ticket copy is kept.
-  if (path.basename(file) === 'story.md') {
-    const from = path.join(path.dirname(file), HUMAN_DECISIONS_FILE);
-    const to = path.join(path.dirname(target), HUMAN_DECISIONS_FILE);
-    if (path.resolve(from) !== path.resolve(to)) {
-      if (fs.existsSync(from)) fs.copyFileSync(from, to);
-      else fs.rmSync(to, { force: true });
-    }
-  }
+  refreshTicketFiles(file, target);
   // The epic's ticket (body and mockups) goes along when the run handed it over (`--epic`, or epic
   // delivery), so the story's mockups-from-the-epic are found in the worktree too.
   const parent = readJson(path.join(path.dirname(file), 'meta.json'), {})?.parent;
@@ -607,13 +600,29 @@ export function applyEnv(config) {
   return config;
 }
 
+// A human's decisions (decisions.md, written by `board fetch`) and the area's approved rules (rules.md, the question
+// round's) always follow the issue and the store: a re-run reuses the worktree, so they are refreshed even when its
+// ticket copy is kept.
+function refreshTicketFiles(file, target) {
+  if (path.basename(file) !== 'story.md') return;
+  for (const name of TICKET_FILES) {
+    const from = path.join(path.dirname(file), name);
+    const to = path.join(path.dirname(target), name);
+    if (path.resolve(from) === path.resolve(to)) continue;
+    if (fs.existsSync(from)) fs.copyFileSync(from, to);
+    else fs.rmSync(to, { force: true });
+  }
+}
+
 export async function implementStory(config, opts) {
   // The language-server daemons this story starts record it as their run, so a crash leaves orphans that the next
   // lease request reaps (scripts/lsp/lib/common.mjs).
   process.env.PIPELINE_RUN_PID ??= String(process.pid);
   const holder = {};
   try {
-    return await implementStoryInner(config, opts, holder);
+    // The question round (GEN-22): a ticket in a rule's area waits for its owner's review of those rules first.
+    const waiting = rulesOn(config) ? await (await import('../../story/lib/question-round.mjs')).questionRound(config, { key: opts.key, file: opts.file }) : null;
+    return waiting ?? (await implementStoryInner(config, opts, holder));
   } finally {
     if (holder.ctx) await holder.ctx.deps.lsp.stopAll();
     if (holder.wt) await shipMetrics(holder.wt);
@@ -780,6 +789,30 @@ export function approvedOnDisk(wt, prior, base) {
   if (!prior?.done || prior.review?.lastVerdict !== 'APPROVED') return false;
   const { hash } = implChanges({ ...wt, baseRef: base ?? wt.baseRef });
   return Boolean(hash) && prior.review.approvedHash === hash;
+}
+
+// Static analysis of the whole story (opt-in, slot story): the report for this commit, which the review and the PR read,
+// is recorded here. Returns the implementer's fix task for the blocking findings the story introduced while the fix-loop
+// budget lasts (`round` of `bounces`), else null.
+async function storyAnalysisFix(wt, { key, worktree, base, branch, round, bounces }) {
+  let storyReport = await reportFor(wt, 'story', { cwd: worktree, base });
+  if (!storyReport) return null;
+  recordAnalysis(wt, { story: key, stage: 'story', round, report: storyReport });
+  // A secret whose value is already gone from the files but stays in this branch's unpushed commits: the harness folds
+  // those commits (same tree, proven) instead of asking an agent for a squash it may not do headless, and scans the new
+  // head. Pushed history and shared branches are never rewritten (analysis/history.mjs).
+  const secretTools = new Set([...(resolveAnalysis(wt)?.tools.values() ?? [])].filter(isSecretTool).map((t) => t.id));
+  const inHistory = storyReport.findings.filter((f) => f.severity === 'blocking' && secretTools.has(f.tool));
+  if (inHistory.length) {
+    const folded = dropUnpushedSecrets(wt, worktree, inHistory, { branch, base, log });
+    if (folded.rewritten) {
+      storyReport = await reportFor(wt, 'story', { cwd: worktree, base });
+      if (storyReport) recordAnalysis(wt, { story: key, stage: 'story', round, step: 'after-history-fold', report: storyReport });
+    } else log(`${key}: secret finding(s) in history not folded: ${folded.reason}`);
+  }
+  const blockingTool = (storyReport?.findings ?? []).filter((f) => f.severity === 'blocking');
+  // not-routed: tool findings (static analysis on production files), the harness's own facts, always the code agent's
+  return blockingTool.length && round <= bounces ? fixTaskText({ ...storyReport, findings: blockingTool }, { bounce: round, bounces }) : null;
 }
 
 async function implementStoryInner(config, opts, holder) {
@@ -1018,6 +1051,8 @@ async function implementStoryInner(config, opts, holder) {
     commitAll(worktree, `${key}: Record implement metrics`, [wt.metricsDir]);
     return { ...finish(outcome, reason, extra), finalSha: headSha(worktree) };
   };
+  // A stop of the orchestrated run (recorded and committed), or the plain run's finish.
+  const end = (outcome, reason, extra = {}) => (ctx ? stop(outcome, reason, extra) : finish(outcome, reason, extra));
 
   // Test gaps the pair verifiers handed off (the first pairs and every later-change pair): required cases for the test
   // plan and test automation, handed over once each, before feature verification runs next.
@@ -1035,7 +1070,8 @@ async function implementStoryInner(config, opts, holder) {
   let skipNextRun = false;
   let integration = null;
   if (orchestrated && !skipImplementer) {
-    ctx = createContext({ config: wt, key, storyFile: prep.story, branch, worktree, base, epicNote, resume: Boolean(opts.resume), onProgress: (patch) => saveRun(config, key, patch) });
+    const questionRound = rulesOn(config) ? async (owns) => (await import('../../story/lib/question-round.mjs')).questionRound(config, { key, file: opts.file, owns }) : null;
+    ctx = createContext({ config: wt, key, storyFile: prep.story, branch, worktree, base, epicNote, resume: Boolean(opts.resume), deps: { questionRound }, onProgress: (patch) => saveRun(config, key, patch) });
     holder.ctx = ctx;
     await ctx.deps.lsp.start(worktree, { key });
     const o = await orchestrate(ctx);
@@ -1060,7 +1096,7 @@ async function implementStoryInner(config, opts, holder) {
     const said = [reported?.reason, ...(reported?.disputes ?? []).map((d) => `${d.finding}: ${d.kind}: ${d.reason}`)].filter(Boolean);
     const why = `${message}${said.length ? ` The implementer's last run said: ${said.join('; ')}` : ''}`;
     const findings = [...blocking, ...said.map((x) => `implementer: ${x}`)];
-    return ctx ? stop('unresolved', why, { findings }) : finish('unresolved', why, { findings });
+    return end('unresolved', why, { findings });
   };
   let lintRounds = 0;
   let analysisRounds = 0;
@@ -1101,7 +1137,7 @@ async function implementStoryInner(config, opts, holder) {
       if (skipNextRun) {
         skipNextRun = false;
       } else {
-        if (metrics.implementerRuns >= settings.maxOrchestratorRuns) return ctx ? stop('unresolved', `still not approved after ${metrics.implementerRuns} implementer runs`) : finish('unresolved', `still not approved after ${metrics.implementerRuns} implementer runs`);
+        if (metrics.implementerRuns >= settings.maxOrchestratorRuns) return end('unresolved', `still not approved after ${metrics.implementerRuns} implementer runs`);
         let left = settings.timeoutsSec.orchestratorFix;
         let release = null;
         if (ctx) {
@@ -1148,7 +1184,7 @@ async function implementStoryInner(config, opts, holder) {
           recordEscaped('fv', (fv?.bugs ?? []).map((b) => (typeof b === 'string' ? { issue: b } : b)), filesChanged(worktree, before));
           fixingBugs = false;
         }
-        if (reported?.status === 'blocked') return ctx ? stop('blocked', reported.reason ?? 'the implementer reported the story blocked') : finish('blocked', reported.reason ?? 'the implementer reported the story blocked');
+        if (reported?.status === 'blocked') return end('blocked', reported.reason ?? 'the implementer reported the story blocked');
         if (!res.ok && !reported) {
           feedback = `The previous run ${res.timedOut ? 'timed out' : `failed (exit ${res.status})`} before finishing. Continue the implementation.`;
           continue;
@@ -1187,34 +1223,20 @@ async function implementStoryInner(config, opts, holder) {
           feedback = `CI's lint reports problems on lines this story changed. Fix exactly these (the repository's formatter and linter rules), then finish again:\n${lintErrors.join('\n')}`;
           continue;
         }
-        // Static analysis of the whole story (opt-in, slot story): blocking findings the story introduced go back to the
-        // implementer with the analysis fix-loop budget; the report for this commit is what the review and the PR read.
-        let storyReport = await reportFor(wt, 'story', { cwd: worktree, base });
-        if (storyReport) {
-          recordAnalysis(wt, { story: key, stage: 'story', round: analysisRounds + 1, report: storyReport });
-          // A secret whose value is already gone from the files but stays in this branch's unpushed commits: the harness
-          // folds those commits (same tree, proven) instead of asking an agent for a squash it may not do headless, and
-          // scans the new head. Pushed history and shared branches are never rewritten (analysis/history.mjs).
-          const secretTools = new Set([...(resolveAnalysis(wt)?.tools.values() ?? [])].filter(isSecretTool).map((t) => t.id));
-          const inHistory = storyReport.findings.filter((f) => f.severity === 'blocking' && secretTools.has(f.tool));
-          if (inHistory.length) {
-            const folded = dropUnpushedSecrets(wt, worktree, inHistory, { branch, base, log });
-            if (folded.rewritten) {
-              storyReport = await reportFor(wt, 'story', { cwd: worktree, base });
-              if (storyReport) recordAnalysis(wt, { story: key, stage: 'story', round: analysisRounds + 1, step: 'after-history-fold', report: storyReport });
-            } else log(`${key}: secret finding(s) in history not folded: ${folded.reason}`);
-          }
-          const blockingTool = (storyReport?.findings ?? []).filter((f) => f.severity === 'blocking');
-          if (blockingTool.length && analysisRounds < (resolveAnalysis(wt)?.fixLoop.bounces ?? 0)) {
-            analysisRounds++;
-            // not-routed: tool findings (static analysis on production files), the harness's own facts, always the code agent's
-            feedback = fixTaskText({ ...storyReport, findings: blockingTool }, { bounce: analysisRounds, bounces: resolveAnalysis(wt)?.fixLoop.bounces ?? 0 });
-            continue;
-          }
+        // Static analysis of the whole story: blocking findings the story introduced go back to the implementer.
+        const analysisFix = await storyAnalysisFix(wt, { key, worktree, base, branch, round: analysisRounds + 1, bounces: resolveAnalysis(wt)?.fixLoop.bounces ?? 0 });
+        if (analysisFix) {
+          analysisRounds++;
+          feedback = analysisFix;
+          continue;
         }
       }
+      // The proof stage (GEN-25): the proven rules whose area the story touches are rebuilt and must pass first.
+      // The gate decides whether the rules apply (the base's settings and rules, select.mjs) and lists the changes itself.
+      const unproved = await (await import('../../rules/lib/gate.mjs')).ticketGate(wt, { story: key, base });
+      if (unproved) return end(unproved.outcome, unproved.reason);
       const done = pipeline(worktree, base, ['done', key]);
-      if (/\(0 implementation file/.test(done.stdout)) return ctx ? stop('no-changes', reported?.reason ?? 'no implementation files changed') : finish('no-changes', reported?.reason ?? 'the implementer changed no implementation files');
+      if (/\(0 implementation file/.test(done.stdout)) return end('no-changes', reported?.reason ?? (ctx ? 'no implementation files changed' : 'the implementer changed no implementation files'));
       const stopHook = pipeline(worktree, base, ['hook', 'stop'], '{}');
       let output;
       try {
@@ -1231,7 +1253,7 @@ async function implementStoryInner(config, opts, holder) {
         continue;
       }
       const review = loadState(wt, key).review;
-      if (review.lastVerdict === 'ESCALATED') return ctx ? stop('review-escalated', review.lastReason ?? 'the review did not converge') : finish('review-escalated', review.lastReason ?? 'the review did not converge');
+      if (review.lastVerdict === 'ESCALATED') return end('review-escalated', review.lastReason ?? 'the review did not converge');
       if (review.lastVerdict !== 'APPROVED') return unresolved(output?.systemMessage ?? `review verdict ${review.lastVerdict ?? 'none'}`, reported);
       approved = true;
     }
@@ -1353,7 +1375,7 @@ async function implementStoryInner(config, opts, holder) {
     const parity = settings.ci.parity.enabled === false ? null : parityGate({ cwd: worktree, base, targetArgs: ['--story', key], seedFile: path.join(worktree, setting(wt, 'stateDir'), 'pr-check', `${key}-ci-parity.json`), prCheckCli: PR_CHECK_CLI, env: fixEnv(worktree, base, key), budget: ciFixBudget(settings, { load: () => loadRun(config, key), save: (s) => saveRun(config, key, s) }), log: (m) => log(`${key}: ${m}`) });
     result.finalSha = headSha(worktree);
     const questions = prc?.questions ?? [];
-    let body = `${heldBlock(prcIncomplete)}${ownerDecisionBlock(questions)}Implements ${key}${issueUrl ? ` (${issueUrl})` : ''} (generated by \`pipeline implement\`).\n\n- Architecture review: approved\n- Test plan and automated tests: verified\n- ${ctx ? '' : `Implementer runs: ${metrics.implementerRuns}, `}Review rounds blocked: ${metrics.reviewBlocks}, feature verification bug-fix cycles: ${metrics.bugFixCycles}${orch}\n${prCheckSection(prc)}${prCheckReturnsSection(prCheckReturns)}${runConditionsSection(runConditions(wt, [key]), ctx?.deps.lsp.unavailable?.(worktree) ?? [])}${paritySection(parity?.results)}${fullProjectsSection(fullProjectRuns(wt, [key]))}${followUpsSection([...withoutResolved(result.followUps ?? [], [prc]), ...prCheckFollowUps([prc])])}${sideEffectsBlock(prc?.sideEffects)}\nThe demo video of the changed e2e specs (and, for backend changes, an API summary of the endpoints) is added below by the local demo-video step before the PR opens.`;
+    let body = `${heldBlock(prcIncomplete)}${ownerDecisionBlock(questions)}Implements ${key}${issueUrl ? ` (${issueUrl})` : ''} (generated by \`pipeline implement\`).\n\n- Architecture review: approved\n- Test plan and automated tests: verified\n- ${ctx ? '' : `Implementer runs: ${metrics.implementerRuns}, `}Review rounds blocked: ${metrics.reviewBlocks}, feature verification bug-fix cycles: ${metrics.bugFixCycles}${orch}\n${prCheckSection(prc)}${prCheckReturnsSection(prCheckReturns)}${runConditionsSection(runConditions(wt, [key]), ctx?.deps.lsp.unavailable?.(worktree) ?? [])}${paritySection(parity?.results)}${rulesPrSection(wt, key)}${fullProjectsSection(fullProjectRuns(wt, [key]))}${followUpsSection([...withoutResolved(result.followUps ?? [], [prc]), ...prCheckFollowUps([prc])])}${sideEffectsBlock(prc?.sideEffects)}\nThe demo video of the changed e2e specs (and, for backend changes, an API summary of the endpoints) is added below by the local demo-video step before the PR opens.`;
     // The council's results, when a stage seated one (council.mjs); nothing without a council.
     const councilSection = councilReviewSection(councilRecords(wt, [key]));
     if (councilSection) body = withCouncilReview(body, councilSection);

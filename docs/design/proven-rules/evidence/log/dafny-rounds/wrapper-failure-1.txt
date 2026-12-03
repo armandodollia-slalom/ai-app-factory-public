@@ -1,0 +1,4 @@
+# Reproduction (2026-11-24, after the fact) of the first failed run: zsh does not word-split $Z
+$ zsh -c 'D=../tools/dafny/dafny; Z="--solver-path ../tools/venv/bin/z3"; $D verify $Z OrderRules.dfy'
+CLI: Error: command-line argument '--solver-path ../tools/venv/bin/z3' is neither a recognized option nor a Dafny input file (.dfy, .doo, or .toml).
+exit 1

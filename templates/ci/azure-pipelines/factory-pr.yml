@@ -49,6 +49,25 @@ jobs:
       AZURE_DEVOPS_TOKEN: $(System.AccessToken)
       # factory:secrets
 
+- job: proven_rules
+  displayName: proven rules
+  steps:
+  # The gate's engine is the one the target branch pins: a pull request cannot choose the code that judges it.
+  - template: templates/factory-setup.yml
+    parameters:
+      engineFromBase: true
+  - bash: |
+      for v in $(env | sed -n 's/^\([A-Z_][A-Z0-9_]*\)=\$(.*/\1/p'); do unset "$v"; done
+      # The toolchain is the base branch's toolchain.sh, never the change's: no script the change controls runs here.
+      toolchain_ref="$BASE_REF"
+      # factory:base-toolchain
+      gate_base="$BASE_REF"
+      # factory:rule-gate
+    displayName: The rule gate (proofs and differential tests of the rules the change touches)
+    env:
+      AZURE_DEVOPS_TOKEN: $(System.AccessToken)
+      # factory:secrets
+
 - job: feature_verification
   displayName: feature verification check
   dependsOn: gate

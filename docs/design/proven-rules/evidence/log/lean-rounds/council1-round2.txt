@@ -1,0 +1,90 @@
+✖ [6/10] Building OrderModel.Proofs (3.4s)
+trace: .> LEAN_PATH=<spike>/lean/.lake/build/lib/lean <spike>/tools/elan/toolchains/leanprover--lean4---v4.36.0/bin/lean <spike>/lean/OrderModel/Proofs.lean -o <spike>/lean/.lake/build/lib/lean/OrderModel/Proofs.olean -i <spike>/lean/.lake/build/lib/lean/OrderModel/Proofs.ilean -c <spike>/lean/.lake/build/ir/OrderModel/Proofs.c --setup <spike>/lean/.lake/build/ir/OrderModel/Proofs.setup.json --json
+error: OrderModel/Proofs.lean:128:57: `simp` made no progress
+error: OrderModel/Proofs.lean:130:54: `simp` made no progress
+error: OrderModel/Proofs.lean:133:43: omega could not prove the goal:
+a possible counterexample may satisfy the constraints
+  k ≥ 0
+  j ≥ 0
+  i ≥ 0
+  g ≥ 1
+  g + j ≥ 2147483648
+  e ≥ 0
+  e - f ≥ 1
+  d ≥ 0
+  c ≥ 0
+  b ≥ 0
+  b - d ≥ 0
+  b + g ≤ 2147483647
+  b + g - j ≥ 0
+  a ≥ 0
+where
+ a := price
+ b := S
+ c := it.unitPrice
+ d := it.units
+ e := disc
+ f := it.discount
+ g := units
+ i := x.unitPrice
+ j := x.units
+ k := ↑pid
+error: OrderModel/Proofs.lean:134:12: omega could not prove the goal:
+a possible counterexample may satisfy the constraints
+  k ≥ 0
+  j ≥ 0
+  i ≥ 0
+  g ≥ 1
+  e ≥ 0
+  e - f ≥ 1
+  d ≥ 0
+  c ≥ 0
+  b ≥ 0
+  b - d ≥ 0
+  b - j ≤ -1
+  b + g ≤ 2147483647
+  b + g - j ≥ 0
+  a ≥ 0
+where
+ a := price
+ b := S
+ c := it.unitPrice
+ d := it.units
+ e := disc
+ f := it.discount
+ g := units
+ i := x.unitPrice
+ j := x.units
+ k := ↑pid
+error: OrderModel/Proofs.lean:129:8: unsolved goals
+case isTrue
+S : Int
+items : List Item
+pid : Nat
+price disc units : Int
+hp : 0 ≤ price
+hS : 0 ≤ S
+hb : S + max units 0 ≤ 2147483647
+h : ItemsOk S items
+mono : ∀ (T : Int), ItemsOk T items → T ≤ S + max units 0 → ItemsOk (S + max units 0) items
+hle : S ≤ S + max units 0
+x✝ : Option Item
+it : Item
+hfind : List.find? (fun x => decide (x.productId = pid)) items = some it
+hit : 0 ≤ it.unitPrice ∧ 0 ≤ it.units ∧ it.units ≤ S
+h✝³ : disc > it.discount
+h✝² : ¬disc < 0
+h✝¹ : ¬units < 0
+x : Item
+hx : 0 ≤ x.unitPrice ∧ 0 ≤ x.units ∧ x.units ≤ S
+h✝ : x.productId = pid
+⊢ 0 ≤ it.unitPrice ∧ 0 ≤ it.units ∧ it.units ≤ S + max units 0
+error: OrderModel/Proofs.lean:167:11: Type mismatch: After simplification, term
+  h
+ has type
+  ItemsOk S items
+but is expected to have type
+  ItemsOk S (addAll items [])
+Some required targets logged failures:
+- OrderModel.Proofs
+error: build failed

@@ -88,6 +88,9 @@ export function createContext({ config, key, storyFile, branch, worktree, base, 
     acquire: deps.acquire ?? ((label) => acquire(semaphoreDir(config.root), s.maxConcurrentAgents, { deadline: ctx.deadline, label })),
     memoryGate: deps.memoryGate ?? ((label) => waitForMemory(config, label)),
     renderMockups: deps.renderMockups ?? renderMockups,
+    // The question round with the plan's own files (GEN-22: the ticket's owns, not only the paths its text names); null
+    // while the proven rules are off.
+    questionRound: deps.questionRound ?? null,
   };
   ctx.progress = () =>
     onProgress({
@@ -974,6 +977,10 @@ export async function orchestrate(ctx) {
     const planned = await planStory(ctx);
     if (planned.fail) return failure(planned.fail, planned.reason, (planned.findings ?? []).map((e) => ({ issue: e })));
     const plan = planned.plan;
+    // A plan that touches an approved rule's area (or an important one) the ticket's text did not name waits for the
+    // owner's review of those rules, as the ticket would have before planning.
+    const waiting = await ctx.deps.questionRound?.(plan.subtasks.flatMap((st) => st.owns ?? []));
+    if (waiting) return failure('skipped', waiting.reason);
     ctx.metrics.mode = plan.mode;
     ctx.log(`plan ${ctx.decisionId.slice(0, 8)}: ${plan.mode}${plan.mode === 'delegate' ? ` (${plan.subtasks.map((s) => `${s.id}:${s.model}/${s.verify}`).join(', ')})` : ''}`);
     ctx.progress();

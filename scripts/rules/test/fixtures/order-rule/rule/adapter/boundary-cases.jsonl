@@ -1,0 +1,2 @@
+{"ops": [{"op": "cancel"}, {"op": "pay"}]}
+{"ops": [{"op": "pay"}, {"op": "cancel"}, {"op": "pay"}]}

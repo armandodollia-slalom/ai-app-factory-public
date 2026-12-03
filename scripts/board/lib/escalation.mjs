@@ -14,6 +14,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { escapeRe, extractResult, nowIso, tail } from '../../pipeline/lib/util.mjs';
 import { trackerFor } from './trackers/index.mjs';
+import { authoritative } from '../../pipeline/lib/redact.mjs';
 import { defaultSettings, setting } from '../../pipeline/lib/settings.mjs';
 
 // The id of a question's free-text answer: ticked, its text is the reply that starts with the question's id.
@@ -203,6 +204,35 @@ export function failureDetails(result, { host = 'this machine', maxFindings = 20
   return lines.join('\n').trim();
 }
 
+// One question of the comment: its heading, context and body, one checkbox per option (an option with `reply` needs a
+// `Qn:` reply saying what), and the free-text answer unless the question has fixed answers only (`fixed`).
+export function questionLines(q) {
+  const reply = `(reply in a new comment that starts with \`${q.id}:\`)`;
+  const lines = [`### ${q.id}. ${q.title}`, ''];
+  if (q.context) lines.push(q.context, '');
+  if (q.body) lines.push(q.body, '');
+  for (const o of q.options) lines.push(`- [ ] **${o.id}.** ${o.text}${o.reply ? ` ${reply}` : ''}${o.recommended ? ' _(recommended)_' : ''}`);
+  if (!q.fixed) lines.push(`- [ ] **${OTHER_ANSWER}** ${reply}`);
+  return [...lines, ''];
+}
+
+// The marker's record of a question: its id, its options, and the options that need a `Qn:` reply.
+const markerQuestion = (q) => ({ id: q.id, options: q.options.map((o) => o.id), ...(q.options.some((o) => o.reply) ? { reply: q.options.filter((o) => o.reply).map((o) => o.id) } : {}), ...(q.fixed ? { fixed: true } : {}) });
+
+// An owner review (GEN-28): one comment that asks everything at once, on the same terms as a failure comment (the
+// questions, the Resolved checkbox, the marker and `board resolve-check`), with the marker's `kind` naming what it
+// reviews (`story-review`, `rules-review`). `intro` and `details` are the review's own text; `extra` goes in the marker.
+export function renderReviewComment({ key, kind, round = 1, intro, questions, details = '', extra = {} }) {
+  const lines = [...intro, ''];
+  lines.push(`Tick one answer per item. **Change** needs a reply in a new comment that starts with the item's id (for example \`Q1: ...\`); for **${OTHER_ANSWER}**, the same.`, '');
+  for (const q of questions) lines.push(...questionLines(q));
+  if (details) lines.push(details, '');
+  lines.push('When you tick **Resolved**, `board resolve-check` checks the answers and records them under **Decisions** in the issue body; what each answer does is in docs/ai-pipeline/story-writing.md.', '');
+  lines.push(RESOLVED_LINE, '');
+  lines.push(encodeEscalationMarker({ kind, key, round, questions: questions.map(markerQuestion), ...extra }));
+  return lines.join('\n');
+}
+
 export const RESOLVED_LINE = "- [ ] **Resolved**: I've answered the questions; re-queue this ticket";
 
 // Renders the failure comment. `questions` from normalizeQuestions; `notes` from escalationNotes.
@@ -216,12 +246,7 @@ export function renderEscalationComment(config, { key, result = {}, questions = 
   else if (mechanical) lines.push('This looks like a mechanical failure (crash, timeout or agent outage): there is nothing to decide. Fix the cause if there is one, then tick **Resolved** to re-queue the ticket.', '');
   else if (questionsError) lines.push(`I could not prepare questions (${questionsError}). Read the details, fix or decide what is needed (write it in a comment), then tick **Resolved** to re-queue the ticket.`, '');
   else lines.push('No decision is needed from you. Read the details, fix what is needed, then tick **Resolved** to re-queue the ticket.', '');
-  for (const q of questions) {
-    lines.push(`### ${q.id}. ${q.title}`, '');
-    if (q.context) lines.push(q.context, '');
-    for (const o of q.options) lines.push(`- [ ] **${o.id}.** ${o.text}${o.recommended ? ' _(recommended)_' : ''}`);
-    lines.push(`- [ ] **${OTHER_ANSWER}** (reply in a new comment that starts with \`${q.id}:\`)`, '');
-  }
+  for (const q of questions) lines.push(...questionLines(q));
   const details = failureDetails(result, { host });
   const count = Array.isArray(result.findings) ? result.findings.length : 0;
   const summary = [notes.length ? `${notes.length} escalation note${notes.length > 1 ? 's' : ''}` : '', count ? `${count} finding${count > 1 ? 's' : ''}` : '', 'branch, log'].filter(Boolean).join(', ');
@@ -231,7 +256,7 @@ export function renderEscalationComment(config, { key, result = {}, questions = 
   lines.push('</details>', '');
   lines.push(`When you tick **Resolved**, the board-escalation-resolve workflow checks the answers, swaps \`${blocked}\` for \`${resolvedLabel(config)}\` and records them under **Decisions** in the issue body; the next \`board sync\` moves the card back to ${config.board.columns.ready} and the next run gets them as binding requirements. (Adding the \`${resolvedLabel(config)}\` label by hand does the same, without recording answers.)`, '');
   lines.push(RESOLVED_LINE, '');
-  lines.push(encodeEscalationMarker({ key, round, questions: questions.map((q) => ({ id: q.id, options: q.options.map((o) => o.id) })) }));
+  lines.push(encodeEscalationMarker({ key, round, questions: questions.map(markerQuestion) }));
   return lines.join('\n');
 }
 
@@ -271,7 +296,7 @@ export function parseAnswers(body) {
       continue;
     }
     const o = ANSWER_LINE.exec(line);
-    if (o && q) out.questions[q].options.push({ id: o[2], checked: o[1] !== ' ', text: o[3].replace(/\s*_\(recommended\)_\s*$/, '').trim() });
+    if (o && q) out.questions[q].options.push({ id: o[2], checked: o[1] !== ' ', text: o[3].replace(/\s*_\(recommended\)_\s*$/, '').replace(/\s*\(reply in a new comment that starts with `Q\d+:`\)/, '').trim() });
   }
   return out;
 }
@@ -315,14 +340,14 @@ export function evaluateAnswers(marker, body, later = []) {
       continue;
     }
     const [o] = ticked;
-    if (o.id === OTHER_ANSWER) {
-      const reply = replies[mq.id];
-      if (!reply?.text) {
-        missing.push(`${mq.id} has "${OTHER_ANSWER}" ticked but no \`${mq.id}:\` reply.`);
-        continue;
-      }
-      answers.push({ id: mq.id, title: q.title, choice: OTHER_ANSWER, text: reply.text, other: true });
-    } else answers.push({ id: mq.id, title: q.title, choice: o.id, text: o.text, other: false });
+    const needsReply = o.id === OTHER_ANSWER || (mq.reply ?? []).includes(o.id);
+    const reply = replies[mq.id];
+    if (needsReply && !reply?.text) {
+      missing.push(`${mq.id} has "${o.id === OTHER_ANSWER ? OTHER_ANSWER : o.text}" ticked but no \`${mq.id}:\` reply.`);
+      continue;
+    }
+    if (o.id === OTHER_ANSWER) answers.push({ id: mq.id, title: q.title, choice: OTHER_ANSWER, text: reply.text, other: true });
+    else answers.push({ id: mq.id, title: q.title, choice: o.id, text: needsReply ? `${o.text}: ${reply.text}` : o.text, other: false, ...(needsReply ? { reply: reply.text } : {}) });
   }
   return { complete: !missing.length, missing, answers, resolved: parsed.resolved };
 }
@@ -408,22 +433,33 @@ function addLabelCreating(config, number, label) {
 }
 
 const replyWith = (config, number, body) => trackerFor(config).tickets.comment(number, body);
+
+// A review's approval record (rules/lib/approval.mjs), a comment of its own, posted as the delivery's publisher (council
+// round 3, FU9): the pipeline's PR bot where it is set up (its token, not the job's), so the rule gate can trust the one
+// account that posts records (`rules.approvals.trustedAuthors`) and never the shared CI account. The only text the
+// trackers take with an approval marker unbroken (pipeline/lib/redact.mjs).
+function postRecord(config, number, record, publisher) {
+  trackerFor(config, publisher?.env ? { env: publisher.env } : {}).tickets.comment(number, authoritative(record));
+}
 const removeLabel = (config, number, label) => trackerFor(config).tickets.update(number, { labels: { remove: [label] } });
 
 const summarize = (answers) => answers.map((a) => (a.other ? `${a.id} → "${oneLine(a.text).slice(0, 80)}${oneLine(a.text).length > 80 ? '…' : ''}"` : `${a.id} → ${a.choice}`)).join(', ');
 
-// Validates the latest failure comment of issue `number` and resolves it when complete. `actor`: who ticked
+// An older failure comment without questions: the label alone re-queues it.
+function resolveWithoutMarker(config, issue, viaLabel) {
+  if (!viaLabel) return { status: 'no-escalation' };
+  if (issue.labels.includes(config.board.blockedLabel)) removeLabel(config, issue.number, config.board.blockedLabel);
+  return { status: 'resolved', round: null, answers: [], missing: [] };
+}
+
+// Validates the latest failure comment of issue `number` and resolves it when complete. `reviews`: what an owner
+// review's answers do, by its marker's kind (story/lib/reviews.mjs; the board command hands them in). `actor`: who ticked
 // Resolved (or added the label); `comment`: the edited comment's id (ignored unless it is the latest failure
 // comment); `viaLabel`: a human added `escalation-resolved` by hand. Returns { status, ... }.
-export function resolveCheck(config, number, { actor = null, comment = null, viaLabel = false, now = nowIso() } = {}) {
+export function resolveCheck(config, number, { actor = null, comment = null, viaLabel = false, now = nowIso(), reviews = {}, deliveryDeps } = {}) {
   const issue = readIssue(config, number);
   const idx = issue.comments.findLastIndex((c) => parseEscalationMarker(c.body));
-  if (idx < 0) {
-    // An older failure comment without questions: the label alone re-queues it.
-    if (!viaLabel) return { status: 'no-escalation' };
-    if (issue.labels.includes(config.board.blockedLabel)) removeLabel(config, issue.number, config.board.blockedLabel);
-    return { status: 'resolved', round: null, answers: [], missing: [] };
-  }
+  if (idx < 0) return resolveWithoutMarker(config, issue, viaLabel);
   const c = issue.comments[idx];
   if (comment && c.id && String(comment) !== String(c.id)) return { status: 'not-latest' };
   const marker = parseEscalationMarker(c.body);
@@ -442,11 +478,38 @@ export function resolveCheck(config, number, { actor = null, comment = null, via
   const note = viaLabel && !evaluation.complete ? `Marked resolved with the \`${resolved}\` label; unanswered: ${evaluation.missing.join(' ')}` : null;
   const body = upsertDecisions(issue.body, { round, by, at: now, answers: evaluation.answers, note });
   if (body !== issue.body.replace(/\r\n/g, '\n')) trackerFor(config).tickets.update(issue.number, { body });
+  if (reviews[marker.kind]) return finishReview(config, issue, { marker, evaluation, by, now, round, apply: reviews[marker.kind], deliveryDeps });
   if (issue.labels.includes(blocked)) removeLabel(config, issue.number, blocked);
   if (!issue.labels.includes(resolved)) addLabelCreating(config, issue.number, resolved);
   const decided = evaluation.answers.length ? ` Decisions recorded: ${summarize(evaluation.answers)}.` : '';
   replyWith(config, issue.number, `✅ Resolved by @${by}.${decided} The ticket goes back to ${config.board.columns.ready} at the next \`board sync\` and re-runs with these answers.`);
   return { status: 'resolved', round, answers: evaluation.answers, missing: evaluation.missing };
+}
+
+// An owner review's answers (a review kind's marker): the review's own effects (story-writing/lib/review.mjs), then the
+// labels: approved, the card waits for nothing; changed, it is re-queued like a resolved escalation (the stage runs
+// again with the answers); rejected, the issue is closed and nothing waits on it.
+function finishReview(config, issue, { marker, evaluation, by, now, round, apply, deliveryDeps }) {
+  // `deliveryDeps.publisher`: the identity that pushes the review's branch and opens its pull request (one delivery).
+  const done = apply(config, { issue: readIssue(config, issue.number), marker, answers: evaluation.answers, by, at: now, publisher: deliveryDeps?.publisher ?? null });
+  // Nothing applied (the review's rules are not in this checkout's store): the review stays open, and says where to run.
+  if (done.outcome === 'not-applied') {
+    replyWith(config, issue.number, `⏸️ Review not applied here: ${done.note}`);
+    return { status: 'not-applied', round, kind: marker.kind, outcome: done.outcome, answers: evaluation.answers, missing: evaluation.missing };
+  }
+  const blocked = config.board.blockedLabel;
+  if (issue.labels.includes(blocked)) removeLabel(config, issue.number, blocked);
+  if (done.outcome === 'changed') addLabelCreating(config, issue.number, resolvedLabel(config));
+  // The reply names the branch the review's store change was pushed to (the factory opens its pull request) and carries the
+  // review's machine record (the rule versions approved), which that pull request's rule gate reads; what the review
+  // does beyond its store change (`after`: the story published, the card moved, the issue closed) comes after it.
+  const pushed = done.branch ? `\n\nThe rule store's changes are on the branch \`${done.branch}\`; the factory opens its pull request to \`${done.base}\` (its rule gate passes on the approval record that follows).` : '';
+  replyWith(config, issue.number, `✅ Review resolved by @${by}: ${done.note}${pushed}`);
+  if (done.record) postRecord(config, issue.number, done.record, deliveryDeps?.publisher);
+  done.after?.();
+  // The store change's pull request, through the factory's delivery (`delivery`, awaited by the caller).
+  const delivery = done.deliver?.(deliveryDeps ?? {}) ?? null;
+  return { status: 'resolved', round, kind: marker.kind, outcome: done.outcome, answers: evaluation.answers, missing: evaluation.missing, ...(done.branch ? { branch: done.branch, delivery } : {}) };
 }
 
 // The whole failure comment for `board fail`: notes, questions (or none), round. Never throws for the

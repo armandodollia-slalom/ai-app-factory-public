@@ -1,5 +1,4 @@
 {
-  "$comment": "Language servers of this pack. `config` is the fragment `factory init` merges into the app repo's .factory/config.json (lsp.servers entries, see docs/code-intelligence.md for every field). `optional` holds further fragments to merge by hand. `install` says how to get each server's binary, per OS (`all` = every OS); `factory lsp setup` prints these lines for a server it cannot find. `verified` says whether this file was proven by running the server through the factory or written from the server's documentation.",
   "verified": {
     "status": "documentation",
     "how": "Not run: this machine has rustup but no installed toolchain. Written from the rust-analyzer manual. The engine path it uses (a leased server without reportsState, started under scripts/lsp/launch.mjs) is covered by the engine tests with a fake server."
@@ -46,5 +45,10 @@
     "Optional prepare so the first request does not wait for downloads: \"prepare\": {\"command\": \"cargo\", \"args\": [\"fetch\", \"--locked\"], \"label\": \"fetching crates\"}.",
     "No scope module: rust-analyzer loads the workspace it finds from the opened file. A linked git worktree has its own target/ directory, so the first cargo check there is a full build.",
     "Without reportsState the daemon cannot tell loading from ready: requests made while the workspace loads wait up to lsp.callTimeoutSec and then answer \"rust language server unavailable\"."
-  ]
+  ],
+  "ci": {
+    "rust": [
+      "command -v rust-analyzer >/dev/null && rust-analyzer --version >/dev/null 2>&1 || rustup component add rust-analyzer rust-src"
+    ]
+  }
 }

@@ -23,6 +23,7 @@ function onlySolution(dir) {
 }
 const solution = process.env.ROSLYN_SOLUTION || onlySolution(process.cwd());
 const stateFile = process.env.LSPD_STATE_FILE || null;
+const problems = [];
 const since = new Date().toISOString();
 
 function setState(state, extra = {}) {
@@ -90,7 +91,11 @@ server.stdout.on(
   'data',
   framer((raw, body) => {
     const msg = peek(body);
-    if (msg.method === 'workspace/projectInitializationComplete') setState('ready');
+    // A project Roslyn could not load (its build host failed, an evaluation error) leaves it analysing single files: the
+    // state says so, and the rule gate's surface check fails closed on it.
+    const text = msg.params?.message;
+    if (/^window\/(logMessage|showMessage)$/.test(msg.method ?? '') && msg.params?.type === 1 && /Error while loading|problems loading project/i.test(text ?? '')) problems.push(String(text).split('\n')[0].slice(0, 300));
+    if (msg.method === 'workspace/projectInitializationComplete') setState('ready', problems.length ? { problems } : {});
     // Locations inside source-generated files (roslyn-source-generated://...) have no file on disk and break
     // file-based clients; drop them from location lists.
     if (Array.isArray(msg.result) && body.includes('roslyn-source-generated:')) {

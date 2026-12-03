@@ -6,7 +6,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { TOOL_MANIFESTS, unrestoredProjects } from '../prepare.mjs';
+import { unrestoredProjects } from '../prepare.mjs';
+import { TOOL_MANIFESTS } from '../../tool-manifest.mjs';
 import { findSolution, scope } from '../scope.mjs';
 import { generateSlnf, globToRegExp, projectMatches } from '../slnf.mjs';
 
@@ -61,6 +62,32 @@ describe('solution filter', () => {
     for (const p of slnf.solution.projects) assert.ok(fs.existsSync(path.join(root, p.replace(/\\/g, '/'))));
   });
 
+  // Council round 15, SOL-64: the rule gate's filter (referrers) adds every project that references an owned one,
+  // through any number of references and in any order of the solution (a host listed before the project it
+  // references), and what they reference; a project that compiles an owned file from outside its folder (its own
+  // `<Compile Include>`) is owned; an unrelated project (a MAUI app) is not.
+  test('SOL-64: with referrers, the projects that reference an owned one, in any order, and a project compiling it from outside its folder', () => {
+    const dir = tmp('lspd-referrers-');
+    try {
+      const write = (rel, text) => (fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true }), fs.writeFileSync(path.join(dir, rel), text));
+      const proj = (rel, refs = [], compile = '') => write(rel, `<Project Sdk="Microsoft.NET.Sdk">\n  <ItemGroup>\n${refs.map((r) => `    <ProjectReference Include="${r}" />`).join('\n')}${compile}\n  </ItemGroup>\n</Project>\n`);
+      proj('src/Host/Host.csproj', ['../Api/Api.csproj']);
+      proj('src/Api/Api.csproj', ['../Domain/Domain.csproj']);
+      proj('src/Domain/Domain.csproj', ['../Common/Common.csproj']);
+      proj('src/Common/Common.csproj');
+      proj('src/Maui/Maui.csproj', ['../Common/Common.csproj']);
+      proj('app/Shop.csproj', [], '\n    <Compile Include="../lib/**/*.cs" />');
+      const projects = ['src/Host/Host.csproj', 'src/Api/Api.csproj', 'src/Domain/Domain.csproj', 'src/Common/Common.csproj', 'src/Maui/Maui.csproj', 'app/Shop.csproj'];
+      write('Shop.slnx', `<Solution>\n${projects.map((p) => `  <Project Path="${p}" />`).join('\n')}\n</Solution>\n`);
+      assert.deepEqual(generateSlnf({ root: dir, solution: 'Shop.slnx', owns: ['src/Domain/Order.cs'] }).projects, ['src/Common/Common.csproj', 'src/Domain/Domain.csproj'], 'without referrers: the owned project and what it references');
+      assert.deepEqual(generateSlnf({ root: dir, solution: 'Shop.slnx', owns: ['src/Domain/Order.cs'], referrers: true }).projects, ['src/Api/Api.csproj', 'src/Common/Common.csproj', 'src/Domain/Domain.csproj', 'src/Host/Host.csproj']);
+      assert.deepEqual(generateSlnf({ root: dir, solution: 'Shop.slnx', owns: ['lib/Order.cs'], referrers: true }).projects, ['app/Shop.csproj']);
+      assert.deepEqual(scope({ worktree: dir, owns: ['src/Domain/Order.cs'], stateDir: path.join(dir, '.state'), options: { referrers: true } }).projects, ['src/Api/Api.csproj', 'src/Common/Common.csproj', 'src/Domain/Domain.csproj', 'src/Host/Host.csproj'], 'the scope module passes referrers on');
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test('fails clearly when nothing matches', () => {
     const r = generateSlnf({ root, solution: 'eShop.slnx', owns: ['src/Nope/**'] });
     assert.equal(r.ok, false);
@@ -107,5 +134,70 @@ describe('solution filter', () => {
     const out = path.join(root, 'filters', 'restore.slnf');
     generateSlnf({ root, solution: 'eShop.slnx', owns: ['src/Api/**'], out });
     assert.deepEqual(unrestoredProjects(out, root), [path.join(root, 'src/Infra/Infra.csproj')]);
+  });
+});
+
+// Council round 16, SOL-65: the gate restores only the rule's projects, yet evaluates every project offline, so the
+// prepare step (the one with the network) fetches every MSBuild SDK the app's MSBuild files name from NuGet into the
+// restore's folder, the ones only projects outside the restore name included (eShop's Aspire functional tests, MSTest.Sdk
+// tests). Round 17, FU-R17-CC-2: the files are the gate's list of the app's (FACTORY_MSBUILD_FILES), so an ignored
+// build output names none. No .NET here: a fake `dotnet` records what it is
+// asked to restore.
+describe('SOL-65: the MSBuild SDKs the app\'s MSBuild files name from NuGet', () => {
+  let root;
+  const tracked = ['src/AppHost/AppHost.csproj', 'src/Web/Web.csproj', 'tests/Unit/Unit.csproj', 'tests/Two/Two.csproj', 'build/Traversal.proj', 'Directory.Build.props'];
+  before(() => {
+    root = tmp('lspd-sdks-');
+    const write = (rel, text) => (fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true }), fs.writeFileSync(path.join(root, rel), text));
+    write('global.json', '{\n  // the SDKs the tests use\n  "sdk": { "version": "10.0.100" },\n  "msbuild-sdks": { "MSTest.Sdk": "4.0.2", "Unused.Sdk": "1.0.0" }\n}\n');
+    write('src/AppHost/AppHost.csproj', '<Project Sdk="Aspire.AppHost.Sdk/13.6.0">\n</Project>\n');
+    write('src/Web/Web.csproj', '\ufeff<Project Sdk="Microsoft.NET.Sdk.Web">\n</Project>\n');
+    write('tests/Unit/Unit.csproj', '<Project Sdk="MSTest.Sdk">\n</Project>\n');
+    write('tests/Two/Two.csproj', '<Project Sdk="Microsoft.NET.Sdk; Microsoft.Build.NoTargets/3.7.56">\n  <Sdk Name="Microsoft.Build.CentralPackageVersions" Version="2.1.3" />\n  <!-- <Sdk Name="Commented.Sdk" Version="1.0.0" /> -->\n</Project>\n');
+    write('build/Traversal.proj', '<Project>\n  <Import Project="Sdk.props" Sdk="Microsoft.Build.Traversal" Version="4.1.0" />\n  <Import Project="Sdk.targets" Sdk="$(TraversalSdk)" Version="4.1.0" />\n</Project>\n');
+    write('Directory.Build.props', '<Project>\n  <Import Project="Sdk.props" Sdk="Custom.Props.Sdk/0.1.0" />\n</Project>\n');
+    write('src/Web/obj/Web.csproj.nuget.g.props', '<Project Sdk="Generated.Sdk/9.9.9" />\n');
+    write('node_modules/x/x.csproj', '<Project Sdk="Npm.Sdk/9.9.9" />\n');
+    write('Shop.slnx', '<Solution>\n  <Project Path="src/Web/Web.csproj" />\n</Solution>\n');
+    fs.mkdirSync(path.join(root, 'src/Web/obj'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'src/Web/obj/project.assets.json'), '{}');
+    fs.writeFileSync(path.join(root, 'NuGet.Config'), '<configuration />\n');
+  });
+  after(() => fs.rmSync(root, { recursive: true }));
+
+  test('every form names its SDK and version once; a bundled SDK, a property, a comment and a file off the list name none', async () => {
+    const { nugetSdks } = await import('../prepare.mjs');
+    assert.deepEqual(nugetSdks(root, tracked).map((s) => `${s.id}/${s.version}`), ['Aspire.AppHost.Sdk/13.6.0', 'Custom.Props.Sdk/0.1.0', 'Microsoft.Build.CentralPackageVersions/2.1.3', 'Microsoft.Build.NoTargets/3.7.56', 'Microsoft.Build.Traversal/4.1.0', 'MSTest.Sdk/4.0.2']);
+  });
+
+  test('under the gate the prepare step fetches the SDKs neither cache holds, with the checkout\'s NuGet config, into the restore\'s folder; outside it nothing', () => {
+    const bin = tmp('fake-dotnet-');
+    const log = path.join(bin, 'log');
+    fs.writeFileSync(path.join(bin, 'dotnet'), `#!/bin/sh\necho "$@" >> "${log}"\nfor a in "$@"; do case "$a" in *sdks.csproj) cat "$a" >> "${log}";; esac; done\nexit 0\n`, { mode: 0o755 });
+    const cache = tmp('user-cache-');
+    const into = tmp('restored-');
+    fs.mkdirSync(path.join(cache, 'mstest.sdk', '4.0.2'), { recursive: true });
+    fs.mkdirSync(path.join(into, 'microsoft.build.traversal', '4.1.0'), { recursive: true });
+    const list = path.join(bin, 'msbuild-files.txt');
+    fs.writeFileSync(list, tracked.join('\n'));
+    const run = (extra) => spawnSync(process.execPath, [path.join(PACK_LSP, 'prepare.mjs')], { cwd: root, encoding: 'utf8', env: { PATH: `${bin}:${process.env.PATH}`, NUGET_PACKAGES: cache, ROSLYN_RESTORE_SOLUTION: path.join(root, 'Shop.slnx'), ...extra } });
+    try {
+      const unlisted = run({ FACTORY_RESTORE_PACKAGES: into });
+      assert.equal(unlisted.status, 1, 'under the gate with no list of the app\'s MSBuild files it fails closed');
+      assert.match(unlisted.stderr, /the rule gate names no list of the app's MSBuild files \(FACTORY_MSBUILD_FILES\)/);
+      assert.ok(!fs.existsSync(log), 'and asks dotnet for nothing');
+      const gate = run({ FACTORY_RESTORE_PACKAGES: into, FACTORY_MSBUILD_FILES: list });
+      assert.equal(gate.status, 0, gate.stderr);
+      const asked = fs.readFileSync(log, 'utf8');
+      assert.match(asked, new RegExp(`^restore \\S+/sdks\\.csproj --configfile ${root}/NuGet\\.Config$`, 'm'), asked);
+      const fetched = [...asked.matchAll(/<PackageDownload Include="([^"]+)" Version="\[([^\]]+)\]" \/>/g)].map((m) => `${m[1]}/${m[2]}`);
+      assert.deepEqual(fetched, ['Aspire.AppHost.Sdk/13.6.0', 'Custom.Props.Sdk/0.1.0', 'Microsoft.Build.CentralPackageVersions/2.1.3', 'Microsoft.Build.NoTargets/3.7.56'], 'MSTest.Sdk is in the user\'s cache, Traversal in the restore\'s folder');
+      fs.rmSync(log);
+      const outside = run({});
+      assert.equal(outside.status, 0, outside.stderr);
+      assert.ok(!fs.existsSync(log), 'outside the gate the SDKs are the restore\'s business');
+    } finally {
+      for (const d of [bin, cache, into]) fs.rmSync(d, { recursive: true, force: true });
+    }
   });
 });

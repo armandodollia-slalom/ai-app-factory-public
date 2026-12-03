@@ -8,8 +8,8 @@
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { toolVersions } from './tool-manifest.mjs';
 
-const MANIFESTS = ['.config/dotnet-tools.json', 'dotnet-tools.json'];
 
 function walkHasMigrations(dir, depth = 0) {
   if (depth > 5 || !fs.existsSync(dir)) return false;
@@ -32,15 +32,7 @@ export function efCoreVersion(root) {
   return null;
 }
 
-export function localDotnetEf(root) {
-  for (const m of MANIFESTS) {
-    const f = path.join(root, m);
-    if (!fs.existsSync(f)) continue;
-    const tool = JSON.parse(fs.readFileSync(f, 'utf8')).tools?.['dotnet-ef'];
-    if (tool) return { manifest: m, version: tool.version };
-  }
-  return null;
-}
+export const localDotnetEf = (root) => toolVersions(root, 'dotnet-ef')[0] ?? null;
 
 const minor = (v) => String(v ?? '').split('.').slice(0, 2).join('.');
 

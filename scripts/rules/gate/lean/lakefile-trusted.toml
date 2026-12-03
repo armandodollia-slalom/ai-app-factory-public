@@ -1,0 +1,15 @@
+# The trusted tree of the rule gate: built before the prover's build, from the rule's hashed statement files
+# (Rule/Model.lean, Rule/Spec.lean), the rule's adapter Main.lean (when the rule has one) and the harness's RuleCheck.lean.
+# It contains no prover file, so nothing the prover wrote runs here.
+name = "RuleTrusted"
+version = "0.1.0"
+defaultTargets = ["Rule", "rulecheck"]
+
+[[lean_lib]]
+name = "Rule"
+roots = ["Rule.Model", "Rule.Spec"]
+
+[[lean_exe]]
+name = "rulecheck"
+root = "RuleCheck"
+supportInterpreter = true

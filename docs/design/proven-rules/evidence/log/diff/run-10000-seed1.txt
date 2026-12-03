@@ -1,0 +1,11 @@
+$ dotnet DiffTest.dll --model build/model/.../ordermodel --cases 10000 --seed 1 --cases-file rule/adapter/boundary-cases.txt
+surface check: ok (7 status ops, 3 item writers, 1 order money op)
+cases: 10004 (4 fixed + 10000 random; status 5000, money 5004), seed 1, maxlen 8
+time: C# 48 ms, model 89 ms
+coverage: (status, op) pairs 36/36; status visits Submitted=11823, AwaitingValidation=2924, StockConfirmed=758, Paid=230, Shipped=37, Cancelled=9474
+money cases with a throw: 3331; with a negative total at some step: 7; calls on the existing-product path: 7041
+RESULT: no difference
+real 0.24
+user 0.15
+sys 0.03
+exit 0

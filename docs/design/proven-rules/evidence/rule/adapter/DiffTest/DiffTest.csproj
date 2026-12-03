@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Differential test: eShop's Ordering.Domain (compiled from source, unchanged) against the
+       compiled Lean model. DomainDir lets the mutant script point it at a patched copy. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <NoWarn>CS8618;CS0414</NoWarn>
+    <DomainDir Condition="'$(DomainDir)' == ''">../Ordering.Domain</DomainDir>
+    <DefineConstants Condition="'$(WithDafny)' == 'true'">$(DefineConstants);WITH_DAFNY</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="$(DomainDir)/**/*.cs" Exclude="$(DomainDir)/obj/**;$(DomainDir)/bin/**" />
+    <PackageReference Include="MediatR" Version="13.1.0" />
+    <PackageReference Include="System.Reflection.TypeExtensions" Version="4.7.0" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(WithDafny)' == 'true'">
+    <Compile Include="$(DafnyCs)" />
+    <PackageReference Include="DafnyRuntime" Version="4.11.0" />
+  </ItemGroup>
+</Project>

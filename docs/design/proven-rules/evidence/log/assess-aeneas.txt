@@ -1,0 +1,22 @@
+## AeneasVerif/aeneas releases
+{"assets":["aeneas-linux-aarch64.tar.gz","aeneas-linux-x86_64.tar.gz","aeneas-macos-aarch64.tar.gz","lean-build-aeneas-aarch64-unknown-linux-gnu.tar.gz","lean-build-aeneas-arm64-apple-darwin24.6.0.tar.gz","lean-build-aeneas-x86_64-unknown-linux-gnu.tar.gz"],"published_at":"2026-11-23T04:09:24Z","tag_name":"nightly-2026.11.23-2e3d448"}
+{"assets":["aeneas-linux-aarch64.tar.gz","aeneas-linux-x86_64.tar.gz","aeneas-macos-aarch64.tar.gz","lean-build-aeneas-aarch64-unknown-linux-gnu.tar.gz","lean-build-aeneas-arm64-apple-darwin24.6.0.tar.gz","lean-build-aeneas-x86_64-unknown-linux-gnu.tar.gz"],"published_at":"2026-11-22T04:08:10Z","tag_name":"nightly-2026.11.22-2e3d448"}
+## AeneasVerif/charon releases
+{"assets":["charon-linux-aarch64.tar.gz","charon-linux-x86_64.tar.gz","charon-macos-aarch64.tar.gz"],"published_at":"2026-11-23T13:52:04Z","tag_name":"nightly-2026.11.23"}
+{"assets":["charon-linux-aarch64.tar.gz","charon-linux-x86_64.tar.gz","charon-macos-aarch64.tar.gz"],"published_at":"2026-11-22T12:08:09Z","tag_name":"nightly-2026.11.22"}
+## aeneas README install section
+29:- `src`: the OCaml sources. Note that we rely on [Dune](https://github.com/ocaml/dune)
+36:## Installation & Build
+38:You need to install OCaml, together with some packages.
+40:We suggest you to follow those [instructions](https://ocaml.org/docs/install.html),
+41:and install OPAM on the way (same instructions).
+43:We are developing Aeneas by using **OCaml 5**. For instance, if you want to use OCaml 5.3.0:
+45:opam switch create 5.3.0
+48:You can then install the dependencies with the following command:
+50:opam install src --deps-only --with-test
+57:(this uses either [rustup](https://rustup.rs/) or [nix](https://nixos.org/download/) to build Charon, depending on which one is installed).
+62:installation is on a compatible commit. When you pull a new version of Aeneas, you will occasionally
+78:It requires a working installation of Lean.
+89:The Aeneas binary is in `bin`; you can run: `./bin/aeneas -backend {fstar|coq|lean|hol4} [OPTIONS] LLBC_FILE`,
+185:## Quick start for Nix users
+187:Assuming Nix is installed, with a support for Flakes (`*`):

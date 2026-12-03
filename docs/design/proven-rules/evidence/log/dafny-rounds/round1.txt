@@ -1,0 +1,3 @@
+
+Dafny program verifier finished with 16 verified, 0 errors
+../tools/dafny.sh verify OrderRules.dfy  0.93s user 0.20s system 88% cpu 1.284 total

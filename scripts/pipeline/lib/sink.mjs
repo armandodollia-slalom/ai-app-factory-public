@@ -242,11 +242,12 @@ export async function pull(config, { adapter = sinkAdapter(config), since = null
   return result;
 }
 
-export const KNOWN_STREAMS = ['decisions.jsonl', 'decision-outcomes.jsonl', 'verifier-runs.jsonl', 'verifier-denials.jsonl', 'precheck-failures.jsonl', 'calibration.jsonl', 'arch-reviews.jsonl', 'pr-checks.jsonl', 'token-usage.jsonl', 'implement-runs.jsonl', 'subtask-runs.jsonl', 'run-conditions.jsonl', 'full-project-runs.jsonl', 'escalations.jsonl', 'retro-observations.jsonl', 'retro-selftests.jsonl', 'runs.jsonl', 'council-rounds.jsonl', 'council-selections.jsonl', 'council-findings.jsonl', 'analysis-runs.jsonl', 'analysis-findings.jsonl', 'pr-check-returns.jsonl', 'analysis-held.jsonl', 'history-rewrites.jsonl', 'secret-decisions.jsonl', 'analysis-agreement.jsonl', 'analysis-gate.jsonl', 'writer-rules.jsonl'];
+export const KNOWN_STREAMS = ['decisions.jsonl', 'decision-outcomes.jsonl', 'verifier-runs.jsonl', 'verifier-denials.jsonl', 'precheck-failures.jsonl', 'calibration.jsonl', 'arch-reviews.jsonl', 'pr-checks.jsonl', 'token-usage.jsonl', 'implement-runs.jsonl', 'subtask-runs.jsonl', 'run-conditions.jsonl', 'full-project-runs.jsonl', 'escalations.jsonl', 'retro-observations.jsonl', 'retro-selftests.jsonl', 'runs.jsonl', 'council-rounds.jsonl', 'council-selections.jsonl', 'council-findings.jsonl', 'analysis-runs.jsonl', 'analysis-findings.jsonl', 'pr-check-returns.jsonl', 'analysis-held.jsonl', 'history-rewrites.jsonl', 'secret-decisions.jsonl', 'analysis-agreement.jsonl', 'analysis-gate.jsonl', 'writer-rules.jsonl', 'proof-rounds.jsonl'];
 // Local only: never shipped (a run's own external-call log, the stack's image cache records).
 // redact-seen.jsonl: hashes of values the redaction boundary saw, in the state directory; never shipped or committed.
 // graphify-calls.jsonl: the graphify searches of a checkout's agents (search-calls.mjs), beside the LSP calls.jsonl.
-export const LOCAL_STREAMS = ['calls.jsonl', 'graphify-calls.jsonl', 'images.jsonl', 'redact-seen.jsonl'];
+// boundary-cases.jsonl: a proven rule's boundary inputs for its differential test (rules/RULE-n/adapter), read, not written.
+export const LOCAL_STREAMS = ['boundary-cases.jsonl', 'calls.jsonl', 'graphify-calls.jsonl', 'images.jsonl', 'redact-seen.jsonl'];
 
 // Local records plus what the last pull cached, without duplicates: what a reader that wants the whole
 // picture (the retro) uses in place of the local file alone. Envelope fields are kept; readers ignore them.

@@ -1,0 +1,26 @@
+2026-11-24T03:38:44Z phase0 setup: installs start
+2026-11-24T03:40:39Z phase0 setup: lean 4.36.0 + dafny 4.11.0 + z3 4.12.1 installed
+2026-11-24T03:40:39Z phaseL lean: start writing model+proofs
+2026-11-24T03:42:16Z phaseL lean: proofs accepted (round 2)
+2026-11-24T03:42:46Z phaseL lean: exe built; start C# differential harness
+2026-11-24T03:46:15Z phaseL lean: differential harness + 1M run + 6 mutants done; phaseD dafny: start
+2026-11-24T03:49:35Z phaseD dafny: verified, C# backed run + eShop unit tests done; start other targets
+2026-11-24T03:50:25Z phaseD dafny: 5 targets ran; phaseV verus: start
+2026-11-24T03:52:08Z phaseV verus: verified round 1, overflow variant, compile, cheats done; phaseA assess others
+2026-11-24T04:11:37Z phaseAe aeneas: extraction + refinement proof accepted (round 3 of proof; 2 failed rounds)
+2026-11-24T04:17:43Z record written and reproduce commands rerun
+2026-11-24T04:22:47Z council round 1 fixes: start
+2026-11-24T04:33:24Z council round 1 fixes: done
+2026-11-24T04:34:40Z council round 2 fixes: start (= round 1, correctness)
+2026-11-24T04:43:08Z council round 2 fixes: done
+2026-11-24T04:44:59Z council round 3 fixes: start
+2026-11-24T05:02:20Z council round 3 fixes: done
+2026-11-24T05:08:09Z council round 2 (acceptance F6) fixes: start
+2026-11-24T05:23:06Z council round 2 (correctness) fixes: start
+2026-11-24T05:28:55Z council round 2 (evidence) fixes: start
+2026-11-24T05:41:44Z council round 2 (all members) fixes: done
+2026-11-24T05:46:21Z council round 3 (acceptance F7) fixes: start
+2026-11-24T06:00:59Z council round 3 (acceptance F7) fixes: done
+2026-11-24T06:01:54Z council round 3 (correctness) fixes: start
+2026-11-24T06:13:38Z council round 3 (correctness) fixes: done
+2026-11-24T06:45:57Z council round 3 (evidence) fixes: done

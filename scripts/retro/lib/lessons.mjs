@@ -564,22 +564,30 @@ function discardRun(config, prior) {
   if (prior.branch && revExists(config.root, `refs/heads/${prior.branch}`)) git(config.root, ['branch', '-D', prior.branch]);
 }
 
-// Delivers the lessons branch through the same delivery as every pipeline PR (implement.mjs deliverFinished; owner
-// requirement C18): pushed, its CI proven on the head (no fixing agent: a red lessons branch opens no PR), then the PR
-// opens once, as the pipeline's PR bot (dev-bot-<login>, lib/bot.mjs) or the developer's gh login. Where the branch push
-// runs no pipeline, the PR opens as a draft and is marked ready only when its checks are green.
-export async function publish(config, { branch, push, title, body }, deps = {}) {
+// Where a delivery keeps its worktree and its record: the lessons run's own, or the caller's (`id`'s folder, `save`,
+// `load`).
+// The lessons run's delivery: its record kept in the retro run's own state.
+const lessonsDelivery = (config) => ({ id: LESSONS_KEY, dir: path.join(stateDir(config), 'retro'), save: (s) => saveRun(config, { phase: s.phase === 'ci-wait' || s.phase === null ? 'pushed' : 'committed', delivery: s }), load: () => readRun(config)?.delivery ?? null });
+
+// Delivers a branch the pipeline made outside any ticket (the lessons branch; a rules review's store change, rules
+// persist.mjs) through the same delivery as every pipeline PR (implement.mjs deliverFinished; owner requirements C16,
+// C18): pushed, its CI proven on the head (no fixing agent: a red branch opens no PR), then the PR opens once, as the
+// pipeline's PR bot (dev-bot-<login>, lib/bot.mjs) or the developer's gh login. Where the branch push runs no pipeline,
+// the PR opens as a draft and is marked ready only when its checks are green. `delivery`: { id, dir, save, load }, the
+// delivery's name, its work folder and its record (the caller's; the lessons run's by default).
+export async function publish(config, { branch, push, title, body, delivery = lessonsDelivery(config) }, deps = {}) {
   if (!push) return { status: 'committed', branch };
   const publisher = deps.open ? null : deps.publisher ?? (await prPublisher(config));
-  const worktree = path.join(stateDir(config), 'retro', `deliver-${Date.now()}`);
+  const { id, ...place } = delivery;
+  const worktree = path.join(place.dir, `deliver-${Date.now()}`);
   fs.mkdirSync(path.dirname(worktree), { recursive: true });
   git(config.root, ['worktree', 'add', '-q', worktree, branch], { allowFail: false });
   try {
     const out = await deliverFinished(config, config, {
-      id: 'lessons',
+      id,
       keys: [],
       auditKeys: [],
-      label: 'lessons',
+      label: id,
       branch,
       worktree,
       base: setting(config, 'baseRef'),
@@ -588,16 +596,16 @@ export async function publish(config, { branch, push, title, body }, deps = {}) 
       result: {},
       isBug: false,
       targetArgs: [],
-      save: (s) => saveRun(config, { phase: s.phase === 'ci-wait' || s.phase === null ? 'pushed' : 'committed', delivery: s }),
-      load: () => readRun(config)?.delivery ?? null,
+      save: place.save,
+      load: place.load,
       open: deps.open ?? (async ({ title: t, body: b, draft }) => {
         const opened = await openPullRequest(publisher, { cwd: worktree, branch, base: String(setting(config, 'baseRef')).replace(/^origin\//, ''), title: t, body: b, draft }, { mergeBase: () => null });
         return { ...opened, draft };
       }),
       io: { publishTicket: () => {}, ...(deps.io ?? {}), gate: (opts) => (deps.io?.gate ?? ciGate)({ ...opts, fixRounds: 0 }) },
     });
-    if (out.outcome) log(`lessons: ${out.pr ? `${out.pr}: ` : 'no PR: '}${out.reason}`);
-    else log(`lessons: opened ${out.pr}`);
+    if (out.outcome) log(`${id}: ${out.pr ? `${out.pr}: ` : 'no PR: '}${out.reason}`);
+    else log(`${id}: opened ${out.pr}`);
     return { status: out.pr ? 'pr' : 'not-delivered', branch, url: out.pr ?? '', ...(out.outcome ? { reason: out.reason } : {}) };
   } finally {
     git(config.root, ['worktree', 'remove', '--force', worktree]);

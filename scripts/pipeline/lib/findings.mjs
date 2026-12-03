@@ -126,8 +126,9 @@ export function recordPrCheckRound(config, { story, round, check = null, finding
 
 // The councils that passed for a ticket, each with the members of its passing round (council-rounds.jsonl). The PR check's
 // own council is one of them for any problem found after it (CI, a person, a later bug), not for its own findings.
-function passedCouncils(config, story, { prCheck = true } = {}) {
-  const stages = prCheck ? [...VERIFIER_STAGES, 'prCheck'] : VERIFIER_STAGES;
+// `only`: these stages' councils alone (the story council, for an answer to its own review).
+function passedCouncils(config, story, { prCheck = true, only = null } = {}) {
+  const stages = only ?? (prCheck ? [...VERIFIER_STAGES, 'prCheck'] : VERIFIER_STAGES);
   // A shared PR check's rounds name every ticket it covered (`stories`): its council sat on each (council r5, sol-32).
   const rows = readMetricsLocal(config, COUNCIL_FILE).filter((r) => (r.story === story || (r.stories ?? []).includes(story)) && r.kind !== 'adjudication' && stages.includes(r.stage));
   const byStage = new Map();
@@ -138,10 +139,11 @@ function passedCouncils(config, story, { prCheck = true } = {}) {
 // Misses against the councils that passed for `story`: members with `lens` (or a sole member), or every member when
 // `lens` is null (a human review, a later bug: flagged lower weight).
 // `check`: the PR check run that found it; an escaped defect is recorded once per check, however many rounds uphold it.
-export function recordMisses(config, { story, lens = null, source, finding = null, lowWeight = false, head = null, check = null }) {
+// `stages`: only these stages' councils (a Change answer at a story review counts against the story council alone).
+export function recordMisses(config, { story, lens = null, source, finding = null, lowWeight = false, head = null, check = null, stages }) {
   if (check && finding && readMetricsLocal(config, FINDINGS_FILE).some((r) => r.kind === 'miss' && r.story === story && r.source === source && r.finding === finding && r.check === check)) return [];
   const rows = [];
-  for (const c of passedCouncils(config, story, { prCheck: source !== 'prCheck' })) {
+  for (const c of passedCouncils(config, story, { prCheck: source !== 'prCheck', only: stages })) {
     const sole = (c.members ?? []).length === 1;
     for (const m of c.members ?? []) {
       if (lens && !sole && m.lens !== lens && m.lens !== SOLE_LENS) continue;

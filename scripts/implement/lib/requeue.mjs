@@ -68,14 +68,21 @@ export function batchesFor(keys, { ticketOf, epicRunOf }) {
   return [...(loose.length ? [{ epic: null, unit: null, keys: loose }] : []), ...units.values()];
 }
 
+// The story reviews a person answered with a change (board sync's `storyRounds`): the story council's next round each,
+// `factory story write <KEY>` (deps.runStory), before the implement batches.
+async function storyRounds(listed, { dryRun, requeueOnly, deps, log }) {
+  const run = !dryRun && !requeueOnly;
+  for (const key of new Set(listed?.storyRounds ?? [])) {
+    log(`${run ? 'Running' : 'Would run'}: story write ${key} (its story review was answered)`);
+    if (run) log(`story write ${key} exited ${await deps.runStory(key)}.`);
+  }
+}
+
 // Runs one requeue pass. deps: { board(args) -> { status, stdout }, runImplement(args) -> exit code,
 // ticketOf, epicRunOf, log }. Returns { status, keys, batches, exit }.
 export async function requeue(config, { requeueOnly = false, dryRun = false, parallel = 'auto', pr = true, base = null } = {}, deps) {
   const log = deps.log ?? (() => {});
-  const finish = (r) => {
-    if (!dryRun) writeJson(lastRequeueFile(config), { at: nowIso(), ...r });
-    return r;
-  };
+  const finish = (r) => (dryRun ? r : (writeJson(lastRequeueFile(config), { at: nowIso(), ...r }), r));
   const blocked = dryRun || requeueOnly ? null : blockedReason(config);
   if (blocked) {
     log(`Requeue skipped: ${blocked}.`);
@@ -94,6 +101,7 @@ export async function requeue(config, { requeueOnly = false, dryRun = false, par
     const resolvedKeys = [...new Set(listed?.resolved ?? [])];
     const reopenedKeys = [...new Set(listed?.reopened ?? [])].filter((k) => !resolvedKeys.includes(k));
     const keys = [...resolvedKeys, ...reopenedKeys];
+    await storyRounds(listed, { dryRun, requeueOnly, deps, log });
     if (listed?.requeued?.length) log(`Moved to Ready: ${listed.requeued.join(', ')}.`);
     if (!keys.length) {
       log('Nothing to requeue: no ticket is labeled escalation-resolved without needs-human, and no bug fix was reopened.');

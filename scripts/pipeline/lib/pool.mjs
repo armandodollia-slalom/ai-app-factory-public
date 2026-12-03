@@ -36,7 +36,7 @@ export const poolEntry = (config, name) => poolOf(config).find((e) => e?.name ==
 export const withFamily = (entry) => (entry ? { ...entry, family: familyOf(entry) } : null);
 
 // The stages led by an orchestrator (orchestrator.mjs) and the section of their settings.
-export const ORCHESTRATED = ['implement', 'architectureReview', 'testPlan', 'testAutomation', 'prCheck'];
+export const ORCHESTRATED = ['implement', 'architectureReview', 'testPlan', 'testAutomation', 'prCheck', 'rules', 'storyWriting'];
 // The implement stage's orchestrator is the implementer agent.
 const ORCHESTRATOR_OF_AGENT = { implementer: 'implement' };
 

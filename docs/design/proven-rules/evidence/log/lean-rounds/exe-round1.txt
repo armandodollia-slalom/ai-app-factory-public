@@ -1,0 +1,13 @@
+✖ [10/17] Building Main (582ms)
+trace: .> LEAN_PATH=<spike>/lean/.lake/build/lib/lean <spike>/tools/elan/toolchains/leanprover--lean4---v4.36.0/bin/lean <spike>/lean/Main.lean -o <spike>/lean/.lake/build/lib/lean/Main.olean -i <spike>/lean/.lake/build/lib/lean/Main.ilean -c <spike>/lean/.lake/build/ir/Main.c --setup <spike>/lean/.lake/build/ir/Main.setup.json --json
+error: Main.lean:58:23: Invalid field `trimRight`: The environment does not contain `String.trimRight`, so it is not possible to project the field `trimRight` from an expression
+  line
+of type `String`
+✔ [13/17] Built OrderModel.Spec:c.o (1.8s)
+✔ [14/17] Built OrderModel:c.o (1.8s)
+✔ [15/17] Built OrderModel.Model:c.o (1.9s)
+✔ [16/17] Built OrderModel.Proofs:c.o (1.9s)
+Some required targets logged failures:
+- Main
+error: build failed
+lake build  0.55s user 0.40s system 43% cpu 2.169 total

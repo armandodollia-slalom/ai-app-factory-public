@@ -13,6 +13,10 @@ parameters:
   # Install and run the factory pinned on the pull request's target branch (the review quorum).
   type: boolean
   default: false
+- name: engineFromBase
+  # Install the factory engine the target branch pins, but run it on the pull request's checkout (the rule gate).
+  type: boolean
+  default: false
 
 steps:
 - checkout: self
@@ -33,12 +37,14 @@ steps:
       workdir="$AGENT_TEMPDIRECTORY/factory-base"
       git worktree add --quiet --detach "$workdir" "origin/$target"
     fi
+    pin_ref=""; if [ "$ENGINE_FROM_BASE" = True ] && [ -n "$target" ]; then pin_ref="origin/$target"; fi
     echo "##vso[task.setvariable variable=FACTORY_WORKDIR]$workdir"
     echo "##vso[task.setvariable variable=BASE_REF]origin/${target:-${BUILD_SOURCEBRANCH#refs/heads/}}"
     cd "$workdir"
     if [ ! -f .factory/factory.json ]; then echo "The factory is not on this branch yet; nothing to do."; echo "##vso[task.setvariable variable=FACTORY_ABSENT]1"; exit 0; fi
-    version=$(node -p "require('./.factory/factory.json').version")
-    source=$(node -p "require('./.factory/factory.json').source || ''")
+    # The pin the engine is installed from: the target branch's, where the job's own code must not choose it (the rule
+    # gate, FU6), else this checkout's.
+    # factory:pin
     if [ -z "$source" ]; then echo "##vso[task.logissue type=error].factory/factory.json has no \"source\" (the factory's git URL)"; exit 1; fi
     dest="$AGENT_TEMPDIRECTORY/ai-app-factory"
     auth=()
@@ -61,3 +67,4 @@ steps:
     FACTORY_TOKEN: $(FACTORY_TOKEN)
     FACTORY_TOKEN_USER: $(FACTORY_TOKEN_USER)
     FROM_BASE: ${{ parameters.fromBase }}
+    ENGINE_FROM_BASE: ${{ parameters.engineFromBase }}

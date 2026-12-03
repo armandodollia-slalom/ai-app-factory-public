@@ -334,14 +334,16 @@ export function memberTask(task, { council, member, round, disputes = '', earlie
 }
 
 // What the clean-code seat must do, on every stage: the duties pr-check-clean-code includes too (agents/shared). The
-// test plan stage reviews cases, not code.
+// test plan stage reviews cases and the story council a story, not code.
+const DRAFT_DUTIES = {
+  testPlan: '- On the test plan you review the cases: a case that repeats another, or two cases that would catch the same bug (a redundant case), breaks `CC-14`.',
+  storyWriting: '- On the story you review the draft: a criterion that repeats or contradicts another, the same copy or rule stated twice in different words, a proposed rule that repeats or contradicts one already in the rule store, and Technical Notes that tell the implementer to redefine something the codebase already has (search for it yourself) each break `CC-1`.',
+};
 export function cleanCodeDuty(stage) {
   return [
     '### The clean-code seat: a strict arbiter',
     '',
-    stage === 'testPlan'
-      ? '- On the test plan you review the cases: a case that repeats another, or two cases that would catch the same bug (a redundant case), breaks `CC-14`.'
-      : sharedSection('shared/clean-code-search.md'),
+    DRAFT_DUTIES[stage] ?? sharedSection('shared/clean-code-search.md'),
     sharedSection('shared/clean-code-arbiter.md'),
   ].join('\n');
 }
@@ -380,10 +382,23 @@ export function normalizeFinding(f, member) {
 // A member's score as given: a number (or numeric text) from 0 to 10, to one decimal place. Anything else (missing,
 // empty, not a number, out of range) is no score, which never passes: never read as 0 or as the cap.
 // A stage's verifier time limit: a council member runs this long unless its pool entry sets its own (`timeoutSec`).
+// A member's answer in any of the stage contracts: findings (verifiers, critics) or gaps (test verifiers).
+export function parseAny(output) {
+  const raw = extractResult(output ?? '');
+  if (!raw || typeof raw !== 'object') return null;
+  const list = Array.isArray(raw.findings) ? raw.findings : Array.isArray(raw.gaps) ? raw.gaps : null;
+  if (!list) return null;
+  const score = memberScore(raw);
+  const verdict = ['APPROVED', 'CHANGES_REQUESTED'].includes(raw.verdict) ? raw.verdict : null;
+  return { score, verdict, summary: String(raw.summary ?? ''), findings: list.filter((f) => f && typeof f === 'object').map((f) => ({ ...f, issue: f.issue ?? f.title ?? f.detail })), disputes: raw.disputes, followUps: raw.followUps };
+}
+
+// The member time limit of each council stage, by its own setting; the PR check's for a stage without one.
 export function stageTimeoutSec(config, stage) {
   if (stage === 'pairVerify' || stage === 'pairUiVerify') return setting(config, 'implement.timeoutsSec.pairVerifier');
   if (stage === 'architectureReview') return setting(config, 'architectureReview.timeoutSec');
   if (stage === 'testPlan' || stage === 'testAutomation') return setting(config, 'featureVerification.timeoutsSec.verifier');
+  if (stage === 'storyWriting') return setting(config, 'storyWriting.timeoutSec');
   return setting(config, 'prCheck.timeoutSec');
 }
 

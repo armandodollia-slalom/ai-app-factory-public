@@ -1,0 +1,84 @@
+name: AI app factory rule gate
+
+# The rule gate (docs/ai-pipeline/proven-rules.md): every proven rule the pull request touches has its proofs checked by
+# its kernel and its differential test run; a failure names the rule and a failing input. It runs from the target
+# branch's own definition of this workflow (pull_request_target), so a pull request cannot change the job that judges it.
+# The pull request's code is read as data, in a folder of its own, and runs only inside the gate's sandbox; the job holds
+# no secret and can only read.
+on:
+  pull_request_target:
+
+# The gate reads the repository and the owner's approval records on review issues; nothing else.
+permissions:
+  contents: read
+  issues: read
+
+jobs:
+  factory:
+    # The engine the target branch pins, fetched (with FACTORY_TOKEN, for a private factory) in a job that never sees the
+    # pull request's code, and handed to the gate as an artifact.
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: ${{ github.event.pull_request.base.sha }}
+        persist-credentials: false
+    - uses: actions/setup-node@v4
+      with:
+        node-version: 20.x
+    - uses: ./.github/actions/setup-factory
+      with:
+        token: ${{ secrets.FACTORY_TOKEN }}
+    - name: Pack the engine
+      run: tar -czf "$RUNNER_TEMP/factory-engine.tgz" -C "$FACTORY_HOME" .
+    - uses: actions/upload-artifact@v4
+      with:
+        name: factory-engine
+        path: ${{ runner.temp }}/factory-engine.tgz
+        retention-days: 1
+
+  proven-rules:
+    needs: factory
+    runs-on: ubuntu-latest
+    steps:
+    # The target branch at the workspace root: its toolchain action.
+    - uses: actions/checkout@v4
+      with:
+        ref: ${{ github.event.pull_request.base.sha }}
+        persist-credentials: false
+    - uses: actions/setup-node@v4
+      with:
+        node-version: 20.x
+    - uses: actions/download-artifact@v4
+      with:
+        name: factory-engine
+        path: ${{ runner.temp }}
+    - name: The engine the target branch pins
+      run: |
+        mkdir -p "$RUNNER_TEMP/ai-app-factory"
+        tar -xzf "$RUNNER_TEMP/factory-engine.tgz" -C "$RUNNER_TEMP/ai-app-factory"
+        echo "$RUNNER_TEMP/ai-app-factory/bin" >> "$GITHUB_PATH"
+        echo "FACTORY_HOME=$RUNNER_TEMP/ai-app-factory" >> "$GITHUB_ENV"
+    # The toolchain runs before the pull request's code is fetched: it installs tools only, and cannot build the change
+    # even by accident.
+    - name: "Toolchain (yours, the target branch's .github/actions/factory-toolchain): installs tools only"
+      if: hashFiles('.github/actions/factory-toolchain/action.yml') != ''
+      uses: ./.github/actions/factory-toolchain
+    # The pull request's code, as data, in a folder of its own, with the base branch's history (the gate reads what the
+    # change did since its fork point). No credential stays in it.
+    - name: The pull request's code (data)
+      uses: actions/checkout@v4
+      with:
+        ref: ${{ github.event.pull_request.head.sha }}
+        path: .factory-change
+        fetch-depth: 0
+        persist-credentials: false
+    - name: The rule gate
+      working-directory: .factory-change
+      env:
+        BASE_REF: ${{ github.base_ref }}
+        # Reads the owner's approval records on review issues (a pull request that brings a rule's new version).
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        gate_base="origin/$BASE_REF"
+        # factory:rule-gate

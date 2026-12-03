@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 // Review stage of the AI pipeline: architecture review of the implementation. See docs/ai-pipeline/review.md.
-import { parseArgs, readPayload, requireStory, runMain } from '../pipeline/lib/cli.mjs';
-import { isDisabled, loadConfig } from '../pipeline/lib/config.mjs';
+import { parseArgs, requireStory, runMain, stageHook } from '../pipeline/lib/cli.mjs';
+import { loadConfig } from '../pipeline/lib/config.mjs';
 import { loadState } from '../pipeline/lib/state.mjs';
-import { activeStory, listStories } from '../pipeline/lib/stories.mjs';
+import { listStories } from '../pipeline/lib/stories.mjs';
 import { setLogTag } from '../pipeline/lib/util.mjs';
 import { hookStop, resetReview, resumeReview, reviewMetrics, reviewRound, sessionContext } from './lib/review.mjs';
 
@@ -64,28 +64,8 @@ async function main() {
       return 0;
     }
 
-    case 'hook': {
-      const event = positional[0];
-      // story-start comes from the `pipeline start` command, not an agent hook, so it resets even when hooks are disabled.
-      if (event === 'story-start') {
-        resetReview(config, requireStory(config, positional[1]));
-        return 0;
-      }
-      if (isDisabled()) return 0;
-      const payload = await readPayload();
-      const story = activeStory(config);
-      if (event === 'stop') {
-        const output = story ? await hookStop(config, story, payload) : null;
-        if (output) process.stdout.write(JSON.stringify(output));
-        return 0;
-      }
-      if (event === 'session-start') {
-        process.stdout.write(sessionContext(config, story));
-        return 0;
-      }
-      console.error(`Unknown hook event "${event}".`);
-      return 2;
-    }
+    case 'hook':
+      return stageHook(config, positional, { reset: resetReview, stop: hookStop, session: sessionContext });
 
     default:
       console.error(`Unknown command "${command}".\n\n${USAGE}`);

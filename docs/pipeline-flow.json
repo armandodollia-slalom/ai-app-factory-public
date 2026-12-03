@@ -1,7 +1,7 @@
 {
   "$comment": "Single source of truth for docs/pipeline-explorer.html and the Mermaid spine (scripts/docs/build-explorer.mjs). It models what the runner's rules say will happen for a configuration; it does not run anything. Settings name their real config path or CLI flag and say where the code keeps their default and allowed values (`checks`, verified by scripts/docs/test/pipeline-flow.test.mjs). Conditions are data: {\"eq\":[ref,value]}, {\"in\":[ref,[values]]}, {\"is\":ref}, {\"not\":c}, {\"all\":[c]}, {\"any\":[c]}, {\"gt\":[ref,n]}; a ref is a setting id or a fact id. A fact with \"walk\": true starts false and is set by the edges the walk takes ({\"set\":{fact:true}}); an outcome with cyclesLeft or cyclesUsed (a setting id) is offered only before, or once, that many visits of its step. Doc links are relative to docs/.",
   "version": 1,
-  "factoryVersion": "0.2.101",
+  "factoryVersion": "0.2.103",
   "kinds": {
     "agent": {
       "label": "Agent",
@@ -78,22 +78,25 @@
         "single",
         "feature-epic",
         "bug-epic",
-        "resume"
+        "resume",
+        "story"
       ],
       "default": "single",
       "valueLabels": {
         "single": "Single ticket",
         "feature-epic": "Feature epic",
         "bug-epic": "Bug epic",
-        "resume": "Resume after a stop"
+        "resume": "Resume after a stop",
+        "story": "A request (story council)"
       },
       "cli": {
         "single": "factory implement run <KEY>",
         "feature-epic": "factory implement run --epic <EPIC>",
         "bug-epic": "factory implement run --epic <EPIC>",
-        "resume": "factory implement resume"
+        "resume": "factory implement resume",
+        "story": "factory story write <request.md> [--epic <EPIC>]"
       },
-      "help": "How the run starts. A bug epic is an epic whose tickets are strictly more than half bugs.",
+      "help": "How the run starts. A bug epic is an epic whose tickets are strictly more than half bugs. A request first goes through the story council, and reaches implementation once its owner approves the story.",
       "doc": "ai-pipeline/implement.md#delivery-modes",
       "checks": [
         {
@@ -107,6 +110,10 @@
         {
           "code": "scripts/implement/lib/epic-plan.mjs",
           "includes": "bugs * 2 > tickets.length"
+        },
+        {
+          "usage": "scripts/story/story.mjs",
+          "includes": "factory story write <request.md | - | KEY>"
         }
       ]
     },
@@ -508,6 +515,30 @@
       ]
     },
     {
+      "id": "council.storyWriting",
+      "group": "council",
+      "label": "storyWriting",
+      "kind": "config",
+      "config": "storyWriting.councilMembers",
+      "type": "boolean",
+      "default": false,
+      "seat": "storyWriting",
+      "help": "Seat a council of three from models.pool instead of the stage's own verifier alone (storyWriting.councilMembers).",
+      "doc": "ai-pipeline/council.md#seats",
+      "checks": [
+        {
+          "module": "scripts/pipeline/lib/council-config.mjs",
+          "export": "COUNCIL_STAGES",
+          "hasKey": "storyWriting"
+        },
+        {
+          "json": "scripts/story/config.json",
+          "path": "storyWriting.councilMembers",
+          "exists": true
+        }
+      ]
+    },
+    {
       "id": "council.intercom.enabled",
       "group": "council",
       "label": "intercom (discussion)",
@@ -629,6 +660,50 @@
         {
           "module": "scripts/pipeline/lib/analysis/config.mjs",
           "export": "FIX_BOUNCES_DEFAULT"
+        }
+      ]
+    },
+    {
+      "id": "rules",
+      "group": "evidence",
+      "label": "Proven rules",
+      "kind": "config",
+      "config": "rules.enabled",
+      "type": "boolean",
+      "default": false,
+      "help": "On: a ticket whose change touches an approved rule's area has that rule's proofs rebuilt and checked by the rule's kernel before the review (and the story council formalises and tries to prove the rules a request touches). Off: no rule is read.",
+      "doc": "ai-pipeline/proven-rules.md",
+      "checks": [
+        {
+          "json": "scripts/rules/config.json",
+          "path": "rules.enabled"
+        },
+        {
+          "module": "scripts/rules/lib/enabled.mjs",
+          "export": "rulesOn",
+          "call": [
+            {}
+          ],
+          "expect": false
+        }
+      ]
+    },
+    {
+      "id": "maxProofRounds",
+      "group": "loops",
+      "label": "rules.maxProofRounds",
+      "kind": "config",
+      "config": "rules.maxProofRounds",
+      "type": "integer",
+      "min": 1,
+      "max": 50,
+      "default": 5,
+      "help": "Prover rounds before the owner is asked (the ticket waits in Failed). Not a council: the checker decides.",
+      "doc": "ai-pipeline/proven-rules.md#the-proof-stage",
+      "checks": [
+        {
+          "json": "scripts/rules/config.json",
+          "path": "rules.maxProofRounds"
         }
       ]
     },
@@ -1829,9 +1904,12 @@
       "node": "run",
       "when": {
         "not": {
-          "eq": [
+          "in": [
             "entry",
-            "resume"
+            [
+              "resume",
+              "story"
+            ]
           ]
         }
       }
@@ -1844,9 +1922,58 @@
           "resume"
         ]
       }
+    },
+    {
+      "node": "storyWriting",
+      "when": {
+        "eq": [
+          "entry",
+          "story"
+        ]
+      }
     }
   ],
   "nodes": [
+    {
+      "id": "storyWriting",
+      "label": "Story council and owner review",
+      "kind": "agent",
+      "agents": [
+        "stage-orchestrator",
+        "story-writer",
+        "story-verifier"
+      ],
+      "councilStages": [
+        "storyWriting"
+      ],
+      "lane": "Backlog",
+      "layout": {
+        "row": 0,
+        "col": 2
+      },
+      "desc": "factory story write: the ticket is created in Backlog from a rough request; the stage's orchestrator drafts the story or delegates it to the story-writer, the council reviews it (the harness's format check blocks whatever the members score), and with proven rules on each rule it touches is proposed, formalised and tried once by the proof stage. Nobody is asked before the end. At the end one comment asks the owner everything (the story, one item per rule with its read-back and proof result, the questions, the council's result); the card waits in Backlog with needs-human, and board resolve-check applies the answers.",
+      "settings": [
+        "council.storyWriting",
+        "rules"
+      ],
+      "doc": "ai-pipeline/story-writing.md",
+      "decision": "storyWriting"
+    },
+    {
+      "id": "storyRejected",
+      "label": "Story rejected",
+      "kind": "record",
+      "lane": null,
+      "layout": {
+        "row": 0,
+        "col": 3
+      },
+      "end": true,
+      "desc": "The issue is closed as not planned; its proposed rules are recorded as rejected and no formal statement is locked.",
+      "settings": [],
+      "doc": "ai-pipeline/story-writing.md#what-each-answer-does",
+      "spine": false
+    },
     {
       "id": "run",
       "label": "Start the run",
@@ -2100,6 +2227,30 @@
         "council.intercom.enabled"
       ],
       "doc": "ai-pipeline/implement.md#ui-verification"
+    },
+    {
+      "id": "proofs",
+      "label": "Proof stage",
+      "kind": "harness",
+      "agents": [
+        "stage-orchestrator",
+        "rule-prover"
+      ],
+      "lane": "In Progress",
+      "layout": {
+        "row": 10,
+        "col": 0
+      },
+      "decision": "proofs",
+      "when": {
+        "is": "rules"
+      },
+      "desc": "With proven rules on, every approved rule whose area the story's change touches is rebuilt and checked by its kernel (the harness, not a model); a failing proof goes to the stage's orchestrator, which proves it itself or sends it to the rule-prover, round after round. No council sits. With the rules off, or no rule in the area, nothing runs.",
+      "settings": [
+        "rules",
+        "maxProofRounds"
+      ],
+      "doc": "ai-pipeline/proven-rules.md#the-proof-stage"
     },
     {
       "id": "policy",
@@ -3116,6 +3267,31 @@
       "doc": "ai-pipeline/escalations.md#outcomes"
     },
     {
+      "id": "rulesFailed",
+      "label": "Escalation: rule not proved",
+      "kind": "exit",
+      "lane": "Failed",
+      "layout": {
+        "row": 10,
+        "col": 3
+      },
+      "outcome": [
+        "rule-unproved"
+      ],
+      "remains": {
+        "branch": "the story branch, not pushed; the rules escalation note in the worktree",
+        "ticket": "the open goal and the prover's last attempt, with questions; card in Failed",
+        "pr": "none"
+      },
+      "epic": "In an epic the unit gets no PR; dependents are skipped.",
+      "continue": "Answer on the ticket (change the code, change the rule through its owner review, or approve an assumption) and tick Resolved; requeue runs it again.",
+      "desc": "A rule in the story's area was not proved within rules.maxProofRounds: the ticket does not move on, so it does not merge.",
+      "settings": [
+        "maxProofRounds"
+      ],
+      "doc": "ai-pipeline/escalations.md#outcomes"
+    },
+    {
       "id": "reviewFailed",
       "label": "Review escalated",
       "kind": "exit",
@@ -3491,6 +3667,26 @@
   ],
   "decisions": [
     {
+      "id": "storyWriting",
+      "at": "storyWriting",
+      "label": "The owner's answers?",
+      "outcomes": [
+        {
+          "id": "approved",
+          "label": "everything approved: published, rules locked, card to Ready",
+          "default": true
+        },
+        {
+          "id": "changed",
+          "label": "a Change, or a rule rejected"
+        },
+        {
+          "id": "rejected",
+          "label": "the story rejected"
+        }
+      ]
+    },
+    {
       "id": "resume",
       "at": "resume",
       "label": "Where did it stop?",
@@ -3653,6 +3849,28 @@
           "label": "owner question (council)",
           "when": {
             "is": "discussPair"
+          }
+        }
+      ]
+    },
+    {
+      "id": "proofs",
+      "at": "proofs",
+      "label": "Rules in the area proved?",
+      "outcomes": [
+        {
+          "id": "proved",
+          "label": "proved, or no rule in the area",
+          "default": true
+        },
+        {
+          "id": "unproved",
+          "label": "not proved within the rounds",
+          "when": {
+            "eq": [
+              "rules",
+              true
+            ]
           }
         }
       ]
@@ -4365,7 +4583,7 @@
     },
     {
       "from": "verifier",
-      "to": "policy",
+      "to": "proofs",
       "outcome": "approved",
       "label": "merged into the story branch"
     },
@@ -5048,6 +5266,38 @@
       "to": "fvFailed",
       "outcome": "owner",
       "label": "owner question (council)"
+    },
+    {
+      "from": "proofs",
+      "to": "policy",
+      "outcome": "proved"
+    },
+    {
+      "from": "proofs",
+      "to": "rulesFailed",
+      "outcome": "unproved",
+      "loop": {
+        "budget": "maxProofRounds",
+        "text": "after at most {maxProofRounds} prover rounds"
+      }
+    },
+    {
+      "from": "storyWriting",
+      "to": "claim",
+      "outcome": "approved",
+      "lane": "Ready",
+      "label": "card to Ready; implement run claims it"
+    },
+    {
+      "from": "storyWriting",
+      "to": "storyWriting",
+      "outcome": "changed",
+      "label": "the next round (story write <KEY>, or implement requeue), the answers binding"
+    },
+    {
+      "from": "storyWriting",
+      "to": "storyRejected",
+      "outcome": "rejected"
     }
   ],
   "presets": [
@@ -5145,6 +5395,7 @@
         "skipped",
         "epicFailed",
         "implFailed",
+        "rulesFailed",
         "reviewFailed",
         "fvFailed",
         "unitFailed",

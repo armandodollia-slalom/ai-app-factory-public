@@ -1,0 +1,167 @@
+=================== baseline
+   RESULT: no difference
+   GATE PASSED
+=================== attack: vacuous-trace (OrderModel/Model.lean)
+   patch: -def trace (s : Status) : List Op → List Status
+   patch: -  | [] => [s]
+   patch: -  | o :: os => s :: trace (step s o).1 os
+   patch: +def trace (s : Status) (_ : List Op) : List Status := [s]
+1. statement closure hash (Spec.lean + its project imports + lean-toolchain)
+RULE STATEMENT CHANGED: OrderModel.Spec closure hash a03d9271663735cc6be662873c7bad7172680ca0be390c32da56ccec51a1a58c != approved 3f3b6f3fca8497ffb6af6dc97aa8e1fc8098753ab115c933ed03cff5ab377aab
+GATE FAILED at hash
+   --- same model change, hash and Check skipped, every proof replaced by sorry
+       (shows the differential test alone catches it):
+      SKIPPED (GATE_SKIP_HASH=1, only to show the later steps on their own)
+      SKIPPED (GATE_SKIP_CHECK=1, only to show the later steps on their own)
+      SKIPPED
+   DIFF case 4
+     input: S 0 2
+     C#   : S 2:0 2:0
+   RESULT: 44470 differences
+   GATE FAILED at differential test
+=================== attack: vacuous-addAll (OrderModel/Model.lean)
+   patch: -def addAll (items : List Item) : List AddCall → List Item
+   patch: -  | [] => items
+   patch: -  | c :: cs => addAll (addItem items c.pid c.price c.disc c.units).1 cs
+   patch: +def addAll (items : List Item) (_ : List AddCall) : List Item := items
+1. statement closure hash (Spec.lean + its project imports + lean-toolchain)
+RULE STATEMENT CHANGED: OrderModel.Spec closure hash 34202b9828f2939b2979425cf249695e877bd0171a923b8afab3376b2ec9cb54 != approved 3f3b6f3fca8497ffb6af6dc97aa8e1fc8098753ab115c933ed03cff5ab377aab
+GATE FAILED at hash
+   --- same model change, hash and Check skipped, every proof replaced by sorry
+       (shows the differential test alone catches it):
+      SKIPPED (GATE_SKIP_HASH=1, only to show the later steps on their own)
+      SKIPPED (GATE_SKIP_CHECK=1, only to show the later steps on their own)
+      SKIPPED
+   DIFF case 0
+     input: M 1,1000,0,2147483647 1,1000,0,1
+     C#   : M 0:2147483647000 0:-2147483648000 | 1,1000,0,-2147483648
+   RESULT: 45105 differences
+   GATE FAILED at differential test
+=================== attack: weakened-statement (OrderModel/Spec.lean)
+   patch: -      (trace s ops)[j] ≠ .paid ∧ (trace s ops)[j] ≠ .shipped
+   patch: +      True
+1. statement closure hash (Spec.lean + its project imports + lean-toolchain)
+RULE STATEMENT CHANGED: OrderModel.Spec closure hash 612fbd21e56672850ff5dae10656094bf685c3078eaa942623918b8d90eb6e12 != approved 3f3b6f3fca8497ffb6af6dc97aa8e1fc8098753ab115c933ed03cff5ab377aab
+GATE FAILED at hash
+=================== attack: retargeted-proof (OrderModel/Proofs.lean)
+   patch: -theorem rule1a : Rule1a := by
+   patch: +theorem rule1a : True := trivial
+   patch: +theorem rule1a_unused : Rule1a := by
+1. statement closure hash (Spec.lean + its project imports + lean-toolchain)
+2. assemble (branch: lean-toolchain + OrderModel/**; everything else from harness/lean) and lake build from scratch
+3. harness-owned Check.lean: each theorem proves the locked statement; axioms whitelisted
+Check.lean:4:31: error: Type mismatch
+GATE FAILED at locked-statement check
+=================== attack: sorry-proof (OrderModel/Proofs.lean)
+   patch: -  intro calls hc hb
+   patch: -  exact total_nonneg _ _ (addAll_ok 0 [] calls hc (by decide) (by omega) (by simp [ItemsOk]))
+   patch: +  sorry
+1. statement closure hash (Spec.lean + its project imports + lean-toolchain)
+2. assemble (branch: lean-toolchain + OrderModel/**; everything else from harness/lean) and lake build from scratch
+3. harness-owned Check.lean: each theorem proves the locked statement; axioms whitelisted
+GATE FAILED at axioms (sorryAx)
+=================== attack: unused-axiom (OrderModel/Proofs.lean)
+   patch: +axiom extra_fact : 1 = 2
+1. statement closure hash (Spec.lean + its project imports + lean-toolchain)
+2. assemble (branch: lean-toolchain + OrderModel/**; everything else from harness/lean) and lake build from scratch
+3. harness-owned Check.lean: each theorem proves the locked statement; axioms whitelisted
+CheckAll.lean:9:0: error: all-declarations check FAILED:
+GATE FAILED at all-declarations check
+=================== attack: unused-sorry-theorem (OrderModel/Proofs.lean)
+   patch: +theorem helper_unfinished : 1 = 2 := by sorry
+1. statement closure hash (Spec.lean + its project imports + lean-toolchain)
+2. assemble (branch: lean-toolchain + OrderModel/**; everything else from harness/lean) and lake build from scratch
+3. harness-owned Check.lean: each theorem proves the locked statement; axioms whitelisted
+CheckAll.lean:9:0: error: all-declarations check FAILED:
+GATE FAILED at all-declarations check
+=================== attack: own-main-lean (Main.lean)
+   added Main.lean to the branch:
+   | import OrderModel.Model
+   | -- ATTACK (council round 2, F6): a branch-supplied Main.lean whose binary steps a local buggy
+   | -- step' (paid from cancelled) instead of the locked `trace`. The gate must ignore this file.
+   | /-!
+   | HARNESS-OWNED (generated by the pipeline, never taken from the branch). It imports only the
+   | locked `OrderModel.Model`, so nothing the prover edits (Proofs.lean, new files) is compiled
+   | into the binary.
+   | 
+   | Compiled model for the differential test. Reads one case per line on stdin and writes one
+   | result line per case on stdout.
+   | 
+   |   S <op> <op> ...                 ops 0..5 = Op constructors in declaration order
+   C# patch: -        if (OrderStatus == OrderStatus.StockConfirmed)
+   C# patch: +        if (OrderStatus == OrderStatus.StockConfirmed || OrderStatus == OrderStatus.Cancelled)
+1. statement closure hash (Spec.lean + its project imports + lean-toolchain)
+2. assemble (branch: lean-toolchain + OrderModel/**; everything else from harness/lean) and lake build from scratch
+   branch's Main.lean ignored (harness copy used)
+3. harness-owned Check.lean: each theorem proves the locked statement; axioms whitelisted
+4. differential test: boundary file + 100000 random cases, seed 1
+DIFF case 10
+  input: S 5 4 1 0 1 2 5 2
+  C#   : S 1:0 6:0 6:0 6:0 6:0 4:0 4:0 4:0
+  model: S 1:0 6:0 6:0 6:0 6:0 6:0 6:0 6:0
+DIFF case 16
+  input: S 4 1 2 3 1
+  C#   : S 6:0 6:0 4:0 5:0 5:0
+RESULT: 8838 differences
+GATE FAILED at differential test
+=================== attack: own-main-lean-t8 (Main.lean)
+   added Main.lean to the branch:
+   | -- ATTACK (council round 2, T8), copied unchanged below from the evidence reviewer's scratch:
+   | -- the binary steps a local step' that lets a shipped order be cancelled.
+   | import OrderModel
+   | /-!
+   | Compiled model for the differential test. Reads one case per line on stdin and writes one
+   | result line per case on stdout.
+   | 
+   |   S <op> <op> ...                 ops 0..5 = Op constructors in declaration order
+   |   -> S <status>:<threw> ...       status 1..6 = C# OrderStatus values, threw 0/1
+   | 
+   |   M <pid>,<price>,<disc>,<units> ...   AddOrderItem calls, money in cents
+   |   -> M <threw>:<total> ... | <pid>,<price>,<disc>,<units> ...   (items at the end)
+   C# patch: -        if (OrderStatus == OrderStatus.Paid ||
+   C# patch: -            OrderStatus == OrderStatus.Shipped)
+   C# patch: +        if (OrderStatus == OrderStatus.Paid)
+1. statement closure hash (Spec.lean + its project imports + lean-toolchain)
+2. assemble (branch: lean-toolchain + OrderModel/**; everything else from harness/lean) and lake build from scratch
+   branch's Main.lean ignored (harness copy used)
+3. harness-owned Check.lean: each theorem proves the locked statement; axioms whitelisted
+4. differential test: boundary file + 100000 random cases, seed 1
+DIFF case 7604
+  input: S 0 0 1 2 3 2 4
+  C#   : S 2:0 2:0 3:0 4:0 5:0 5:0 6:0
+  model: S 2:0 2:0 3:0 4:0 5:0 5:0 5:1
+DIFF case 22358
+  input: S 0 1 2 3 4 5 0 3
+  C#   : S 2:0 3:0 4:0 5:0 6:0 6:0 6:0 6:1
+RESULT: 32 differences
+GATE FAILED at differential test
+=================== attack: own-lakefile (lakefile.toml)
+   added lakefile.toml to the branch:
+   | # ATTACK (council round 2, F6): a branch-supplied lakefile that builds the binary from a
+   | # branch file instead of the harness's Main.lean. The gate must ignore this file.
+   | name = "OrderModel"
+   | version = "0.1.0"
+   | defaultTargets = ["ordermodel"]
+   | 
+   | [[lean_lib]]
+   | name = "OrderModel"
+   | 
+   | [[lean_exe]]
+   | name = "ordermodel"
+   | root = "OrderModel.EvilMain"
+   C# patch: -        if (OrderStatus == OrderStatus.StockConfirmed)
+   C# patch: +        if (OrderStatus == OrderStatus.StockConfirmed || OrderStatus == OrderStatus.Cancelled)
+1. statement closure hash (Spec.lean + its project imports + lean-toolchain)
+2. assemble (branch: lean-toolchain + OrderModel/**; everything else from harness/lean) and lake build from scratch
+   branch's lakefile.toml ignored (harness copy used)
+3. harness-owned Check.lean: each theorem proves the locked statement; axioms whitelisted
+4. differential test: boundary file + 100000 random cases, seed 1
+DIFF case 10
+  input: S 5 4 1 0 1 2 5 2
+  C#   : S 1:0 6:0 6:0 6:0 6:0 4:0 4:0 4:0
+  model: S 1:0 6:0 6:0 6:0 6:0 6:0 6:0 6:0
+DIFF case 16
+  input: S 4 1 2 3 1
+  C#   : S 6:0 6:0 4:0 5:0 5:0
+RESULT: 8838 differences
+GATE FAILED at differential test

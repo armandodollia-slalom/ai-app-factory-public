@@ -28,3 +28,18 @@ factory-feature-verification:
   script:
     # Stories touched by the merge request have verifier-approved plans and tests (read from the tracker).
     - factory fv check --changed-from "origin/$CI_MERGE_REQUEST_TARGET_BRANCH_NAME"
+
+factory-proven-rules:
+  extends: .factory-mr
+  # The gate's engine is the one the target branch pins: a merge request cannot choose the code that judges it.
+  variables:
+    FACTORY_ENGINE_FROM_BASE: "1"
+  script:
+    # The rule gate: proofs and differential tests of the proven rules the merge request touches. The gate decides
+    # whether anything runs (the base branch's rules and settings included), so the job never skips on the change's files.
+    # The toolchain is the base branch's toolchain.sh, never the change's: no script the change controls runs here.
+    - |
+      toolchain_ref="origin/$CI_MERGE_REQUEST_TARGET_BRANCH_NAME"
+      # factory:base-toolchain
+      gate_base="origin/$CI_MERGE_REQUEST_TARGET_BRANCH_NAME"
+      # factory:rule-gate

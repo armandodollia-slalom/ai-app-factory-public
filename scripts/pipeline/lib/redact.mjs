@@ -121,16 +121,38 @@ function credentialLike(v) {
 }
 
 // ---- known values -------------------------------------------------------------------------------------------
-export const SECRET_ENV_RE = /(?:^|_)(?:TOKEN|SECRET|PASSWORD|PASSWD|API_?KEY|PRIVATE_KEY|ACCESS_KEY|CLIENT_SECRET|CREDENTIALS?|PAT)$/i;
+// A credential's name, one definition (council round 7, R7-CC-1): redaction, the rule gate's refusal to start, `factory
+// rules credentials` and the ticket worker's split of its environment all ask isCredential. A variable is one when its
+// name reads like a credential (a token, secret, password, key, credentials, auth, or a personal access token: `_PAT`),
+// when the config names it as a token source (a `tokenEnv`-style setting, or `${NAME}` in its `host` or `tracker`
+// sections: configSecretNames, registered by the config loader, registerConfigSecrets, or secretEnvNames), or when its
+// value is a URL with a password in it (`DATABASE_URL=postgres://user:password@host/db`), whatever its name.
+const SECRET_ENV_RE = /(TOKEN|SECRET|PASSWORD|PASSWD|KEY|CREDENTIALS?|AUTH)(_|$)|(^|_)PAT$/i;
 const extraNames = new Set();
 export function secretEnvNames(names = []) {
   for (const n of names) if (n) extraNames.add(String(n));
+}
+const URL_PASSWORD = /^[a-z][a-z0-9+.-]*:\/\/[^\s/@:]*:[^\s/@]+@/i;
+export const isCredential = (name, value = '') => SECRET_ENV_RE.test(name) || extraNames.has(name) || URL_PASSWORD.test(String(value));
+// The names of `env`'s credentials.
+export const credentialNames = (env) => Object.entries(env).filter(([k, v]) => isCredential(k, v)).map(([k]) => k);
+// The environment variables the config's `host` and `tracker` sections name as `${NAME}`: the secrets the factory's own
+// commands need beyond the CI system's token (a Jira token, AZURE_DEVOPS_PAT).
+export function configSecretNames(config) {
+  const names = new Set();
+  const walk = (v) => {
+    if (typeof v === 'string') for (const m of v.matchAll(/\$\{(\w+)\}/g)) names.add(m[1]);
+    else if (v && typeof v === 'object') Object.values(v).forEach(walk);
+  };
+  walk(config?.host);
+  walk(config?.tracker);
+  return [...names];
 }
 function envValues(env) {
   const out = [];
   for (const [k, v] of Object.entries(env ?? {})) {
     if (typeof v !== 'string' || v.length < 8 || v.toLowerCase().includes(PLACEHOLDER_MARKER)) continue;
-    if (SECRET_ENV_RE.test(k) || extraNames.has(k)) out.push({ rule: `env:${k}`, value: v });
+    if (isCredential(k, v)) out.push({ rule: `env:${k}`, value: v });
   }
   return out.sort((a, b) => b.value.length - a.value.length);
 }
@@ -295,7 +317,35 @@ export function appendText(file, data, opts) {
   fs.appendFileSync(file, typeof data === 'string' ? redact(data) : data, opts);
 }
 
-// Wraps every write operation of a provider adapter (host, tracker, sink): its arguments pass the gate. `ops` are the
+// ---- approval markers ------------------------------------------------------------------------------------------
+// Machine records the factory reads back from a tracker as authority (council round 3, FU9): the rule gate admits a rule's
+// new version into `rules.lock` on the owner's approval record, `<!-- rules-approved: {...} -->` in a comment on the
+// review's issue (rules/lib/approval.mjs). The factory posts text agents wrote (findings, reviews, PR descriptions) with
+// the same identities, so any of it could carry a record. Every write to a tracker, a code host or a sink passes
+// `neutralize` (guardAdapter), which breaks such a marker; the one record the factory means to post is made by
+// `authoritative`, which only the code that applies an owner's review calls, and is posted as a comment of its own.
+export const APPROVAL_MARK = 'rules-approved';
+
+const MARKER = new RegExp(`<!--(?=\\s*${APPROVAL_MARK})`, 'gi');
+const BRAND = Symbol('an authoritative record');
+
+// `text` with every approval marker broken (`&lt;!--`): it shows as written and is never read as a record.
+const neutralizeText = (text) => text.replace(MARKER, '&lt;!--');
+
+// A record the factory posts on purpose: the whole of a comment, passed through the adapters unchanged.
+export const authoritative = (record) => Object.assign(Object(String(record)), { [BRAND]: true });
+export const isAuthoritative = (value) => Boolean(value?.[BRAND]);
+
+// An adapter argument with every approval marker in its text broken (strings, inside lists and plain objects too).
+export function neutralize(value) {
+  if (typeof value === 'string') return neutralizeText(value);
+  if (Array.isArray(value)) return value.map(neutralize);
+  if (value && typeof value === 'object' && Object.getPrototypeOf(value) === Object.prototype) return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, neutralize(v)]));
+  return value;
+}
+
+// Wraps every write operation of a provider adapter (host, tracker, sink): its arguments pass the gate, and their
+// approval markers break (neutralize). `ops` are the
 // contract's write operation ids (`pr.comment`, `tickets.create`); `all` guards every function (custom adapters).
 export function guardAdapter(adapter, kind, ops, { all = false } = {}) {
   if (!adapter || typeof adapter !== 'object' || adapter.__secretGate) return adapter;
@@ -311,7 +361,8 @@ export function guardAdapter(adapter, kind, ops, { all = false } = {}) {
       if (typeof v === 'function' && (all || wanted.has(id))) {
         const fn = v;
         obj[key] = function guarded(...args) {
-          return fn.apply(this, args.map((a) => gate(a, `${kind} ${id}`)));
+          // An approval marker in any text breaks, but in the one record the factory posts on purpose.
+          return fn.apply(this, args.map((a) => (isAuthoritative(a) ? gate(String(a), `${kind} ${id}`) : neutralize(gate(a, `${kind} ${id}`)))));
         };
       } else if (v && typeof v === 'object' && !Array.isArray(v) && Object.getPrototypeOf(v) === Object.prototype) walk(v, id, depth + 1);
     }
@@ -345,6 +396,7 @@ export function installOutputRedaction(proc = process) {
 const CRED_NAME = /(?:token|secret|password|passwd|api[_-]?key|access[_-]?key|private[_-]?key|client[_-]?secret|credentials?)$/i;
 export function registerConfigSecrets(config, depth = 0) {
   if (!config || typeof config !== 'object' || depth > 6) return;
+  if (depth === 0) secretEnvNames(configSecretNames(config));
   for (const [k, v] of Object.entries(config)) {
     if (typeof v === 'string') {
       if (/(?:tokenEnv|Env|EnvVar)$/.test(k) && /^[A-Z][A-Z0-9_]+$/.test(v)) secretEnvNames([v]);

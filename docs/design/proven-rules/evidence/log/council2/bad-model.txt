@@ -1,0 +1,4 @@
+$ dotnet DiffTest.dll --model csharp/bad-model.sh --cases 10000 --seed 1 --cases-file rule/adapter/boundary-cases.txt
+surface check: ok (7 status ops, 3 item writers, 1 order money op)
+MODEL PROCESS FAILED: exit 17, 10005 result lines for 10004 inputs, 0 with the wrong kind
+exit 3

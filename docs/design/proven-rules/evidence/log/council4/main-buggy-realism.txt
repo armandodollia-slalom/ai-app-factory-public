@@ -1,0 +1,5 @@
+# lean/cheats/MainBuggy.lean compiled in place of the harness Main.lean (what the old gate allowed):
+$ printf "S 0 4 2
+" | <buggy binary>;  <harness binary>
+S 2:0 6:0 4:0
+S 2:0 6:0 6:0

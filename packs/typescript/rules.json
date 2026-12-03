@@ -1,0 +1,109 @@
+{
+  "$comment": "How this pack proves the rules of epic #48 (docs/ai-pipeline/proven-rules.md). No verifier proves TypeScript as written, so the pack uses the Lean model with differential tests: the rule's adapter is the pack's template code/adapter.mjs (fast-check drives the cases) and the rule's code/ops.mjs, run from the gate's work folder with the checkout as its argument; the surface check asks typescript-language-server.",
+  "kernel": "lean",
+  "comments": "typescript",
+  "why": "No existing verifier proves TypeScript source (the search, GEN-29: Dafny compiles Dafny to JavaScript and proves Dafny, not TypeScript; esverify covers an ECMAScript 5 subset and is unmaintained; Liquid TypeScript (RefScript) is a research prototype unmaintained since 2016), so the pack uses the Lean model and the differential tests, as dotnet does.",
+  "adapter": {
+    "$comment": "{adapter}: the trusted copy of the rule's adapter; {root}: the checkout, whose modules the rule's ops.mjs imports; {tooling}: the pack's rule tooling (below), whose node_modules give fast-check.",
+    "run": [
+      "node",
+      "{adapter}/code/adapter.mjs",
+      "{root}",
+      "{tooling}"
+    ]
+  },
+  "imports": {
+    "$comment": "Loads the import check cannot follow in the rule's own adapter files, its area and every file they load (the pack's template aside). `parser`: the TypeScript compiler's syntax tree lists every load (imports, re-exports, `import()` and `require()`), and one whose module is not a string fails; eval, Function and createRequire by any route, and a computed member of a module, are resolved by the TypeScript checker (reflective.mjs, never a pattern).",
+    "parser": "typescript"
+  },
+  "tooling": {
+    "$comment": "The pinned packages the rule gate runs for this pack, installed by CI (`factory rules install-toolchains`) into `home` (`rules.toolchains.typescript` overrides it), outside the checkout: the surface check's TypeScript compiler and language server, and the adapter's fast-check. The gate never loads them from the change's own node_modules.",
+    "home": "~/.factory-rules/typescript",
+    "packages": [
+      "typescript@6.0.3",
+      "typescript-language-server@5.3.0",
+      "fast-check@3.23.2"
+    ]
+  },
+  "ci": {
+    "size": "Lean 4.36.0 toolchain about 3.0 GB (elan); typescript, typescript-language-server and fast-check (about 25 MB) in the pack's tooling folder"
+  },
+  "surface": {
+    "$comment": "`writes` comes from the TypeScript compiler's syntax tree in the pack's rule tooling (typescript-language-server marks every occurrence a read). `reflective`: the surface check's refusals in every source file (reflective.mjs tsRefs), resolved by the checker, never by spelling: `names` the library APIs that write any property of any object, `blanket` the code runners and the library functions that take a member by its name as a string (`Object.getOwnPropertyDescriptor`, `getPrototypeOf`: council round 9, R9-CC-1), resolved like `names`, `members` the members that reach code or the prototype chain, `modules` the code-running modules an import of fails. No receiver's type is judged (the owner's ruling, round 5). `entries`: the reader of a model rule's entry points, the one key that runs the input rule (council round 10, SOL-41; round 11: reflective.mjs entryRules, the private, closure, synchronous and input rules over the state's files, reads by an allow-list; scripts/rules/lib/entries.mjs).",
+    "writes": "typescript",
+    "entries": "typescript",
+    "deny": [],
+    "reflective": {
+      "resolver": "typescript",
+      "names": [
+        "Object.assign",
+        "Object.defineProperty",
+        "Object.defineProperties",
+        "Reflect.*"
+      ],
+      "blanket": [
+        "eval",
+        "Function",
+        "FunctionConstructor",
+        "createRequire",
+        "Object.getOwnPropertyDescriptor",
+        "Object.getOwnPropertyDescriptors",
+        "Object.getPrototypeOf",
+        "Object.setPrototypeOf"
+      ],
+      "members": [
+        "constructor",
+        "prototype",
+        "__proto__",
+        "__defineGetter__",
+        "__defineSetter__",
+        "__lookupGetter__",
+        "__lookupSetter__"
+      ],
+      "modules": [
+        "vm",
+        "module",
+        "worker_threads",
+        "inspector",
+        "child_process"
+      ],
+      "interposers": [
+        "Proxy",
+        "Reflect"
+      ],
+      "globals": [
+        "globalThis",
+        "window",
+        "self",
+        "global",
+        "Object",
+        "Reflect"
+      ],
+      "values": [
+        "Object",
+        "Reflect"
+      ],
+      "loaders": [
+        "require",
+        "module"
+      ],
+      "process": [
+        "dlopen",
+        "binding",
+        "_linkedBinding",
+        "mainModule"
+      ]
+    },
+    "compiled": [
+      "**/*.node",
+      "**/*.wasm"
+    ]
+  },
+  "sandbox": {
+    "keep": [],
+    "env": {
+      "NPM_CONFIG_CACHE": "{dir}/npm"
+    },
+    "readable": []
+  }
+}

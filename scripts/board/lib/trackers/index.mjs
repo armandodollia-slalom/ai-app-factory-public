@@ -22,7 +22,7 @@ import { guardAdapter } from '../../../pipeline/lib/redact.mjs';
 import { operations } from '../../../pipeline/lib/providers/contracts.mjs';
 const TRACKER_WRITE_OPS = operations('tracker').filter((o) => o.mode === 'write').map((o) => o.id);
 import { azureBoardsTracker } from './azure-boards.mjs';
-import { githubTracker, resetGithubMemo } from './github.mjs';
+import { githubRunner, githubTracker, resetGithubMemo } from './github.mjs';
 import { jiraTracker } from './jira.mjs';
 import { gitlabTracker } from './gitlab.mjs';
 import { linearTracker } from './linear.mjs';
@@ -43,15 +43,16 @@ export function trackerType(config) {
   }
 }
 
-// One adapter per config object (and per injected runner: tests pass a fake `gh` or `send`).
+// One adapter per config object (and per injected runner: tests pass a fake `gh` or `send`; and per `env`, the
+// environment the tracker's CLI runs with, whose credentials it acts as: a bot's token).
 const cache = new WeakMap();
 export function trackerFor(config, opts = {}) {
-  const runner = opts.gh ?? opts.send ?? null;
+  const runner = opts.gh ?? opts.send ?? opts.env ?? null;
   let byRunner = cache.get(config);
   if (!byRunner) cache.set(config, (byRunner = new Map()));
   if (byRunner.has(runner)) return byRunner.get(runner);
   const type = trackerType(config);
-  const tracker = type === 'jira' ? jiraTracker(config, opts) : type === 'azure-boards' ? azureBoardsTracker(config, opts) : type === 'gitlab' ? gitlabTracker(config, opts) : type === 'linear' ? linearTracker(config, opts) : type === 'custom' ? createCustomAdapter('tracker', { ...(config.tracker ?? {}), root: config.root }, opts) : githubTracker(config, opts);
+  const tracker = type === 'jira' ? jiraTracker(config, opts) : type === 'azure-boards' ? azureBoardsTracker(config, opts) : type === 'gitlab' ? gitlabTracker(config, opts) : type === 'linear' ? linearTracker(config, opts) : type === 'custom' ? createCustomAdapter('tracker', { root: config.root, ...(config.tracker ?? {}) }, opts) : githubTracker(config, { gh: githubRunner(opts) });
   withRefusalFallback(tracker);
   // Ticket text, comments and evidence pass the secret gate (redact.mjs): every adapter, built in or custom.
   guardAdapter(tracker, 'tracker', TRACKER_WRITE_OPS);

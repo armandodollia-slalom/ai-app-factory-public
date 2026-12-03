@@ -1,0 +1,57 @@
+{
+  "$comment": "How this pack proves the rules of epic #48 (docs/ai-pipeline/proven-rules.md, a native pack): Gobra proves the shipped Go code itself, with no differential test.",
+  "kernel": "gobra",
+  "comments": "c",
+  "why": "Gobra v26.09 (Viper), run by the factory's gate: it verifies the shipped Go function and catches a code bug, a dropped postcondition and a vacuous lemma through the rule's locked check.go; it accepts assume, inhale and trusted with exit 0, which the gate's cheat scan refuses; a changed statement or check fails at the hash (GEN-29 trial, approach.md).",
+  "ci": {
+    "size": "the Gobra Docker image, 794 MB (linux/amd64)"
+  },
+  "surface": {
+    "writes": "highlight",
+    "deny": [],
+    "reflective": {
+      "resolver": "go",
+      "names": [
+        "reflect",
+        "unsafe"
+      ]
+    },
+    "conditional": {
+      "$comment": "Build constraints in every Go file of the app while a rule exists (council round 13, R13-5: a writer behind `//go:build debug` or in `admin_windows.go` was invisible to gopls): a //go:build or // +build line, and a GOOS or GOARCH file-name suffix, fail. `raw`: the directive is a comment, so the text is read as written; `skip`: test files, which never ship (an integration-test tag is ordinary).",
+      "what": "a build constraint (//go:build, // +build, a GOOS or GOARCH file-name suffix: another build compiles a file gopls never read; while a rule exists the app has none)",
+      "raw": true,
+      "skip": "_test\\.go$",
+      "patterns": [
+        "(?<=^|\\n)[ \\t]*//(?:go:build|[ \\t]*\\+build)\\b"
+      ],
+      "names": [
+        "_(?:aix|android|darwin|dragonfly|freebsd|hurd|illumos|ios|js|linux|nacl|netbsd|openbsd|plan9|solaris|wasip1|windows|zos)\\.go$",
+        "_(?:386|amd64|amd64p32|arm|armbe|arm64|arm64be|loong64|mips|mipsle|mips64|mips64le|mips64p32|mips64p32le|ppc|ppc64|ppc64le|riscv|riscv64|s390|s390x|sparc|sparc64|wasm)\\.go$"
+      ]
+    },
+    "compiled": [
+      "**/*.o",
+      "**/*.a",
+      "**/*.syso",
+      "**/*.so"
+    ]
+  },
+  "sandbox": {
+    "keep": [
+      "GOROOT",
+      "GOPATH",
+      "GOMODCACHE"
+    ],
+    "env": {
+      "GOCACHE": "{dir}/go-build",
+      "GOPLSCACHE": "{dir}/gopls",
+      "GOTOOLCHAIN": "local",
+      "GOPROXY": "off",
+      "GOFLAGS": "-mod=readonly",
+      "GOPATH": "{home}/go"
+    },
+    "readable": [
+      "go"
+    ]
+  }
+}

@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { INSTALL_ROOT } from './config.mjs';
+import { refuseRealAgentInTests } from './agent-test-guard.mjs';
 import { enforceProtected, protectedSnapshot } from './factory-guard.mjs';
 import { providerOutage, recordOutage } from './outage.mjs';
 import { parseClaudeJson, parseCodexJsonl, parseCopilotUsage, parseUsageFile, readUsageFile, recordUsage, summarizeUsage } from './usage.mjs';
@@ -487,6 +488,8 @@ export function runAgent(config, { name, task, mode = 'read', entry = null, noSu
   const prepared = prepare(config, { name, task, mode, entry, noSubagents, cwd, promptFile: process.platform === 'win32' && !config.agent.cmd ? null : false, effort, intercom, cleanCode });
   const useShell = process.platform === 'win32' && !config.agent.cmd && prepared.invocation.cli !== 'custom';
   const { invocation, usageFile, entryEnv } = prepared;
+  const env = childEnv({ ...entryEnv, ...(invocation.env ?? {}), PIPELINE_AGENT_NAME: name, PIPELINE_AGENT_WORK: work ?? name, PIPELINE_AGENT_MODE: mode, PIPELINE_USAGE_FILE: usageFile, ...extraEnv, ...intercomEnv(intercom) });
+  refuseRealAgentInTests(invocation, env, name);
   const guard = protectedSnapshot(config, cwd, work ?? name);
   const started = Date.now();
   const sup = useShell ? null : supervise(config, invocation, { cwd, timeoutSec });
@@ -495,7 +498,7 @@ export function runAgent(config, { name, task, mode = 'read', entry = null, noSu
     input: invocation.input,
     timeoutSec: sup?.timeoutSec ?? timeoutSec,
     shell: useShell,
-    env: childEnv({ ...entryEnv, ...(invocation.env ?? {}), PIPELINE_AGENT_NAME: name, PIPELINE_AGENT_WORK: work ?? name, PIPELINE_AGENT_MODE: mode, PIPELINE_USAGE_FILE: usageFile, ...extraEnv, ...intercomEnv(intercom) }),
+    env,
   });
   return finalize(config, prepared, { name, mode, usage, cwd }, result, started, guard);
 }
@@ -506,13 +509,15 @@ export function runAgent(config, { name, task, mode = 'read', entry = null, noSu
 export function runAgentAsync(config, { name, task, mode = 'read', entry = null, noSubagents = false, cwd = config.root, timeoutSec = 900, extraEnv = {}, promptFile = null, signal, usage = {}, effort = null, intercom = null, work = null, cleanCode }) {
   usage = withMember(usage, extraEnv);
   let prepared;
+  let env;
   try {
     prepared = prepare(config, { name, task, mode, entry, noSubagents, cwd, promptFile, effort, intercom, cleanCode });
+    env = childEnv({ ...prepared.entryEnv, ...(prepared.invocation.env ?? {}), PIPELINE_AGENT_NAME: name, PIPELINE_AGENT_WORK: work ?? name, PIPELINE_AGENT_MODE: mode, PIPELINE_USAGE_FILE: prepared.usageFile, ...extraEnv, ...intercomEnv(intercom) });
+    refuseRealAgentInTests(prepared.invocation, env, name);
   } catch (error) {
     return Promise.reject(error);
   }
-  const { invocation, usageFile, entryEnv } = prepared;
-  const env = childEnv({ ...entryEnv, ...(invocation.env ?? {}), PIPELINE_AGENT_NAME: name, PIPELINE_AGENT_WORK: work ?? name, PIPELINE_AGENT_MODE: mode, PIPELINE_USAGE_FILE: usageFile, ...extraEnv, ...intercomEnv(intercom) });
+  const { invocation } = prepared;
   // On Windows, npm-installed CLIs are .cmd shims that only start through a shell.
   const useShell = process.platform === 'win32' && !config.agent.cmd && invocation.cli !== 'custom';
   const guard = protectedSnapshot(config, cwd, work ?? name);

@@ -1,0 +1,1 @@
+{ "sequences": [{ "weight": 1, "length": [0, 6], "ops": [{ "op": "pay" }, { "op": "cancel" }] }] }

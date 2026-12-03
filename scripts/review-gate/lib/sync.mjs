@@ -312,23 +312,30 @@ export function syncGate(config, deps) {
       (e) => log(`${p.url}: not evaluated: ${e.message.split('\n')[0]}`),
     );
   }
-  // A reopened ticket whose PR is open but no longer labeled (a person removed it) is gated again too.
-  for (const url of regate_) {
+  out.regated.push(...regateUnlabeled(config, gh, regate_, deps));
+  // 3. Closed gated PRs: one pr-review record each, for the retro; reverts of merged ones.
+  safe(() => Object.assign(out, recordClosedPrs(config, gh, deps)), null, (e) => log(`pr-review records: ${e.message.split('\n')[0]}`));
+  return out;
+}
+
+// A reopened ticket whose PR is open but no longer labeled (a person removed it) is gated again too; returns the PRs
+// gated again.
+function regateUnlabeled(config, gh, urls, { cwd, log = () => {} }) {
+  const done = [];
+  for (const url of urls) {
     safe(
       () => {
         const prior = readPrState(prHost(config, gh), config.board.repo, url);
         if (!prior) return;
         disableAutoMerge(prHost(config, gh), config.board.repo, url);
-        regate(config, gh, url, { prior, cwd: deps.cwd ?? config.root, log });
-        out.regated.push(url);
+        regate(config, gh, url, { prior, cwd: cwd ?? config.root, log });
+        done.push(url);
       },
       null,
       (e) => log(`${url}: not evaluated: ${e.message.split('\n')[0]}`),
     );
   }
-  // 3. Closed gated PRs: one pr-review record each, for the retro; reverts of merged ones.
-  safe(() => Object.assign(out, recordClosedPrs(config, gh, deps)), null, (e) => log(`pr-review records: ${e.message.split('\n')[0]}`));
-  return out;
+  return done;
 }
 
 // Writes a `pr-review` record for every recently closed gated PR not recorded yet, and a `revert`

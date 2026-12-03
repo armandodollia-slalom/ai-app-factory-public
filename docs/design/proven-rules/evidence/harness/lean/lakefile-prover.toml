@@ -1,0 +1,9 @@
+# The prover build: the branch's OrderModel/** (locked Model.lean and Spec.lean, the prover's
+# Proofs.lean and any files it imports) under the harness library root. Only .olean files come
+# out of it; the gate never runs a program built here.
+name = "OrderModel"
+version = "0.1.0"
+defaultTargets = ["OrderModel"]
+
+[[lean_lib]]
+name = "OrderModel"

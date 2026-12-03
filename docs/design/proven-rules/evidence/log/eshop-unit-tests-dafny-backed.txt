@@ -1,0 +1,19 @@
+MSTest v4.0.2 (UTC 11/11/2025) [osx-arm64 - .NET 10.0.10]
+failed Draft_order_SetAwaitingValidationStatus_keeps_status_0 (8ms)
+  Test method NewDraftGlueTest.Draft_order_SetAwaitingValidationStatus_keeps_status_0 threw exception:
+  System.NullReferenceException: Object reference not set to an instance of an object.
+    at eShop.Ordering.Domain.AggregatesModel.OrderAggregate.Order.FromDafny(_IStatus s) in <spike>/build/dt/dafny/dom/AggregatesModel/OrderAggregate/Order.cs:109
+    at eShop.Ordering.Domain.AggregatesModel.OrderAggregate.Order.Apply(_IOp op, OrderStatus target, Boolean effectsWhenUnchanged) in <spike>/build/dt/dafny/dom/AggregatesModel/OrderAggregate/Order.cs:119
+    at eShop.Ordering.Domain.AggregatesModel.OrderAggregate.Order.SetAwaitingValidationStatus() in <spike>/build/dt/dafny/dom/AggregatesModel/OrderAggregate/Order.cs:127
+    at NewDraftGlueTest.Draft_order_SetAwaitingValidationStatus_keeps_status_0() in <spike>/csharp/DomainTests/NewDraftGlueTest.cs:13
+    at System.Reflection.MethodBaseInvoker.InterpretedInvoke_Method(Object obj, IntPtr* args)
+    at System.Reflection.MethodBaseInvoker.InvokeWithNoArgs(Object obj, BindingFlags invokeAttr)
+    
+
+Test run summary: Failed! - <spike>/build/dt/dafny/bin/DomainTests.dll (net10.0|arm64)
+  total: 10
+  failed: 1
+  succeeded: 9
+  skipped: 0
+  duration: 91ms
+exit 2

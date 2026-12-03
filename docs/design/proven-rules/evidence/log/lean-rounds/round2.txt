@@ -1,0 +1,4 @@
+✔ [6/10] Built OrderModel.Proofs (639ms)
+✔ [8/10] Built OrderModel (508ms)
+Build completed successfully (10 jobs).
+lake build OrderModel  0.43s user 0.48s system 70% cpu 1.301 total

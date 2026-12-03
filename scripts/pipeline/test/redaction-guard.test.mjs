@@ -18,6 +18,7 @@ const ALLOWED = {
   'pipeline/lib/analysis/fetch.mjs': [3, 'downloaded rule archives and their metadata'],
   'pipeline/lib/analysis/scanners/index.mjs': [1, 'a scanner poll cursor (a timestamp)'],
   'pipeline/lib/analysis/install.mjs': [1, 'a tool cache stamp'],
+  'rules/lib/content.mjs': [1, 'a toolchain\'s content record (its files\' paths, sizes and SHA-256), byte-exact: redaction must not alter it'],
   'pipeline/lib/analysis/decide.mjs': [1, 'the values file handed to the scanner (mode 600, a temp file, never committed or posted)'],
   'pipeline/lib/providers/docs.mjs': [1, 'generated provider docs from the contract data'],
   'pipeline/lib/experiment.mjs': [1, 'copies repository files into an experiment arm worktree'],

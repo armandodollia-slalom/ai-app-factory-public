@@ -40,6 +40,13 @@ const originMatches = (root, repo, runner = exec) => {
 // What GitHub Issues and Projects can do for the harness (providers/contracts.mjs CAPABILITIES.tracker).
 export const CAPABILITIES = { boardLanes: true, customFields: true, parentChild: true, attachments: 'partial', commentEdit: true, bodyHistory: true, archive: true, labels: true, assignees: true };
 
+// Closing an issue with a reason (`not planned`), when one is given.
+const closeReason = (reason) => (reason ? ['--reason', reason] : []);
+
+// The gh runner a tracker uses (trackerFor): the injected one, else the gh CLI, with `env` (another identity's token)
+// when given.
+export const githubRunner = ({ gh = null, env = null }) => gh ?? (env ? (args, opts = {}) => defaultGh(args, { ...opts, env }) : defaultGh);
+
 export function githubTracker(config, { gh = defaultGh } = {}) {
   const board = () => config.board ?? {};
   const boardRepo = () => board().repo ?? config.tickets?.repo;
@@ -214,8 +221,8 @@ export function githubTracker(config, { gh = defaultGh } = {}) {
     return { ...normalise({ id: number, title, body, labels, url, parent }), boardError };
   }
 
-  // { title, body, labels: [..] | { add, remove }, state: open|closed, assignees: [..] | { add, remove } }
-  function update(id, { title, body, labels, state, assignees, fields } = {}) {
+  // { title, body, labels: [..] | { add, remove }, state: open|closed, stateReason (closing: `not planned`), assignees: [..] | { add, remove } }
+  function update(id, { title, body, labels, state, stateReason, assignees, fields } = {}) {
     const n = String(id);
     const edits = [];
     if (body != null) edits.push('--body-file', '-');
@@ -231,7 +238,7 @@ export function githubTracker(config, { gh = defaultGh } = {}) {
       if (assignees.remove?.length) edits.push('--remove-assignee', assignees.remove.join(','));
     }
     if (edits.length) ok(['issue', 'edit', n, '-R', ticketsRepo(), ...edits], body != null ? { input: body } : undefined);
-    if (state === 'closed') ok(['issue', 'close', n, '-R', ticketsRepo()]);
+    if (state === 'closed') ok(['issue', 'close', n, '-R', ticketsRepo(), ...closeReason(stateReason)]);
     if (state === 'open') ok(['issue', 'reopen', n, '-R', ticketsRepo()]);
     if (fields) setFields(id, fields);
   }

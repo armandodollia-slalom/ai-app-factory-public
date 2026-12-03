@@ -1,0 +1,134 @@
+== paid-from-cancelled (expected: diff)
+   patch: -        if (OrderStatus == OrderStatus.StockConfirmed)
+   patch: +        if (OrderStatus == OrderStatus.StockConfirmed || OrderStatus == OrderStatus.Cancelled)
+   DIFF case 6
+     input: S 5 4 1 0 1 2 5 2
+     C#   : S 1:0 6:0 6:0 6:0 6:0 4:0 4:0 4:0
+     model: S 1:0 6:0 6:0 6:0 6:0 6:0 6:0 6:0
+   DIFF case 12
+   RESULT: 8838 differences
+   exit 1: CAUGHT
+== cancel-after-paid (expected: diff)
+   patch: -        if (OrderStatus == OrderStatus.Paid ||
+   patch: -            OrderStatus == OrderStatus.Shipped)
+   patch: +        if (OrderStatus == OrderStatus.Shipped)
+   DIFF case 60
+     input: S 0 1 1 3 3 0 2 4
+     C#   : S 2:0 3:0 3:0 3:1 3:1 3:0 4:0 6:0
+     model: S 2:0 3:0 3:0 3:1 3:1 3:0 4:0 4:1
+   DIFF case 164
+   RESULT: 189 differences
+   exit 1: CAUGHT
+== cancel-after-shipped (expected: diff)
+   patch: -        if (OrderStatus == OrderStatus.Paid ||
+   patch: -            OrderStatus == OrderStatus.Shipped)
+   patch: +        if (OrderStatus == OrderStatus.Paid)
+   DIFF case 7600
+     input: S 0 0 1 2 3 2 4
+     C#   : S 2:0 2:0 3:0 4:0 5:0 5:0 6:0
+     model: S 2:0 2:0 3:0 4:0 5:0 5:0 5:1
+   DIFF case 22354
+   RESULT: 32 differences
+   exit 1: CAUGHT
+== ship-from-stockconfirmed (expected: diff)
+   patch: -        if (OrderStatus != OrderStatus.Paid)
+   patch: +        if (OrderStatus != OrderStatus.Paid && OrderStatus != OrderStatus.StockConfirmed)
+   DIFF case 60
+     input: S 0 1 1 3 3 0 2 4
+     C#   : S 2:0 3:0 3:0 5:0 5:1 5:0 5:0 5:1
+     model: S 2:0 3:0 3:0 3:1 3:1 3:0 4:0 4:1
+   DIFF case 338
+   RESULT: 812 differences
+   exit 1: CAUGHT
+== total-minus-discount (expected: diff)
+   patch: -    public decimal GetTotal() => _orderItems.Sum(o => o.Units * o.UnitPrice);
+   patch: +    public decimal GetTotal() => _orderItems.Sum(o => o.Units * o.UnitPrice - o.Discount);
+   DIFF case 1
+     input: M 2,3541,303,3 1,3201,2047,3 1,7043,2850,-1 1,7980,0,4 1,8865,0,4
+     C#   : M 0:10320 0:17876 1:17073 0:29877 0:42681 | 2,3541,303,3 1,3201,2850,11
+     model: M 0:10623 0:20226 1:20226 0:33030 0:45834 | 2,3541,303,3 1,3201,2850,11
+   DIFF case 9
+   RESULT: 33835 differences
+   exit 1: CAUGHT
+== negative-units-allowed (expected: diff)
+   patch: -        if (units < 0)
+   patch: +        if (units < -100)
+   DIFF case 1
+     input: M 2,3541,303,3 1,3201,2047,3 1,7043,2850,-1 1,7980,0,4 1,8865,0,4
+     C#   : M 0:10623 0:20226 0:17025 0:29829 0:42633 | 2,3541,303,3 1,3201,2850,10
+     model: M 0:10623 0:20226 1:20226 0:33030 0:45834 | 2,3541,303,3 1,3201,2850,11
+   DIFF case 9
+   RESULT: 6460 differences
+   exit 1: CAUGHT
+== paid-overload (expected: surface)
+   patch: +    public void SetPaidStatus(bool force) { if (force) OrderStatus = OrderStatus.Paid; }
+   patch: +
+   SURFACE CHECK FAILED (public methods that change modelled state but are not in the model):
+     Order.SetPaidStatus(System.Boolean) reaches Order.{set_OrderStatus}
+   exit 2: CAUGHT
+== same-short-signature-overload (expected: surface)
+   patch: +    public void SetCancelledStatusWhenStockIsRejected(IEnumerable<string> names) { OrderStatus = OrderStatus.Cancelled; }
+   patch: +
+   SURFACE CHECK FAILED (public methods that change modelled state but are not in the model):
+     Order.SetCancelledStatusWhenStockIsRejected(System.Collections.Generic.IEnumerable`1[System.String]) reaches Order.{set_OrderStatus}
+   exit 2: CAUGHT
+== lambda-status-writer (expected: surface)
+   patch: +    public void Touch() { Action a = () => OrderStatus = OrderStatus.Paid; a(); }
+   patch: +
+   SURFACE CHECK FAILED (public methods that change modelled state but are not in the model):
+     Order.Touch() reaches Order.{set_OrderStatus}
+     Order.Touch() creates a delegate to a writer of Order.{set_OrderStatus}
+   exit 2: CAUGHT
+== order-refund-line (expected: surface)
+   patch: +    public void AddRefundLine(int productId, decimal amount) { _orderItems.Add(new OrderItem(productId, "refund", -amount, 0, "", 1)); }
+   patch: +
+   SURFACE CHECK FAILED (public methods that change modelled state but are not in the model):
+     Order.AddRefundLine(System.Int32,System.Decimal) reaches OrderItem.{.ctor, SetNewDiscount, AddUnits}
+   exit 2: CAUGHT
+== order-apply-loyalty (expected: surface)
+   patch: +    public void ApplyLoyalty(decimal discount) { foreach (var i in _orderItems) i.SetNewDiscount(discount); }
+   patch: +
+   SURFACE CHECK FAILED (public methods that change modelled state but are not in the model):
+     Order.ApplyLoyalty(System.Decimal) reaches OrderItem.{.ctor, SetNewDiscount, AddUnits}
+   exit 2: CAUGHT
+== async-status-writer (expected: surface)
+   patch: +    public async Task ReopenAsync() { OrderStatus = OrderStatus.Submitted; await Task.CompletedTask; }
+   patch: +
+   SURFACE CHECK FAILED (public methods that change modelled state but are not in the model):
+     Order.ReopenAsync() reaches Order.{set_OrderStatus}
+   exit 2: CAUGHT
+== iterator-status-writer (expected: surface)
+   patch: +    public IEnumerable<int> Reopen() { OrderStatus = OrderStatus.Submitted; yield break; }
+   patch: +
+   SURFACE CHECK FAILED (public methods that change modelled state but are not in the model):
+     Order.Reopen() reaches Order.{set_OrderStatus}
+   exit 2: CAUGHT
+== nested-public-writer (expected: surface)
+   patch: +    public static class Admin { public static void Reopen(Order o) { o.OrderStatus = OrderStatus.Submitted; } }
+   patch: +
+   SURFACE CHECK FAILED (public methods that change modelled state but are not in the model):
+     Order.Admin.Reopen(eShop.Ordering.Domain.AggregatesModel.OrderAggregate.Order) reaches Order.{set_OrderStatus}
+   exit 2: CAUGHT
+== public-ctor-escaped-delegate (expected: surface)
+   patch: +        Reopen = () => OrderStatus = OrderStatus.Submitted;
+   patch: +    public Action Reopen { get; private set; }
+   patch: +
+   SURFACE CHECK FAILED (public methods that change modelled state but are not in the model):
+     Order..ctor(System.String,System.String,eShop.Ordering.Domain.AggregatesModel.OrderAggregate.Address,System.Int32,System.String,System.String,System.String,System.DateTime,System.Nullable`1[System.Int32],System.Nullable`1[System.Int32]) creates a delegate to a writer of Order.{set_OrderStatus}
+   exit 2: CAUGHT
+== ctor-escaped-delegate (expected: surface)
+   patch: +        Reopen = () => OrderStatus = OrderStatus.Submitted;
+   patch: +    public Action Reopen { get; private set; }
+   patch: +
+   SURFACE CHECK FAILED (public methods that change modelled state but are not in the model):
+     Order.NewDraft() reaches Order.{set_OrderStatus}
+     Order..ctor() creates a delegate to a writer of Order.{set_OrderStatus}
+   exit 2: CAUGHT
+== new-status-writer (expected: surface)
+   patch: +    public void Reopen() { OrderStatus = OrderStatus.Submitted; }
+   patch: +
+   SURFACE CHECK FAILED (public methods that change modelled state but are not in the model):
+     Order.Reopen() reaches Order.{set_OrderStatus}
+   exit 2: CAUGHT
+planted bugs: 17, caught as expected: 17, survived: 0, wrong result: 0, infrastructure failures: 0
+exit 0

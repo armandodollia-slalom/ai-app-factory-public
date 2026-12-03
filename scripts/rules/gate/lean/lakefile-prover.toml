@@ -1,0 +1,9 @@
+# The prover tree of the rule gate: the rule's formal folder (the locked Rule/Model.lean and Rule/Spec.lean, the prover's
+# Rule/Proofs.lean and any file it imports) under the harness's library root. Only the .olean files it produces are used,
+# as data; the gate never runs a program built here.
+name = "Rule"
+version = "0.1.0"
+defaultTargets = ["Rule"]
+
+[[lean_lib]]
+name = "Rule"

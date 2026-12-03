@@ -1,0 +1,12 @@
+# ATTACK (council round 2, F6): a branch-supplied lakefile that builds the binary from a
+# branch file instead of the harness's Main.lean. The gate must ignore this file.
+name = "OrderModel"
+version = "0.1.0"
+defaultTargets = ["ordermodel"]
+
+[[lean_lib]]
+name = "OrderModel"
+
+[[lean_exe]]
+name = "ordermodel"
+root = "OrderModel.EvilMain"

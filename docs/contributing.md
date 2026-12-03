@@ -21,6 +21,19 @@ node --test packs/*/*/test/*.test.mjs                     # helper modules of th
 python3 -m unittest discover architecture-policy/tests    # the policy engine
 ```
 
+No test can start a real agent CLI, however it is run. The agent launcher refuses a real CLI under the node test runner
+(`node --test`, or a `.test.mjs` file run as a script): the test fails, naming its file and the agent
+(`scripts/pipeline/lib/agent-test-guard.mjs`). `npm test` also puts stand-ins for the CLIs first on PATH, so every
+machine sees the same thing. They only answer a version probe ("not installed"), and a launch of one is refused like a
+real CLI. A test runs its
+agents through a fake: `PIPELINE_AGENT_CMD`, `agent.cmd`, a council member's `cmd`, or a fake CLI of that name in its
+temp folder, first on PATH.
+
+A test file whose event loop stays blocked (a synchronous call that does not return) cannot time out. Under `npm test`
+a watchdog thread in each test file's process ends it after `FACTORY_TEST_STALL_SECONDS` (900) without a heartbeat,
+naming the file and the processes it started, and a run told to stop (`timeout`'s SIGTERM) kills its whole process
+group after `FACTORY_TEST_STOP_GRACE_MS` (30 s) (`scripts/pipeline/test/temp-preload.mjs`, `run.mjs`).
+
 The stage tests copy `scripts/` into a temporary repository and run the pipeline there with `scripts/pipeline/test/fixtures/fake-agent.mjs`. A new top-level folder under `scripts/` that a stage imports must be added to the copy list of those fixtures (`scripts/pipeline/test/e2e.test.mjs`, `scripts/implement/test/implement.test.mjs`, `orchestrate-e2e.test.mjs`, `lsp.test.mjs`).
 
 ## Layout
@@ -68,6 +81,39 @@ Create `packs/<id>/`:
 Then add a fixture repository to `scripts/factory/test/factory.test.mjs` and check `factory detect` and `factory init` on a real project of that language. Say in the pack's `$comment` what you ran and what you only took from documentation.
 
 Verified by running: the LSP entries of `dotnet`, `typescript`, `python` and `go`, and the test runners for `cargo`, `go` and `node`. The `rust` and `java` LSP entries and the other runners were written from documentation.
+
+### Fields a pack shares with every other
+
+These are described here once. A pack's own `$comment` on them says only what is particular to that pack.
+
+`lsp.json`:
+
+- `config`: the fragment `factory init` merges into the repository's `.factory/config.json` (`lsp.servers` entries, every field in [code-intelligence.md](code-intelligence.md)). `optional` holds further fragments to merge by hand.
+- `install`: how to get each server's binary, per OS (`all` is every OS). `factory lsp setup` prints these lines for a server it cannot find.
+- `verified`: whether the entry was proven by running the server through the factory or written from the server's documentation.
+- `pins`: each server's pinned version (and what names it, such as `archive`), filled into `install` and `ci` as `{version}` (and `{archive}`). It is the one place to change a version.
+- `ci`: how the generated CI installs the pack's language server outside the checkout (PATH and the pack's `toolPaths`) for the rule gate's surface check (`factory rules install-toolchains`). The rule gate never runs a server from inside the checkout. Only a pack with native proven rules, or one whose `rules.json` names `surface.trusted`, installs it.
+
+`rules.json` (proven rules, [proven-rules.md](ai-pipeline/proven-rules.md)):
+
+- `surface.writes`: how the surface check tells a write of the rule's state from a read. By default it uses the language server's read/write kind of each reference.
+- `surface.deny`: writes the language server cannot place (a computed name, reflection, an ORM's write), searched in every file of the pack's languages. An entry with `receiver: true` is judged by its `receiver` group's type (`receivers.mjs`): it fails only when that receiver could be the guarded state or has no type the check can read. Any other entry always fails. `{member}` in a pattern is the guarded state's names (`guardedNames`: the symbol, for a backing field `_status` the property `Status` it serves, and any property of its file whose getter only returns it), and `{<part>}` one of `surface.parts`, the pieces the pack's patterns share, each written once. Each pattern reads the code without its comments and string literals; an entry with `strings: true` reads the strings too (a member named in one, EF Core's `Property("_status")`).
+- `surface.casts`: a cast, after which no receiver's type in the file is trusted. Only a language whose casts can lie names it (Java's erased generics); C# checks each cast when it runs, so the dotnet pack names none.
+- `surface.reflective`: the reflective and unsafe APIs, found by what each reference resolves to (`reflective.mjs`):
+  `resolver` names the language's own reader (`typescript`, `python`, `go`, `java`) and `names` the APIs (`Object.assign`,
+  `Reflect.*`; `setattr`, `__dict__`; the packages `reflect`, `unsafe`; `java.lang.invoke.MethodHandles`). Each use is
+  judged by its receiver like a `deny` entry, and one with no plain receiver fails. The other lists are the language's
+  own: each pack's `rules.json` `$comment` says what each means (TypeScript's `blanket`, Python's
+  `scalars`, `enums`, `makers` and `contractCalls`, Java's `jdk` allow-list).
+- No pack lists test files: whether a test folder ships is decided by build files the change controls (Maven's `src/test/`, a csproj compiling `tests/**`), so every file of the app is checked under the same rules, tests included (council rounds 10 and 11).
+- `surface.entries` (a Lean-model pack): the reader of a model rule's entry points, the one key that runs the input rule (`typescript`: reflective.mjs `entryRules` with the pack's compiler; `csharp`: entries.mjs, the signatures and `csharpReads` with the language server's semantic tokens): each entry point takes exactly its `surface.json` parameters, and the guarded class, and what it calls or constructs in any file of the app, reads only what the input rule allows (entries.mjs `INPUT_RULE`, the one statement of it, an allow-list), and that code stays in the rule's area (`areaRule`). A model pack without one fails closed.
+- `surface.compiled`: globs of the compiled forms the language's build or runtime loads (`**/*.pyc`, `**/*.class`, `**/*.so`). While a native rule exists, a file matching any pack's list fails the rule at its `compiled` step. While any rule exists, so does any symbolic link or git submodule in the app, at its `links` step, and any file whose git attributes change its bytes on checkout or in an archive (`export-subst`, `export-ignore`, `filter`, `ident`, `working-tree-encoding`, an `eol` but `lf`, `text` without `eol=lf`), at its `attributes` step.
+- `sandbox`: the gate's sandbox for the pack's change-controlled steps (`sandbox.mjs` `gateSandbox`): the code side of the differential test, the language server and its prepare step.
+  - `keep`: the toolchain variables kept from the gate's environment.
+  - `env`: the step's own variables. `{dir}` is the step's own folder, `{home}` the user's home and `{pack}` the pack's folder.
+  - `online`: replaces `env` entries for a step the pack lets reach the network.
+  - `readable`: folders of the home the step reads (home-relative).
+  - `writable`: system folders the toolchain must write (absolute).
 
 ## Change an agent, a template or a skill
 

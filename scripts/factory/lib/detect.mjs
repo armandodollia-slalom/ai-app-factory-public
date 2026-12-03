@@ -23,16 +23,25 @@ export function loadPacks(installRoot) {
       const f = path.join(dir, id, name);
       return fs.existsSync(f) ? JSON.parse(fs.readFileSync(f, 'utf8')) : null;
     };
-    return [{ ...JSON.parse(fs.readFileSync(file, 'utf8')), dir: path.join(dir, id), lsp: part('lsp.json'), tests: part('tests.json'), commands: part('commands.json'), stack: part('stack.json') }];
+    return [{ ...JSON.parse(fs.readFileSync(file, 'utf8')), dir: path.join(dir, id), lsp: part('lsp.json'), tests: part('tests.json'), commands: part('commands.json'), stack: part('stack.json'), rules: part('rules.json') }];
   });
 }
 
-// Tracked and untracked-but-not-ignored files, so build output and dependencies never count.
-export function repoFiles(root) {
-  const r = spawnSync('git', ['ls-files', '-co', '--exclude-standard', '-z'], { cwd: root, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, timeout: 120_000 });
-  if (r.status !== 0) throw new Error(`git ls-files failed in ${root}: ${r.stderr.trim()}`);
+// The pack `id` (a folder of packs/), or null: one lookup (council round 7, F2').
+export const packById = (installRoot, id) => loadPacks(installRoot).find((p) => p.id === id) ?? null;
+
+// The NUL-separated entries `git ls-files <args> -z` prints in `root`; throws when git cannot answer.
+function lsFiles(root, args) {
+  const r = spawnSync('git', ['ls-files', ...args, '-z'], { cwd: root, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, timeout: 120_000 });
+  if (r.status !== 0) throw new Error(`git ls-files ${args.join(' ')} failed in ${root}: ${(r.stderr ?? r.error?.message ?? '').trim()}`);
   return r.stdout.split('\0').filter(Boolean);
 }
+
+// Tracked and untracked-but-not-ignored files, so build output and dependencies never count.
+export const repoFiles = (root) => lsFiles(root, ['-co', '--exclude-standard']);
+
+// The index's [mode, path] of every tracked entry (`git ls-files -s`: 160000 a gitlink, 120000 a symbolic link).
+export const stagedModes = (root) => lsFiles(root, ['-s']).map((e) => [e.split(' ')[0], e.slice(e.indexOf('\t') + 1)]);
 
 const read = (root, rel, max = 200_000) => {
   try {

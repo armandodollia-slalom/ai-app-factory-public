@@ -89,6 +89,22 @@ Hooks (called by the dispatcher)
 The pipeline is started by hand (\`pipeline implement run <KEY>\` or \`--epic <EPIC>\`); automatic pickup
 (\`board pick\`) was removed and will be reworked later.`;
 
+// The delivery of a review's store change (resolve-check): with the rules on, one publisher (the pipeline's PR bot where
+// it is set up) pushes its branch and opens its pull request, through the shared delivery (owner requirement C16).
+async function reviewDelivery(config) {
+  if (!(await import('../rules/lib/enabled.mjs')).rulesOn(config)) return undefined;
+  return { publisher: await (await import('../pipeline/lib/bot.mjs')).prPublisher(config) };
+}
+
+// A review's store change: its pull request through the factory's delivery (resolve-check), said once it is open.
+// Exits 0: the review is resolved whatever became of its pull request (its outcome is said).
+async function reportDelivery(r, id) {
+  if (!r.delivery) return 0;
+  const d = await r.delivery;
+  console.log(`${id}: the rule store's changes (${r.branch}): ${d.url || d.reason || d.status}`);
+  return 0;
+}
+
 async function main() {
   const [command, ...rest] = process.argv.slice(2);
   const { positional, flags } = parseArgs(rest, new Set(['pr', 'id', 'how', 'branch', 'video', 'epic-branch', 'epic', 'type', 'key', 'mockups', 'group', 'title', 'tickets', 'actor', 'comment', 'result']));
@@ -321,9 +337,9 @@ async function main() {
         console.error('Usage: board resolve-check <ticket id> [--actor <login>] [--comment <id>] [--label]');
         return 2;
       }
-      const r = resolveCheck(config, number, { actor: str(flags.actor), comment: str(flags.comment), viaLabel: Boolean(flags.label) });
+      const r = resolveCheck(config, number, { actor: str(flags.actor), comment: str(flags.comment), viaLabel: Boolean(flags.label), reviews: (await import('../story/lib/reviews.mjs')).REVIEW_KINDS, deliveryDeps: await reviewDelivery(config) });
       console.log(`${showId(number)}: ${r.status}${r.missing?.length ? ` (${r.missing.join(' ')})` : ''}${r.answers?.length ? ` (${r.answers.map((a) => `${a.id}=${a.choice}`).join(', ')})` : ''}`);
-      return 0;
+      return reportDelivery(r, showId(number));
     }
 
     case 'clear-reopened': {

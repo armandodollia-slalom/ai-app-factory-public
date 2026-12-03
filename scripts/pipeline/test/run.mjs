@@ -10,7 +10,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { AGENT_CLIS, realAgentCalls } from './temp-preload.mjs';
+import { AGENT_CLIS } from './temp-preload.mjs';
+import { PARSER_TOOLS, recordParserTools } from '../../rules/lib/parsed.mjs';
+import { credentialNames } from '../lib/redact.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const preload = pathToFileURL(path.join(here, 'temp-preload.mjs')).href;
@@ -23,21 +25,29 @@ const keep = process.env.FACTORY_TEST_KEEP_TMP === '1';
 const noHost = fs.mkdtempSync(path.join(base, 'ftrun-nohost-'));
 fs.writeFileSync(path.join(noHost, 'gh'), '#!/bin/sh\necho "gh: tests run offline" >&2\nexit 1\n', { mode: 0o755 });
 fs.writeFileSync(path.join(noHost, 'gh.cmd'), '@echo gh: tests run offline 1>&2\r\n@exit /b 1\r\n');
-// No test starts a paid agent: each agent CLI on PATH is a stand-in that records the call and fails. A test's own fake
-// CLIs come before it on PATH (tests prepend their fake bin), and PIPELINE_AGENT_CMD fakes never reach it. A call fails
-// its test file (temp-preload.mjs) and the run.
-const agentCalls = path.join(noHost, 'agent-calls.log');
-fs.writeFileSync(agentCalls, '');
+// Every agent CLI on PATH is a stand-in that answers a version probe (the interview's and the doctor's "is it installed")
+// the same on every machine: not installed. A test that runs an agent through the launcher without a fake is refused by
+// the launcher itself (pipeline/lib/agent-test-guard.mjs, which counts these stand-ins as real CLIs: FACTORY_TEST_STANDINS).
 for (const cli of AGENT_CLIS) {
-  // A version probe (the interview's and the doctor's "is it installed") sees a machine without the CLI, the same on
-  // every machine; anything else is an agent run: recorded, and it fails.
-  fs.writeFileSync(path.join(noHost, cli), `#!/bin/sh\ncase "$1" in --version|-v|version) echo "${cli}: not installed (tests)" >&2; exit 127;; esac\nprintf '%s\\t%s\\t%s\\n' "\${FACTORY_TEST_FILE:-?}" "$PWD" "${cli} $*" | cut -c1-600 >> "${agentCalls}"\necho "${cli}: a test started the real agent CLI; tests run every agent through a fake (PIPELINE_AGENT_CMD or a fake bin first on PATH)" >&2\nexit 1\n`, { mode: 0o755 });
-  fs.writeFileSync(path.join(noHost, `${cli}.cmd`), `@echo %FACTORY_TEST_FILE%\t%CD%\t${cli} %*>> "${agentCalls}"\r\n@echo ${cli}: a test started the real agent CLI 1>&2\r\n@exit /b 1\r\n`);
+  fs.writeFileSync(path.join(noHost, cli), `#!/bin/sh\necho "${cli}: not installed (tests)" >&2\nexit 127\n`, { mode: 0o755 });
+  fs.writeFileSync(path.join(noHost, `${cli}.cmd`), `@echo ${cli}: not installed (tests) 1>&2\r\n@exit /b 127\r\n`);
 }
 // FACTORY_PRUNE=0: no test's `implement run` prunes this machine's real images or engine installs.
 // Git reaches only local repositories (a fetch from an https or ssh remote a fixture names fails at once).
-const env = { ...process.env, FACTORY_TEST_AGENT_CALLS: agentCalls, GIT_ALLOW_PROTOCOL: 'file', GIT_TERMINAL_PROMPT: '0', FACTORY_PRUNE: '0', TMPDIR: base, TMP: base, TEMP: base, FACTORY_TEST_TMP_REGISTRY: registry, PATH: `${noHost}${path.delimiter}${process.env.PATH ?? ''}`, NODE_OPTIONS: [process.env.NODE_OPTIONS, `--import=${preload}`, `--import=${offline}`].filter(Boolean).join(' ') };
-for (const k of ['GH_TOKEN', 'GITHUB_TOKEN', 'GH_ENTERPRISE_TOKEN', 'GITLAB_TOKEN', 'AZURE_DEVOPS_TOKEN', 'AZURE_DEVOPS_EXT_PAT', 'SYSTEM_ACCESSTOKEN', 'BITBUCKET_TOKEN']) delete env[k];
+const env = { ...process.env, FACTORY_TEST_STANDINS: noHost, GIT_ALLOW_PROTOCOL: 'file', GIT_TERMINAL_PROMPT: '0', FACTORY_PRUNE: '0', TMPDIR: base, TMP: base, TEMP: base, FACTORY_TEST_TMP_REGISTRY: registry, PATH: `${noHost}${path.delimiter}${process.env.PATH ?? ''}`, NODE_OPTIONS: [process.env.NODE_OPTIONS, `--import=${preload}`, `--import=${offline}`].filter(Boolean).join(' ') };
+// No credential of the machine's reaches a test (the rule gate refuses to run beside one: council round 7).
+for (const k of credentialNames(env)) delete env[k];
+// The parsers' tools (rules/lib/parsed.mjs) as install-toolchains records them on a CI runner: this machine's Go, JDK and
+// Python (and the test Nagini's), recorded once for the run in a folder of its own, where the Go helper is built too. A
+// run started from inside a test (the guard test) uses its parent run's. The fixtures name it in their settings
+// (`rules.toolchains.parsers`, fixtures/repo.mjs), as CI's settings name its folder.
+const inherited = process.env.FACTORY_TEST_PARSERS && fs.existsSync(process.env.FACTORY_TEST_PARSERS);
+const parsers = inherited ? process.env.FACTORY_TEST_PARSERS : fs.mkdtempSync(path.join(base, 'ftrun-parsers-'));
+env.FACTORY_TEST_PARSERS = parsers;
+if (!inherited) {
+  recordParserTools(PARSER_TOOLS, { records: parsers });
+  if (process.env.FACTORY_TEST_NAGINI_HOME) recordParserTools(['python'], { records: parsers, python: path.join(process.env.FACTORY_TEST_NAGINI_HOME, 'bin', 'python') });
+}
 // A run started from inside a test (the guard test) is a run of its own.
 delete env.FACTORY_TEST_TMP_FILE;
 delete env.NODE_TEST_CONTEXT;
@@ -53,12 +63,35 @@ const cleanup = () => {
   }
   fs.rmSync(registry, { recursive: true, force: true });
   fs.rmSync(noHost, { recursive: true, force: true });
+  if (!inherited) fs.rmSync(parsers, { recursive: true, force: true });
 };
-const child = spawn(process.execPath, ['--test', ...process.argv.slice(2)], { stdio: 'inherit', env });
-for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => child.kill(signal));
+// The runner leads a process group of its own, so a stop reaches every process of the run.
+const child = spawn(process.execPath, ['--test', ...process.argv.slice(2)], { stdio: 'inherit', env, detached: true });
+// A runner told to stop passes the signal on; a test file whose event loop is blocked cannot act on it (council round
+// 10, FU-R10-3: `timeout`'s SIGTERM did not stop a run spinning for 33 minutes), so STOP_GRACE_MS later the run's whole
+// process group is killed, and the run ends, failed.
+const STOP_GRACE_MS = Number(process.env.FACTORY_TEST_STOP_GRACE_MS) || 30_000;
+let stopping = false;
+const killRun = () => {
+  try {
+    process.kill(-child.pid, 'SIGKILL');
+  } catch {
+    // the group is gone already
+  }
+};
+for (const signal of ['SIGINT', 'SIGTERM']) {
+  process.on(signal, () => {
+    stopping = true;
+    child.kill(signal);
+    setTimeout(() => {
+      console.error(`the test run did not stop ${STOP_GRACE_MS / 1000} s after ${signal}; its processes are killed`);
+      killRun();
+    }, STOP_GRACE_MS).unref();
+  });
+}
 child.on('close', (code, signal) => {
-  const calls = realAgentCalls(agentCalls);
-  for (const c of calls) console.error(`a test started a real agent CLI: ${c}`);
+  // A run that was stopped leaves nothing it started running (the runner can end before a blocked test file does).
+  if (stopping) killRun();
   cleanup();
-  process.exit(calls.length ? 1 : code ?? (signal ? 1 : 0));
+  process.exit(code ?? (signal ? 1 : 0));
 });

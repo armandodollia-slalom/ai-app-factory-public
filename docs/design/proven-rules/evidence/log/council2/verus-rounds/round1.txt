@@ -1,0 +1,10 @@
+error: trigger does not cover variable i
+  --> spec.rs:33:5
+   |
+33 | /     forall|s: Status, ops: Seq<Op>, i: int, j: int|
+34 | |         0 <= i <= j < #[trigger] trace(s, ops).len() && trace(s, ops)[i] == Status::Cancelled ==>
+35 | |             trace(s, ops)[j] != Status::Paid && trace(s, ops)[j] != Status::Shipped
+   | |___________________________________________________________________________________^
+
+error: aborting due to 1 previous error
+

@@ -6,16 +6,24 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 export const HUMAN_DECISIONS_FILE = 'decisions.md';
+// The approved business rules of the ticket's area (GEN-22, written by the question round): the owner's too, so every
+// agent gets them with the decisions, and breaking one is a blocking finding.
+export const AREA_RULES_FILE = 'rules.md';
+// The files beside a cached ticket that follow the issue and the rule store, refreshed on every run.
+export const TICKET_FILES = [HUMAN_DECISIONS_FILE, AREA_RULES_FILE];
 
-// The decisions next to a story file (a cached ticket's story.md), or null.
+const readBeside = (storyFile, name) => {
+  try {
+    return fs.readFileSync(path.join(path.dirname(storyFile), name), 'utf8').trim();
+  } catch {
+    return '';
+  }
+};
+
+// The decisions next to a story file (a cached ticket's story.md), with the area's approved rules, or null.
 export function readDecisions(storyFile) {
   if (!storyFile) return null;
-  try {
-    const text = fs.readFileSync(path.join(path.dirname(storyFile), HUMAN_DECISIONS_FILE), 'utf8').trim();
-    return text || null;
-  } catch {
-    return null;
-  }
+  return TICKET_FILES.map((name) => readBeside(storyFile, name)).filter(Boolean).join('\n\n') || null;
 }
 
 const ROLE = {

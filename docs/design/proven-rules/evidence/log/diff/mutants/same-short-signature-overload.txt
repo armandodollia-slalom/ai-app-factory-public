@@ -1,0 +1,2 @@
+SURFACE CHECK FAILED (public methods that change modelled state but are not in the model):
+  Order.SetCancelledStatusWhenStockIsRejected(System.Collections.Generic.IEnumerable`1[System.String]) reaches Order.{set_OrderStatus}

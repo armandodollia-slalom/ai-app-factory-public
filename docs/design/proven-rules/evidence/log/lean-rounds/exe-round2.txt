@@ -1,0 +1,5 @@
+✔ [14/17] Built Main (595ms)
+✔ [16/17] Built Main:c.o (151ms)
+✔ [17/17] Built ordermodel:exe (843ms)
+Build completed successfully (17 jobs).
+lake build  0.38s user 0.29s system 36% cpu 1.843 total

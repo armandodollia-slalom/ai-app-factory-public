@@ -1,0 +1,37 @@
+$ verus order_rules.rs
+verification results:: 10 verified, 0 errors
+exit 0
+$ verus --no-cheating order_rules.rs
+verification results:: 10 verified, 0 errors
+exit 0
+$ verus cheats.rs
+verification results:: 2 verified, 0 errors
+exit 0
+$ verus --no-cheating cheats.rs
+error: `assume`/`admit` not allowed with `--no-cheating`
+ --> cheats.rs:4:45
+  |
+4 | proof fn with_admit(x: int) ensures x > 0 { admit(); }
+  |                                             ^^^^^^^
+
+error: `assume`/`admit` not allowed with `--no-cheating`
+ --> cheats.rs:5:46
+  |
+5 | proof fn with_assume(x: int) ensures x > 0 { assume(false); }
+  |                                              ^^^^^^
+
+error: `external_body`/`assume_specification` not allowed with `--no-cheating`
+ --> cheats.rs:7:7
+  |
+7 | proof fn with_external_body(x: int) ensures x > 0 { }
+  |       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: `external_body`/`assume_specification` not allowed with `--no-cheating`
+ --> cheats.rs:9:1
+  |
+9 | fn exec_external(x: i32) -> (r: i32) ensures r > x { x }
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: aborting due to 4 previous errors
+
+exit 1

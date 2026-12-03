@@ -1,0 +1,2 @@
+SURFACE CHECK FAILED (public methods that change modelled state but are not in the model):
+  Order.ApplyLoyalty(System.Decimal) reaches OrderItem.{.ctor, SetNewDiscount, AddUnits}

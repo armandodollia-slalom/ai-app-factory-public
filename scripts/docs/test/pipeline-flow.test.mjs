@@ -611,3 +611,15 @@ test('council discussion: no step without a seated council or without the interc
   const frag = F.configFragment(flow, both)['.factory/config.json'];
   assert.deepEqual(frag.council.intercom, { enabled: true });
 });
+
+test('proven rules (GEN-25, GEN-28): off, no proof stage; on, it runs after the verifier pairs and before the review, and an unproved rule stops at rule-unproved; the story entry ends published or rejected', () => {
+  assert.equal(ev({ pr: true }).nodes.proofs.state, 'skipped', 'rules off: the proof stage does not run');
+  const on = pathOf(ev({ pr: true, rules: true }));
+  assert.ok(on.indexOf('pairs') < on.indexOf('proofs') && on.indexOf('proofs') < on.indexOf('policy'), on.join(' > '));
+  const stop = ev({ pr: true, rules: true }, { proofs: 'unproved' });
+  assert.equal(stop.walk.end, 'rulesFailed');
+  assert.deepEqual(node('rulesFailed').outcome, ['rule-unproved']);
+  assert.ok(!pathOf(stop).includes('policy'), 'the review never runs on an unproved rule');
+  assert.equal(ev({ entry: 'story' }, { storyWriting: 'rejected' }).walk.end, 'storyRejected');
+  assert.ok(pathOf(ev({ entry: 'story' })).includes('storyWriting'));
+});

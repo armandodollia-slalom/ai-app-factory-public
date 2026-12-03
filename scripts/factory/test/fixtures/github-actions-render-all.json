@@ -5,7 +5,7 @@
   },
   ".github/actions/setup-factory/action.yml": {
     "kind": "file",
-    "sha": "ce3ac79fe3144cbf"
+    "sha": "a3668875a0ef1774"
   },
   ".github/workflows/factory-board-epic-assign.yml": {
     "kind": "file",
@@ -13,7 +13,7 @@
   },
   ".github/workflows/factory-board-escalation-resolve.yml": {
     "kind": "file",
-    "sha": "088e2ba93d398f11"
+    "sha": "1e68d0193b352724"
   },
   ".github/workflows/factory-feature-verification-check.yml": {
     "kind": "file",
@@ -38,5 +38,9 @@
   ".github/workflows/factory-review-quorum.yml": {
     "kind": "file",
     "sha": "572c9d880231490d"
+  },
+  ".github/workflows/factory-rule-gate.yml": {
+    "kind": "file",
+    "sha": "d0d1a2af7b9cee24"
   }
 }

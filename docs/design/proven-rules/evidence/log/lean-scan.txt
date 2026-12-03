@@ -1,0 +1,4 @@
+$ grep -c -E "\bsorry\b|^axiom|native_decide" lean/OrderModel/*.lean
+lean/OrderModel/Model.lean:0
+lean/OrderModel/Proofs.lean:0
+lean/OrderModel/Spec.lean:0

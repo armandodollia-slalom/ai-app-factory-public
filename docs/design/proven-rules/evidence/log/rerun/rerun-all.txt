@@ -1,0 +1,42 @@
+$ scripts/rerun-all.sh
+06:35:10 build trusted tree and prover tree
+06:35:18 lean checks
+   ok: rulecheck
+   ok: leanchecker
+   ok: Lean cheats
+   ok: Lean cheats
+   ok: sorry scan
+   ok: model smoke
+06:35:24 differential runs
+   ok: differential run 10000
+   ok: differential run 100000
+   ok: differential run 1000000
+   ok: broken model process
+   ok: Dafny-backed Order
+06:35:47 eShop Order unit tests, original and Dafny-backed
+   ok: eShop tests, original
+   ok: eShop tests, Dafny-backed
+   ok: eShop tests, Dafny-backed
+06:36:01 gate and attacks
+   ok: Lean gate baseline
+   ok: Lean attacks
+   ok: Verus attacks
+06:41:23 planted bugs
+   ok: planted bugs
+06:42:27 rates
+   ok: rates
+06:42:43 first detection
+   ok: first detection
+06:45:11 self-tests
+   ok: self-tests
+06:45:20 dafny
+   ok: Dafny rules
+   ok: Dafny audit of cheats
+   ok: Dafny audit of rules
+06:45:27 verus first pass
+   ok: Verus
+06:45:31 spec-hash fail-closed variants
+   ok: spec-hash fails closed on all 4 variants
+06:45:33 done: every experiment gave its expected result
+
+[exited with code 0]

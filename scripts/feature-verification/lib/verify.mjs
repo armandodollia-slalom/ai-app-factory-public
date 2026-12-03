@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { runAgent, runAgentAsync } from '../../pipeline/lib/agents.mjs';
+import { memberRunner } from '../../pipeline/lib/council-round.mjs';
 import { councilReadOnly, contestedText, councilFor, councilMemory, fixesFile, memoryFile, nameFindings, memberRunEnv, memberScore, memberTask, mergeCouncil, planCases, recordCouncilRound, rewriteText, runCouncil, testProtection, adjudicate } from '../../pipeline/lib/council.mjs';
 import { runIntercomDiscussion } from '../../pipeline/lib/intercom.mjs';
 import { logDecision } from '../../pipeline/lib/decisions.mjs';
@@ -189,12 +190,14 @@ export async function verifyRound(config, opts) {
 // contract (score and gaps), the harness merges them, and the result has runVerifier's shape: { score, gaps, passed,
 // summary } with the standing findings as gaps; minor, outvoted, protected and superseded ones are `notes`.
 // `late` (council.mjs lateBox) carries a non-blocking member's late result from one round to the next as feedback.
+// `story.worktree`: the checkout the members review read-only, when it is not the repository's (a rule adapter's own,
+// rules/lib/adapter.mjs); `story.step`: the round record's step.
 export async function councilVerifier(config, { stage, story, round, task, producerVersion, metrics = true, uiCases = [], council, runMember = null, late = null }) {
   const name = VERIFIER[stage];
   // Each member runs on its seat's pool entry; a council of one is the stage's own verifier on its own entry.
-  const call = runMember ?? ((m, t, o) => runAgentAsync(config, { name, task: t, mode: 'read', entry: m.entry, timeoutSec: m.timeoutSec ?? config.featureVerification.timeoutsSec.verifier, extraEnv: memberRunEnv(m), intercom: o?.intercom ?? null, usage: { stage: `${stage}-verify`, story: story.key, round, step: o?.purpose === 'intercom' ? `intercom-${m.name}` : m.name } }));
+  const call = runMember ?? memberRunner(config, { agent: name, stage: `${stage}-verify`, subject: story.key, round, timeoutSec: config.featureVerification.timeoutsSec.verifier, cwd: story.worktree });
   const memory = councilMemory({ file: memoryFile(config.root, config.stateDir, { stage: COUNCIL_STAGE[stage], story: story.key }), cwd: config.root, round, fixes: fixesFile(config.root, config.stateDir, { stage: COUNCIL_STAGE[stage], story: story.key }) });
-  const readOnly = councilReadOnly(config);
+  const readOnly = councilReadOnly(config, story.worktree);
   const out = await runCouncil({
     council,
     round,
@@ -236,7 +239,7 @@ export async function councilVerifier(config, { stage, story, round, task, produ
     readOnly,
   });
   if (!merged.error) memory.remember(nameFindings(merged.findings, `${COUNCIL_STAGE[stage]}-r${round}`));
-  recordCouncilRound(config, { stage: COUNCIL_STAGE[stage], story: story.key, round, council, merged });
+  recordCouncilRound(config, { stage: COUNCIL_STAGE[stage], story: story.key, step: story.step, round, council, merged });
   if (merged.error) return { error: `verifier council: ${merged.error}`, output: merged.summary };
   const asGap = (f) => ({
     ...(f.id ? { id: f.id } : {}),

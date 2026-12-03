@@ -143,7 +143,7 @@ test('signature changes are found in other declaration styles, and the pattern i
 
 test('implement cleanup stops the daemon of each subtask worktree before removing it', () => {
   const root = repo('cleanup-shop');
-  for (const dir of ['scripts/pipeline', 'scripts/implement', 'scripts/review', 'scripts/feature-verification', 'scripts/board', 'scripts/models', 'scripts/pr-video', 'scripts/review-gate', 'scripts/retro', 'scripts/factory', 'scripts/stack', 'scripts/teststack']) fs.cpSync(path.join(source, dir), path.join(root, dir), { recursive: true, filter: (p) => !p.includes(`${path.sep}test`) });
+  for (const dir of ['scripts/pipeline', 'scripts/implement', 'scripts/review', 'scripts/feature-verification', 'scripts/board', 'scripts/models', 'scripts/pr-video', 'scripts/review-gate', 'scripts/retro', 'scripts/factory', 'scripts/stack', 'scripts/teststack', 'scripts/rules', 'scripts/story']) fs.cpSync(path.join(source, dir), path.join(root, dir), { recursive: true, filter: (p) => !p.includes(`${path.sep}test`) });
   // Every section's defaults and descriptions: a stage reads the others' (scripts/pipeline/lib/settings.mjs).
   for (const d of fs.readdirSync(path.join(source, 'scripts'))) for (const f of ['config.json', 'settings.json']) if (fs.existsSync(path.join(source, 'scripts', d, f)) && !fs.existsSync(path.join(root, 'scripts', d, f))) {
     fs.mkdirSync(path.join(root, 'scripts', d), { recursive: true });

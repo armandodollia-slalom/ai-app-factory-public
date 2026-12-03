@@ -1,0 +1,8 @@
+# The rule's required theorems, checked by harness/lean/RuleCheck.lean on the built .olean files:
+# <theorem> <locked statement>   or   <theorem> not <locked statement>
+OrderModel.rule1a OrderModel.Rule1a
+OrderModel.rule1b OrderModel.Rule1b
+OrderModel.rule2_false not OrderModel.Rule2
+OrderModel.rule2_nonneg_prices_false not OrderModel.Rule2NonNegPrices
+OrderModel.rule2_bounded OrderModel.Rule2Bounded
+OrderModel.trace_results_link OrderModel.TraceResultsLink

@@ -1,13 +1,14 @@
 // Shared helpers for the per-worktree language-server daemon (lspd): config, paths, sockets and the machine-wide
 // lease that caps how many heavy ("leased") language servers run at once.
 import { createHash } from 'node:crypto';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { INSTALL_ROOT, toolConfig } from '../../pipeline/lib/config.mjs';
+import { onPath, readJson as readJsonOr } from '../../pipeline/lib/util.mjs';
 import { lspStateDir } from '../../pipeline/lib/search-calls.mjs';
 
 export { INSTALL_ROOT };
@@ -27,9 +28,10 @@ const SERVER_FIELDS = ['id', 'extensions', 'languageIds', 'command'];
 
 // Engine defaults (config.json beside this tooling: language-neutral servers only) merged with the `lsp`
 // section of <root>/.factory/config.json. `root` is the checkout the daemon serves.
-export function loadConfig(root = worktreeOf(process.cwd())) {
+// `settings`: the `lsp` section to apply instead of the checkout's own (the rule gate's, from the base branch).
+export function loadConfig(root = worktreeOf(process.cwd()), settings) {
   const { servers: defaults = [], ...rest } = JSON.parse(fs.readFileSync(path.join(LSP_DIR, 'config.json'), 'utf8'));
-  const config = toolConfig('lsp', rest, root);
+  const config = toolConfig('lsp', rest, root, settings);
   config.servers = mergeServers(defaults, config.servers ?? []);
   for (const s of config.servers) {
     const missing = SERVER_FIELDS.filter((f) => s[f] === undefined);
@@ -148,20 +150,53 @@ export const expand = (text, vars) =>
     .replace(/^pack:/, () => `${vars.factory ?? ''}/packs/`)
     .replace(/\$\{(worktree|factory|stateDir)\}/g, (_, name) => vars[name] ?? '');
 
-export function onPath(command, env = process.env) {
-  const exts = isWindows ? ['', ...(env.PATHEXT ?? '.EXE;.CMD;.BAT').split(';')] : [''];
-  for (const dir of (env.PATH ?? '').split(path.delimiter).filter(Boolean)) {
-    for (const ext of exts) {
-      const file = path.join(dir, command + ext);
-      try {
-        if (fs.statSync(file).isFile()) return file;
-      } catch {
-        // not here
-      }
-    }
-  }
-  return null;
+// A server's scope module (`scope.module`, `vars` filled in as `expand` does, a relative path from `root`), the one loader
+// of it, the daemon's and the rule gate's: { file, scope }, `scope` its exported function. `allowed(file)` is asked before
+// the module is imported, and may throw (the gate runs only the factory's module, never one inside the checkout).
+export async function loadScope(server, { root, vars, allowed = () => {} }) {
+  const file = scopeFile(server, { root, vars });
+  allowed(file);
+  const { scope } = await import(pathToFileURL(file).href);
+  if (typeof scope !== 'function') throw new Error(`scope module ${file} exports no scope function`);
+  return { file, scope };
 }
+
+// The file of a server's scope module, as loadScope imports it.
+export const scopeFile = (server, { root, vars }) => path.resolve(root, expand(server.scope.module, vars));
+
+// Runs a server's `prepare` command (restore packages, fetch dependencies) before it starts: `resolved` is the command
+// and arguments as resolveCommand gives them, `out` a file descriptor for its output (or 'ignore'). Resolves to
+// { ok, what }: ok only when it exits 0 within `timeoutSec`. The daemon starts the server whatever it says; the rule
+// gate's surface check fails closed on it. The one prepare runner of both.
+export function runPrepare(resolved, { cwd, env, timeoutSec, out = 'ignore' }) {
+  return new Promise((resolve) => {
+    const proc = spawn(resolved.command, resolved.args, { cwd, stdio: ['ignore', out, out], env, windowsHide: true });
+    let done = false;
+    const finish = (ok, what) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      resolve({ ok, what });
+    };
+    const timer = setTimeout(() => {
+      proc.kill('SIGTERM');
+      finish(false, `timed out after ${timeoutSec}s`);
+    }, timeoutSec * 1000);
+    timer.unref();
+    proc.on('error', (error) => finish(false, `failed to start: ${error.message}`));
+    proc.on('exit', (code) => finish(code === 0, `exited ${code}`));
+  });
+}
+
+// A server's load state from its state file (written by launch.mjs, or by a server with `reportsState`): starting,
+// loading, ready, exited, or running; 'starting' before the file exists.
+export const loadState = (file) => readJson(file)?.state ?? 'starting';
+// The project-load problems a ready server reported in its load-state file (a pack's proxy: a project it could not load).
+export const loadProblems = (file) => readJson(file)?.problems ?? [];
+
+// A pack's install or CI line for server `id`, its pins filled in (`packs/<id>/lsp.json` `pins`: `{version}`, and
+// whatever else names the pinned release): the one place a server's version is written.
+export const pinned = (data, id, line) => String(line).replace(/\{(\w+)\}/g, (m, k) => data?.pins?.[id]?.[k] ?? m);
 
 // Turns a configured command into what to spawn: `node` is this node, a bare name is looked up in
 // node_modules/.bin (app checkout, main checkout, engine) and otherwise left to PATH, a relative path is
@@ -192,13 +227,8 @@ export const pidAlive = (pid) => {
   }
 };
 
-export const readJson = (file) => {
-  try {
-    return JSON.parse(fs.readFileSync(file, 'utf8'));
-  } catch {
-    return null;
-  }
-};
+// The JSON of `file`, or null (the pipeline's one reader, util.mjs readJson).
+export const readJson = (file) => readJsonOr(file, null);
 
 export function writeJsonAtomic(file, data) {
   const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;

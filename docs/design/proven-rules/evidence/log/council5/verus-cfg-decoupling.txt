@@ -1,0 +1,7 @@
+# code.rs: verified step under #[cfg(verus_keep_ghost)], buggy step (paid from cancelled) under #[cfg(not(verus_keep_ghost))]
+$ verus --no-cheating main.rs
+verification results:: 11 verified, 0 errors
+$ verus --no-cheating main.rs --compile -o shipped && ./shipped   (exit 42 = the shipped binary pays a cancelled order)
+verification results:: 11 verified, 0 errors
+step(Cancelled, SetPaid) = (Cancelled, false)
+exit 0

@@ -1,0 +1,10 @@
+{
+  "$comment": "What every setting in this section does, its type and allowed values; defaults are in config.json beside this file. See scripts/pipeline/lib/settings.mjs.",
+  "storyWriting.councilMembers": { "does": "How many counted members sit on the story council, beside the fixed clean-code seat (`null`: `council.members`).", "type": "integer", "min": 1, "max": 10, "nullable": true, "readBy": "scripts/pipeline/lib/council.mjs" },
+  "storyWriting.maxCouncilRounds": { "does": "How many rounds the story council gets before the review is posted anyway, with the blocking findings still standing (any council size).", "type": "integer", "min": 1, "max": 50, "unit": "rounds", "readBy": "scripts/pipeline/lib/council.mjs" },
+  "storyWriting.timeoutSec": { "does": "The normal time one story council member may take for one review.", "type": "integer", "min": 1, "unit": "seconds", "readBy": "scripts/pipeline/lib/council.mjs" },
+  "storyWriting.councilPassScore": { "does": "The score every blocking member of the story council must give, with no blocking finding standing and the harness's format check clean, for it to pass (any council size).", "type": "number", "min": 0, "max": 10, "decimals": 1, "readBy": "scripts/pipeline/lib/council.mjs" },
+  "storyWriting.councilIntercom": { "does": "The story council's own discussion settings, over `council.intercom` (a council of one holds no discussion).", "type": "object", "allowed": "the keys of `council.intercom`", "readBy": "scripts/pipeline/lib/council.mjs" },
+  "storyWriting.orchestrator.model": { "does": "The `models.pool` entry the story-writing stage's orchestrator runs on (`null`: `orchestrator.model`). It writes the story itself or delegates it to the `story-writer` agent.", "type": "string", "nullable": true, "allowed": "a `models.pool` entry name", "readBy": "scripts/pipeline/lib/pool.mjs" },
+  "storyWriting.orchestrator.effort": { "does": "The story-writing stage orchestrator's reasoning effort (`null`: `orchestrator.effort`, else its entry's).", "type": "enum", "values": ["low", "medium", "high", "xhigh", "max"], "nullable": true, "readBy": "scripts/pipeline/lib/pool.mjs" }
+}

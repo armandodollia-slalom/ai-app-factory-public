@@ -6,7 +6,8 @@
     "Partly fixed: the third verify.mjs ~ review.mjs copy is the merge-then-adjudicate call shape every stage adapter writes (kept on its entry).",
     "New repeats appear where constants the epic named (TOOL_TIMEOUT_SEC, CHARS_PER_TOKEN, the clean-code lens and seat, LSP_RECORD, LESSONS_STAGE) make other literals of the same value match them; each is kept on its own entry with what it is instead. Since council round 2 the repeated-values check skips whole-line comments (a literal in prose repeats nothing); both measurements were re-taken with it, which took the baseline from 152 to 142 repeats, all ten of them in comments. Since council round 3 it also reports a constant redeclared under the same name in another file (the same-name exclusion hid it); re-measured again, the baseline gained the two FINDINGS_FILE declarations that council round 1 had already made one.",
     "Complexity: 412 to 408 only. The four gone are council.mjs memberTask (over the limit at the base, and made worse by this branch before council round 1 split it), github-actions.mjs providedChecks (split in council round 1 with the workflow reader), and gitlab.mjs update and orchestrator.mjs decide (split in council round 2, with the GitLab labels-and-state reader the code host and the tracker now share, and with the per-round guidance taken out of decide). No other pre-existing long or branching function was refactored; that is a follow-up, not something this epic delivered. What the branch does guarantee is the function table: no function it changed went over a limit or got worse.",
-    "Process: the batches 1 to 3 were committed after the tests of what they touched, not each after a green full run; the full suite ran green before batch 4 and runs again on the head after council round 1, which the council reviewed as a whole."
+    "Process: the batches 1 to 3 were committed after the tests of what they touched, not each after a green full run; the full suite ran green before batch 4 and runs again on the head after council round 1, which the council reviewed as a whole.",
+    "Kept outside the measurement (council round 2, CC-23): the proven-rules job of templates/ci/github-actions/workflows/gate.yml repeats the setup steps of feature-verification-check.yml (checkout, setup-node, setup-factory, the toolchain action; jscpd at 50 tokens). It is the preamble every job of the generated workflows has: GitHub Actions reuses no steps outside a composite action, and a local composite action can run only after the checkout it would hold. YAML is outside this report's code (scripts/docs/clean-code-report.mjs CODE), so the clone is recorded here."
   ],
   "kinds": {
     "complexity": {
@@ -262,8 +263,9 @@
       "reason": "a synchronous and an asynchronous copy of one loop (sendWithReduction, postOmitted): one cannot call the other without making every synchronous caller async"
     },
     "clone scripts/pr-check/pr-check.mjs ~ scripts/review/review.mjs (8 lines)": {
-      "decision": "kept",
-      "reason": "each stage's command dispatches its own hook events (reset, stop) to its own stage; the lines are the dispatch, not shared knowledge"
+      "decision": "fix",
+      "batch": "proven rules",
+      "how": "one stageHook (pipeline/lib/cli.mjs) dispatches a stage command's hook events; pr-check and review hand it their reset, stop and session-start"
     },
     "repeat scripts/pipeline/lib/analysis/fetch.mjs repeated-constant 600 repeats the constant TOOL_TIMEOUT_SEC, which scripts/pipeline/lib/analysis/config.mjs": {
       "decision": "kept",
@@ -582,7 +584,7 @@
     },
     "repeat scripts/pipeline/lib/instruction-check.mjs repeated-constant 'lessons' repeats the constant LESSONS_KEY, which scripts/retro/lib/lessons.mjs": {
       "decision": "kept",
-      "reason": "a display label of an instruction source (addendum, lessons, \u2026), not the retro's background run key"
+      "reason": "a display label of an instruction source (addendum, lessons, …), not the retro's background run key"
     },
     "repeat scripts/pipeline/lib/redact.mjs repeated-constant '.factory' repeats the constant FACTORY_DIR, which scripts/pipeline/lib/config.mjs": {
       "decision": "kept",
@@ -683,6 +685,10 @@
     "repeat scripts/factory/lib/adapters.mjs repeated-default the fallback 'none' repeats the default of metrics:sink:type, which scripts/pipeline/config.json": {
       "decision": "kept",
       "reason": "the doctor's product row text for no tracker (`tracker none`), not the metrics sink type's default"
+    },
+    "repeat scripts/rules/lib/surface.mjs repeated-constant 120_000 repeats the constant GIT_TIMEOUT_MS, which scripts/teststack/lib/images.mjs": {
+      "decision": "kept",
+      "reason": "how long one request to the pack's language server may take before the surface check fails closed; it equals GIT_TIMEOUT_MS, the test stack's git limit, by chance, and tying them would couple limits that change apart"
     }
   }
 }

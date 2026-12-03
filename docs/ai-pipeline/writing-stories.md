@@ -6,6 +6,7 @@ The pipeline only knows what the story says: the implementer builds from it, the
 
 ## Where stories live
 
+- You may write a story by hand as this page describes, or write a rough request and run `factory story write request.md --epic <epic-key>`: a council drafts the story in this format, with the rules it touches, and asks you to approve it once, at the end ([story writing](story-writing.md)).
 - Every story is a ticket on the [ticket board](board.md); the issue body holds the whole story in Markdown, between the `board-ticket:source` markers. Create one from a Markdown file (or stdin) with the board, not by adding a file to the repository:
 
   ```bash

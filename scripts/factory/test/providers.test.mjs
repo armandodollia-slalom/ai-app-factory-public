@@ -47,7 +47,14 @@ test('GitHub Actions: render writes the same workflow and action files, byte for
   // and a PR's run reuses the push run), and the graphify cache prune workflow, whose default branch now reaches its run
   // step through env (as every ref name does) and which, since owner requirement C18, pushes a branch instead of opening a
   // pull request; those entries are the current render, checked below. The demo video workflow is gone since the final
-  // round (videos are produced on the machine that runs the pipeline).
+  // round (videos are produced on the machine that runs the pipeline). The gate workflow changed again with GEN-26 (its
+  // proven-rules job, the rule gate), and the escalation resolve workflow with GEN-28 (an owner review that carries rules:
+  // its branch pushed and its pull request opened through the shared delivery, as the PR bot), and the rule gate's job and the
+  // setup action with council round 3, SOL-15 (the target branch's setup and toolchain actions; no pin on the target fails), and the setup action again with CC-27 (its
+  // pin read is the shared snippet, templates/ci/shared/pin.sh). The rule gate then moved to a workflow of its own that
+  // runs from the target branch's definition (rule-gate.yml, pull_request_target; the owner's ruling in round 3), and since council round 7 it reads
+  // the owner's approvals with the token, then runs the gate with every credential removed from its environment (since round 9, FU-R9-3, the
+  // credentials of the base it gates too: `rules credentials --base`).
   for (const [name, features] of [['all', ALL], ['default', {}]]) {
     const root = repo({}, { remote: 'https://github.com/acme/shop.git', pin: { version: '0.0.0', tools: ['claude'], features, owners: ['@acme'] } });
     render(root, INSTALL);
@@ -189,7 +196,7 @@ test('GitLab CI: every rendered file parses, includes resolve to rendered files,
   const { files, jobs } = gitlabJobs(root);
   const rendered = Object.keys(readManifest(root).files).filter((p) => p.startsWith('.gitlab/ci/'));
   assert.deepEqual(files.slice(1).sort(), rendered.sort(), 'the root include reaches every rendered file and nothing else');
-  assert.deepEqual(Object.keys(jobs).sort(), ['factory-feature-verification', 'factory-gate', 'factory-graphify-cache-prune', 'factory-lint', 'factory-pr-check', 'factory-retro', 'factory-tracker', 'review-quorum']);
+  assert.deepEqual(Object.keys(jobs).sort(), ['factory-feature-verification', 'factory-gate', 'factory-graphify-cache-prune', 'factory-lint', 'factory-pr-check', 'factory-proven-rules', 'factory-retro', 'factory-tracker', 'review-quorum']);
   for (const [name, job] of Object.entries(jobs)) {
     assert.equal(job.stage, 'test', `${name}: a stage every pipeline has`);
     assert.match(job.image, /^node:20/, name);
@@ -314,20 +321,99 @@ test('every provider renders the same set of jobs, and the setup equivalents', (
   const jobsOf = {
     'github-actions': (root) => Object.keys(readManifest(root).files).filter((p) => /^\.github\/(workflows|actions)\//.test(p)).map((p) => p.replace(/^\.github\/(workflows\/factory-|actions\/)/, '').replace(/(\/action)?\.yml$/, '')),
     'gitlab-ci': (root) => Object.keys(gitlabJobs(root).jobs).concat(['setup-factory', 'setup-agent-cli'].filter(() => /\.factory-agent-cli:/.test(read(root, '.gitlab/ci/factory-setup.yml')))),
-    'azure-pipelines': (root) => Object.keys(readManifest(root).files).filter((p) => p.startsWith('.azure-pipelines/')).flatMap((p) => (p.endsWith('factory-pr.yml') ? ['gate', 'lint', 'feature-verification'] : [path.basename(p, '.yml').replace(/^factory-/, '')])),
+    'azure-pipelines': (root) => Object.keys(readManifest(root).files).filter((p) => p.startsWith('.azure-pipelines/')).flatMap((p) => (p.endsWith('factory-pr.yml') ? ['gate', 'lint', 'proven-rules', 'feature-verification'] : [path.basename(p, '.yml').replace(/^factory-/, '')])),
   };
   // One name per job across providers.
-  const canon = (n) => n.replace(/^factory-/, '').replace(/^feature-verification-check$/, 'feature-verification').replace(/^board-epic-assign$|^board-escalation-resolve$|^tracker-sweep$/, 'tracker').replace(/^pr-demo-video$/, 'demo-video').replace(/^pr$/, 'gate').replace(/^agent-cli$/, 'setup-agent-cli').replace(/^setup$/, 'setup-factory');
-  const want = ['feature-verification', 'gate', 'graphify-cache-prune', 'lint', 'pr-check', 'retro', 'review-quorum', 'setup-agent-cli', 'setup-factory', 'tracker'];
+  const canon = (n) => n.replace(/^factory-/, '').replace(/^feature-verification-check$/, 'feature-verification').replace(/^board-epic-assign$|^board-escalation-resolve$|^tracker-sweep$/, 'tracker').replace(/^pr-demo-video$/, 'demo-video').replace(/^pr$/, 'gate').replace(/^rule-gate$/, 'proven-rules').replace(/^agent-cli$/, 'setup-agent-cli').replace(/^setup$/, 'setup-factory');
+  const want = ['feature-verification', 'gate', 'graphify-cache-prune', 'lint', 'pr-check', 'proven-rules', 'retro', 'review-quorum', 'setup-agent-cli', 'setup-factory', 'tracker'];
   const configs = { 'github-actions': {}, 'gitlab-ci': GITLAB_CONFIG, 'azure-pipelines': AZURE_CONFIG };
   for (const [provider, config] of Object.entries(configs)) {
     const root = repo({}, { config: { ...config, ci: { provider } } });
     render(root, INSTALL);
     let names = jobsOf[provider](root).map(canon);
-    // GitHub's lint job lives in gate.yml.
+    // GitHub's lint job lives in gate.yml; its rule gate is a workflow of its own (rule-gate.yml, pull_request_target).
     if (provider === 'github-actions') names = [...names, 'lint'];
     assert.deepEqual([...new Set(names)].sort(), want, provider);
   }
+});
+
+// CC-27 (council round 3): the pin a CI job installs the engine from (the base's for the rule gate, a base without one
+// failing closed) is one snippet (templates/ci/shared/pin.sh) filled into every provider's setup, never a copy per setup.
+test('every provider\'s setup reads the factory pin through the one shared snippet', () => {
+  const pin = fs.readFileSync(path.join(INSTALL, 'templates/ci/shared/pin.sh'), 'utf8').trimEnd().split('\n');
+  const setups = { 'github-actions': '.github/actions/setup-factory/action.yml', 'gitlab-ci': '.gitlab/ci/factory-setup.yml', 'azure-pipelines': '.azure-pipelines/templates/factory-setup.yml', jenkins: '.factory/ci/factory-ci.sh' };
+  const configs = { 'gitlab-ci': GITLAB_CONFIG, 'azure-pipelines': AZURE_CONFIG };
+  for (const [provider, file] of Object.entries(setups)) {
+    const root = repo({}, { config: { ...(configs[provider] ?? {}), ci: { provider } } });
+    render(root, INSTALL);
+    const lines = read(root, file).split('\n').map((l) => l.trim());
+    const at = lines.indexOf(pin[0]);
+    assert.ok(at >= 0, `${provider}: ${file} has the shared pin snippet`);
+    assert.deepEqual(lines.slice(at, at + pin.length), pin.map((l) => l.trim()), `${provider}: the whole snippet, in order`);
+    assert.equal(lines.filter((l) => /git show "\$pin_ref:\.factory\/factory\.json"/.test(l)).length, 1, `${provider}: one pin read, the snippet's`);
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+  for (const rel of ['github-actions/actions/setup-factory/action.yml', 'gitlab-ci/factory-setup.yml', 'azure-pipelines/templates/factory-setup.yml', 'shared/factory-ci.sh']) {
+    assert.doesNotMatch(fs.readFileSync(path.join(INSTALL, 'templates/ci', rel), 'utf8'), /factory\.json"\)?; else cat/, `${rel} carries no copy of its own`);
+  }
+});
+
+// The owner's ruling (council round 3): the target branch's toolchain runs away from the change's checkout, through one
+// snippet (templates/ci/shared/base-toolchain.sh) in each rule-gate job that has the change on disk before it starts.
+test('every provider\'s rule-gate job runs the target branch\'s toolchain through the one shared snippet, away from the checkout', () => {
+  const snippet = fs.readFileSync(path.join(INSTALL, 'templates/ci/shared/base-toolchain.sh'), 'utf8').trimEnd().split('\n').map((l) => l.trim());
+  const jobs = { 'gitlab-ci': '.gitlab/ci/factory-gate.yml', 'azure-pipelines': '.azure-pipelines/factory-pr.yml', jenkins: '.factory/ci/factory-ci.sh' };
+  const configs = { 'gitlab-ci': GITLAB_CONFIG, 'azure-pipelines': AZURE_CONFIG };
+  for (const [provider, file] of Object.entries(jobs)) {
+    const root = repo({}, { config: { ...(configs[provider] ?? {}), ci: { provider } } });
+    render(root, INSTALL);
+    const lines = read(root, file).split('\n').map((l) => l.trim());
+    const at = lines.indexOf(snippet[0]);
+    assert.deepEqual(lines.slice(at, at + snippet.length), snippet, `${provider}: the whole snippet`);
+    assert.ok(lines.includes('cd "$away" && . "$away/toolchain.sh"'), provider);
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// CC-36 (council round 5): the rule gate's two commands are one shared snippet (templates/ci/shared/rule-gate.sh) in
+// every job that runs the gate, never a copy per system.
+test('every provider\'s rule-gate job runs the gate through the one shared snippet', () => {
+  const snippet = fs.readFileSync(path.join(INSTALL, 'templates/ci/shared/rule-gate.sh'), 'utf8').trimEnd().split('\n').map((l) => l.trim());
+  const jobs = { 'github-actions': '.github/workflows/factory-rule-gate.yml', 'gitlab-ci': '.gitlab/ci/factory-gate.yml', 'azure-pipelines': '.azure-pipelines/factory-pr.yml', jenkins: '.factory/ci/factory-ci.sh' };
+  const configs = { 'gitlab-ci': GITLAB_CONFIG, 'azure-pipelines': AZURE_CONFIG };
+  for (const [provider, file] of Object.entries(jobs)) {
+    const root = provider === 'github-actions' ? repo({}, { remote: 'https://github.com/acme/shop.git', pin: { version: '0.0.0', tools: ['claude'], features: ALL, owners: ['@acme'] } }) : repo({}, { config: { ...(configs[provider] ?? {}), ci: { provider } } });
+    render(root, INSTALL);
+    const lines = read(root, file).split('\n').map((l) => l.trim());
+    const at = lines.indexOf(snippet[0]);
+    assert.ok(at >= 0, `${provider}: the snippet`);
+    assert.deepEqual(lines.slice(at, at + snippet.length), snippet, `${provider}: the whole snippet`);
+    assert.match(lines[at - 1], /(^|; )gate_base="(origin\/)?\$\w+"$/, `${provider}: the target branch named right before it`);
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+  for (const rel of ['azure-pipelines/factory-pr.yml', 'gitlab-ci/factory-gate.yml', 'shared/factory-ci.sh', 'github-actions/workflows/rule-gate.yml']) assert.doesNotMatch(fs.readFileSync(path.join(INSTALL, 'templates/ci', rel), 'utf8'), /rules gate --base/, `${rel} carries no copy of its own`);
+});
+
+// CC-31 (council round 4): the systems whose rule-gate job starts from the change's own CI file (Jenkins, Bitbucket,
+// CircleCI) run the base branch's factory-ci.sh through one shared snippet, the base resolved by the one snippet the job
+// script also uses (templates/ci/shared/base.sh, base-gate.sh), never a copy per system.
+test('every system that bootstraps the base branch\'s job script does it through the shared snippets', () => {
+  const lines = (rel) => fs.readFileSync(path.join(INSTALL, 'templates/ci/shared', rel), 'utf8').trimEnd().split('\n').map((l) => l.trim());
+  const [base, gate] = [lines('base.sh'), lines('base-gate.sh')];
+  for (const provider of ['jenkins', 'bitbucket-pipelines', 'circleci']) {
+    const root = repo({}, { config: { ci: { provider } } });
+    render(root, INSTALL);
+    const rendered = Object.keys(readManifest(root).files).map((f) => read(root, f)).find((text) => text.includes('proven-rules') && !text.startsWith('#!/usr/bin/env bash'));
+    const got = rendered.split('\n').map((l) => l.trim());
+    for (const snippet of [base, gate]) {
+      const at = got.indexOf(snippet[0]);
+      assert.ok(at >= 0, `${provider}: the snippet starting ${snippet[0]}`);
+      assert.deepEqual(got.slice(at, at + snippet.length), snippet, `${provider}: the whole snippet, in order`);
+    }
+    assert.ok(read(root, '.factory/ci/factory-ci.sh').split('\n').map((l) => l.trim()).join('\n').includes(base.join('\n')), `${provider}: the job script resolves the base with the same snippet`);
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+  for (const rel of ['jenkins/Jenkinsfile.factory', 'bitbucket-pipelines/bitbucket-pipelines.yml', 'circleci/config.yml', 'shared/factory-ci.sh']) assert.doesNotMatch(fs.readFileSync(path.join(INSTALL, 'templates/ci', rel), 'utf8'), /\.factory\/ci\/factory-ci\.sh" >|BITBUCKET_PR_DESTINATION_BRANCH:-main|refs\/remotes\/origin\/HEAD/, `${rel} carries no copy of its own`);
 });
 
 test('GitHub Actions with another tracker: the tracker sweep instead of the issue workflows, and its secrets mapped', () => {

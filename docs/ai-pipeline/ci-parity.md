@@ -12,6 +12,8 @@ Before every PR opens (a single ticket, a bug group, a feature epic delivered as
 | `gate.yml` | `policy` | architecture review stage (Architecture Policy Pack), and the parity run: factory arch selfcheck | — |
 | `gate.yml` | `lint` | changed-line lint after every implementer run and every PR check fixer commit, and in the parity run (same code as factory lint --base) | — |
 | `gate.yml` | `feature-verification` | feature verification stage, and the parity run: `factory fv check --changed-from <base>` | — |
+| `rule-gate.yml` | `factory` | — | fetches the engine the target branch pins, for the rule gate's job |
+| `rule-gate.yml` | `proven-rules` | the proof stage of the implement run (the rule gate on the ticket's change), and the parity run: `factory rules gate --base <base>` | — |
 | `feature-verification-check.yml` | `check` | the parity run: `factory fv check --changed-from <base>` (this workflow is what gate.yml calls) | — |
 | `pr-check.yml` | `check` | the PR check stage before the PR opens (fix mode) | — |
 | `review-quorum.yml` | `review-quorum` | — | counts approvals from people; the review gate sets how many |

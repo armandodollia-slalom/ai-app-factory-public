@@ -1,0 +1,5 @@
+# Planted in a copy of Proofs.lean (prover-editable): attribute [implemented_by buggyTrace] trace
+$ lake build
+✖ [8/17] Building OrderModel.Proofs (1.2s)
+error: OrderModel/Proofs.lean:194:11: Cannot add attribute `[implemented_by]` to declaration `trace` because it is in an imported module
+error: build failed

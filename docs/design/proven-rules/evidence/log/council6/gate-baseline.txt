@@ -1,0 +1,31 @@
+1. snapshot the branch's lean-toolchain + OrderModel/**; closure hash over the snapshot + the rule's adapter
+statement hash ok: 1145e4b57c1646717d1fe0839bce340411e457516c8e6a4255656ad22042c6d0 (lean-toolchain, OrderModel/Model.lean, OrderModel/Spec.lean, adapter/boundary-cases.txt, adapter/checks.txt, adapter/DiffTest/DiffTest.csproj, adapter/DiffTest/Program.cs, adapter/lean/Main.lean)
+2. trusted tree (locked Model.lean, Spec.lean + adapter Main.lean + harness RuleCheck.lean) and the differential test, built before any prover code runs
+   recorded checksums of 98 trusted files
+3. prover tree (the branch's OrderModel/** under the harness root); prover code runs here
+4. integrity: the trusted files are unchanged after the prover build
+   ok
+5. build-output scan: no 'declaration uses sorry' (also in an anonymous example)
+6. rulecheck (compiled in the trusted tree) on the prover .olean files: required theorems, axioms, locked modules
+   rulecheck: OrderModel.rule1a : OrderModel.Rule1a
+   rulecheck: OrderModel.rule1b : OrderModel.Rule1b
+   rulecheck: OrderModel.rule2_false : Not OrderModel.Rule2
+   rulecheck: OrderModel.rule2_nonneg_prices_false : Not OrderModel.Rule2NonNegPrices
+   rulecheck: OrderModel.rule2_bounded : OrderModel.Rule2Bounded
+   rulecheck: OrderModel.trace_results_link : OrderModel.TraceResultsLink
+   rulecheck: 243 declarations in 4 project modules [OrderModel.Model, OrderModel.Spec, OrderModel.Proofs, OrderModel]
+   rulecheck: ok
+7. leanchecker (toolchain) replays every OrderModel module of the prover build through the kernel
+   replaying OrderModel
+   replaying OrderModel.Model
+   replaying OrderModel.Spec
+   replaying OrderModel.Proofs
+8. the rule's differential test (surface allowlist first): boundary file + 100000 random cases, seed 1
+surface check: ok (7 status ops, 3 item writers, 1 order money op)
+cases: 100004 (4 fixed + 100000 random; status 50000, money 50004), seed 1, maxlen 8
+time: C# 366 ms, model 555 ms
+coverage: (status, op) pairs 36/36; status visits Submitted=117442, AwaitingValidation=28713, StockConfirmed=7824, Paid=2124, Shipped=428, Cancelled=93858
+money cases with a throw: 33219; with a negative total at some step: 32; calls on the existing-product path: 70493
+RESULT: no difference
+GATE PASSED
+exit 0

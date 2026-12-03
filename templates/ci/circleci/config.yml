@@ -29,7 +29,12 @@ commands:
           name: factory << parameters.job >>
           command: |
             export FACTORY_PR="${CIRCLE_PULL_REQUEST##*/}" FACTORY_RUN_URL="$CIRCLE_BUILD_URL"
-            bash .factory/ci/factory-ci.sh << parameters.job >>
+            if [ "<< parameters.job >>" = proven-rules ]; then
+              # factory:base
+              # factory:base-gate
+            else
+              bash .factory/ci/factory-ci.sh << parameters.job >>
+            fi
 
 jobs:
   factory-gate:
@@ -41,6 +46,9 @@ jobs:
   factory-feature-verification:
     executor: factory
     steps: [{ factory-job: { job: feature-verification } }]
+  factory-proven-rules:
+    executor: factory
+    steps: [{ factory-job: { job: proven-rules } }]
   review-quorum:
     executor: factory
     steps: [{ factory-job: { job: review-quorum } }]
@@ -58,6 +66,7 @@ workflows:
       - factory-lint: { context: [factory] }
       - factory-feature-verification: { context: [factory], requires: [factory-gate] }
       - review-quorum: { context: [factory] }
+      - factory-proven-rules: { context: [factory] }
       # factory:analysis-workflow
   factory-scheduled:
     when:

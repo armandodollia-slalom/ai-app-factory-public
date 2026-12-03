@@ -1,0 +1,36 @@
+# Reproduction (after the fact) of the second failed run: the first wrapper put --solver-path between "translate" and "cs"
+$ ../tools/dafny/dafny translate --solver-path ../tools/venv/bin/z3 cs OrderRules.dfy --output ../build-tmp/x
+'--solver-path' was not matched. Did you mean one of the following?
+--solver-path
+Unhandled exception: System.NullReferenceException: Object reference not set to an instance of an object.
+   at Microsoft.Dafny.DafnyOptions.SetZ3ExecutablePath(ErrorReporter errorReporter, IOrigin token) in /Users/runner/work/dafny/dafny/dafny/Source/DafnyCore/DafnyOptions.cs:line 1233
+   at Microsoft.Dafny.DafnyOptions.ProcessSolverOptions(ErrorReporter errorReporter, IOrigin token) in /Users/runner/work/dafny/dafny/dafny/Source/DafnyCore/DafnyOptions.cs:line 943
+   at Microsoft.Dafny.SynchronousCliCompilation.BoogieAsync(ErrorReporter errorReporter, DafnyOptions options, String baseName, IEnumerable`1 boogiePrograms, String programId) in /Users/runner/work/dafny/dafny/dafny/Source/DafnyDriver/Legacy/SynchronousCliCompilation.cs:line 425
+   at Microsoft.Dafny.SynchronousCliCompilation.BoogieAsync(ErrorReporter errorReporter, DafnyOptions options, String baseName, IEnumerable`1 boogiePrograms, String programId) in /Users/runner/work/dafny/dafny/dafny/Source/DafnyDriver/Legacy/SynchronousCliCompilation.cs:line 447
+   at Microsoft.Dafny.SynchronousCliCompilation.ProcessFilesAsync(IReadOnlyList`1 dafnyFiles, ReadOnlyCollection`1 otherFileNames, DafnyOptions options, ProofDependencyManager depManager, Boolean lookForSnapshots, String programId) in /Users/runner/work/dafny/dafny/dafny/Source/DafnyDriver/Legacy/SynchronousCliCompilation.cs:line 311
+   at Microsoft.Dafny.SynchronousCliCompilation.Run(DafnyOptions options) in /Users/runner/work/dafny/dafny/dafny/Source/DafnyDriver/Legacy/SynchronousCliCompilation.cs:line 61
+   at Microsoft.Dafny.TranslateCommand.<>c__DisplayClass3_0.<<Create>b__0>d.MoveNext() in /Users/runner/work/dafny/dafny/dafny/Source/DafnyDriver/Commands/TranslateCommand.cs:line 48
+--- End of stack trace from previous location ---
+   at Microsoft.Dafny.DafnyNewCli.<>c__DisplayClass5_0.<<SetHandlerUsingDafnyOptionsContinuation>g__Handle|0>d.MoveNext() in /Users/runner/work/dafny/dafny/dafny/Source/DafnyDriver/DafnyNewCli.cs:line 146
+--- End of stack trace from previous location ---
+   at System.CommandLine.Invocation.AnonymousCommandHandler.InvokeAsync(InvocationContext context)
+   at System.CommandLine.Invocation.InvocationPipeline.<>c__DisplayClass4_0.<<BuildInvocationChain>b__0>d.MoveNext()
+--- End of stack trace from previous location ---
+   at System.CommandLine.Builder.CommandLineBuilderExtensions.<>c__DisplayClass17_0.<<UseParseErrorReporting>b__0>d.MoveNext()
+--- End of stack trace from previous location ---
+   at System.CommandLine.Builder.CommandLineBuilderExtensions.<>c__DisplayClass12_0.<<UseHelp>b__0>d.MoveNext()
+--- End of stack trace from previous location ---
+   at Microsoft.Dafny.DafnyNewCli.<>c__DisplayClass17_0.<<AddDeveloperHelp>b__1>d.MoveNext() in /Users/runner/work/dafny/dafny/dafny/Source/DafnyDriver/DafnyNewCli.cs:line 277
+--- End of stack trace from previous location ---
+   at System.CommandLine.Builder.CommandLineBuilderExtensions.<>c__DisplayClass22_0.<<UseVersionOption>b__0>d.MoveNext()
+--- End of stack trace from previous location ---
+   at System.CommandLine.Builder.CommandLineBuilderExtensions.<>c__DisplayClass19_0.<<UseTypoCorrections>b__0>d.MoveNext()
+--- End of stack trace from previous location ---
+   at System.CommandLine.Builder.CommandLineBuilderExtensions.<>c.<<UseSuggestDirective>b__18_0>d.MoveNext()
+--- End of stack trace from previous location ---
+   at System.CommandLine.Builder.CommandLineBuilderExtensions.<>c__DisplayClass16_0.<<UseParseDirective>b__0>d.MoveNext()
+--- End of stack trace from previous location ---
+   at System.CommandLine.Builder.CommandLineBuilderExtensions.<>c.<<RegisterWithDotnetSuggest>b__5_0>d.MoveNext()
+--- End of stack trace from previous location ---
+   at System.CommandLine.Builder.CommandLineBuilderExtensions.<>c__DisplayClass8_0.<<UseExceptionHandler>b__0>d.MoveNext()
+exit 1

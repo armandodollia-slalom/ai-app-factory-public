@@ -1,8 +1,7 @@
 import fs from 'node:fs';
 import { registerConfigSecrets } from './redact.mjs';
-import os from 'node:os';
 import path from 'node:path';
-import { run } from './util.mjs';
+import { expandHome, isInside, run } from './util.mjs';
 import { policyTopologyProblems } from './policy-topology.mjs';
 import { councilProblems, fixedSeatProblems, intercomProblems } from './council-config.mjs';
 import { ORCHESTRATED, poolProblems, poolWarnings } from './pool.mjs';
@@ -173,9 +172,10 @@ export function splitTopology(config) {
 }
 
 // Defaults for a tool outside the stage dispatcher (lsp, stack, teststack) merged with its overlay section.
-export function toolConfig(section, defaults, root = repoRoot()) {
+// `settings`, when given, is the section to apply instead of the checkout's own (the rule gate's, from the base branch).
+export function toolConfig(section, defaults, root = repoRoot(), settings = null) {
   const overlay = repoOverlay(root);
-  return { ...deepMerge(defaults, overlay[section] ?? {}), project: projectModel(root, overlay) };
+  return { ...deepMerge(defaults, settings ?? overlay[section] ?? {}), project: projectModel(root, overlay) };
 }
 
 const slug = (text) => String(text).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'app';
@@ -201,13 +201,15 @@ function originRepo(root) {
   return m ? m[1] : null;
 }
 
-const expandHome = (p) => (p.startsWith('~') ? path.join(os.homedir(), p.slice(1)) : p);
 
 // Hooks and background runs don't load the user's shell profile, so tools installed per user (an SDK in
-// the home folder, ~/.cargo/bin, ...) are often missing from PATH. `project.toolPaths` lists them.
-export function ensureToolPath(toolPaths = [], env = process.env) {
+// the home folder, ~/.cargo/bin, ...) are often missing from PATH. `project.toolPaths` lists them: only absolute folders
+// outside the checkout (`root`), since a checkout's settings come from its branch, and a folder of its own first on PATH
+// would put the change's programs in place of `git` or `node` for everything the factory runs there (the rule gate).
+export function ensureToolPath(toolPaths = [], env = process.env, { root = null } = {}) {
   const dirs = (env.PATH ?? '').split(path.delimiter);
-  const extra = toolPaths.map(expandHome).filter((d) => d && !dirs.includes(d) && fs.existsSync(d));
+  const inside = (d) => root && isInside(fs.realpathSync(d), fs.realpathSync(root));
+  const extra = toolPaths.map(expandHome).filter((d) => d && path.isAbsolute(d) && !dirs.includes(d) && fs.existsSync(d) && !inside(d));
   if (extra.length) env.PATH = [...extra, env.PATH].join(path.delimiter);
 }
 
@@ -258,18 +260,13 @@ export function configWarnings(config) {
   });
 }
 
-// The defaults of every section (scripts/<dir>/config.json), then the repository's own .factory/config.json, so the app
-// repo overrides anything. `stage` names the stage that loads them (config.stage).
-export function loadConfig(stage = null, root = repoRoot()) {
-  const cacheKey = `${root}\0${stage ?? ''}`;
-  if (cache.has(cacheKey)) return cache.get(cacheKey);
-  // Every section's defaults (scripts/<dir>/config.json; settings.mjs), whichever stage loads them.
-  // An opt-in section's defaults apply only when the repository names the section (its presence turns it on).
-  const overlay = repoOverlay(root);
-  let config = Object.fromEntries(Object.entries(defaultSettings()).filter(([k]) => !(OPT_IN.includes(k) && (overlay[k] === undefined || overlay[k] === null))));
-  config = deepMerge(config, overlay);
+// The settings an overlay gives in the checkout at `root`: every section's defaults (scripts/<dir>/config.json;
+// settings.mjs), an opt-in section's only when the overlay names it (its presence turns it on), the overlay over them, the
+// project model, and the ticket and board defaults. loadConfig's, and the rule gate's from the base branch's overlay
+// (rules/lib/select.mjs trustedConfig).
+export function settingsOf(root, overlay) {
+  const config = deepMerge(Object.fromEntries(Object.entries(defaultSettings()).filter(([k]) => !(OPT_IN.includes(k) && (overlay[k] === undefined || overlay[k] === null)))), overlay);
   config.project = projectModel(root, overlay);
-  config.installRoot = INSTALL_ROOT;
   // The ticket repository defaults to this checkout's GitHub origin.
   if (config.tickets && !config.tickets.repo) config.tickets.repo = originRepo(root);
   // So does the story board: same repository, its owner, and a project named after the project.
@@ -278,8 +275,21 @@ export function loadConfig(stage = null, root = repoRoot()) {
     config.board.owner ??= config.tickets.repo.split('/')[0];
     config.board.projectTitle ??= `${config.project.name} story board`;
   }
+  return config;
+}
+
+// The defaults of every section (scripts/<dir>/config.json), then the repository's own .factory/config.json, so the app
+// repo overrides anything. `stage` names the stage that loads them (config.stage).
+export function loadConfig(stage = null, root = repoRoot()) {
+  const cacheKey = `${root}\0${stage ?? ''}`;
+  if (cache.has(cacheKey)) return cache.get(cacheKey);
+  // Every section's defaults (scripts/<dir>/config.json; settings.mjs), whichever stage loads them.
+  // An opt-in section's defaults apply only when the repository names the section (its presence turns it on).
+  const overlay = repoOverlay(root);
+  const config = settingsOf(root, overlay);
+  config.installRoot = INSTALL_ROOT;
   config.mainRoot = mainCheckout(root);
-  ensureToolPath(config.project.toolPaths);
+  ensureToolPath(config.project.toolPaths, process.env, { root });
   config.root = root;
   config.stage = stage;
   config.agent.cmd = process.env.PIPELINE_AGENT_CMD || null;

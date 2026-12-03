@@ -28,7 +28,7 @@ The lane names below are the defaults (`board.columns`).
 
 | Lane | Reached by |
 | --- | --- |
-| Backlog | `board setup` (every card without a lane). Not ready for implementation |
+| Backlog | `board setup` (every card without a lane), `board new`, `factory story write`. Not ready for implementation. A story the [story council](story-writing.md) drafted waits here with `needs-human` until its owner answers the review; an approved review moves it to Ready (`board resolve-check`) |
 | Ready | you, when a story is ready for implementation |
 | In Progress | the **claim** when `factory implement run` (or an interactive `factory start <KEY>`) begins the story, with a comment naming the user and machine; and the **product-bug** event when feature verification finds bugs in the implementation and the story goes back to the implementer, with a comment listing the bugs |
 | Testing | the **testing** event: the architecture review approved the code and feature verification started writing and verifying the automated tests (again after every bug fix) |

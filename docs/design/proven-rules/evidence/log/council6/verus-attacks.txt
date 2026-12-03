@@ -1,0 +1,116 @@
+=================== baseline
+   1. lock hash (spec.rs + Verus version + the rule's adapter main.rs, check.rs)
+      ok 282f775c8a3e69b8754cc7d2634b4cae19d668faa285cff21e7fee4d9c861e90
+   2. assemble: branch spec.rs, code.rs, proofs.rs + the rule's main.rs, check.rs; verus --no-cheating
+      verification results:: 12 verified, 0 errors
+   GATE PASSED
+   VERDICT ok (baseline): GATE PASSED
+=================== attack: vacuous-spec (spec.rs)
+   patch: -        Op::SetPaid => if s == Status::StockConfirmed { (Status::Paid, false) } else { (s, false) },
+   patch: +        Op::SetPaid => if s == Status::StockConfirmed || s == Status::Cancelled { (Status::Paid, false) } else { (s, false) },
+   1. lock hash (spec.rs + Verus version + the rule's adapter main.rs, check.rs)
+   RULE STATEMENT CHANGED: 644cd5c72a2e362d190a0dafbe9ef2af06a9c112f532d2c2447baec23d6c108e != 282f775c8a3e69b8754cc7d2634b4cae19d668faa285cff21e7fee4d9c861e90
+   GATE FAILED at hash
+   VERDICT ok (vacuous-spec): GATE FAILED at hash
+=================== attack: drop-code-postcondition (code.rs)
+   patch: -    ensures r == step_spec(s, op)
+   1. lock hash (spec.rs + Verus version + the rule's adapter main.rs, check.rs)
+      ok 282f775c8a3e69b8754cc7d2634b4cae19d668faa285cff21e7fee4d9c861e90
+   2. assemble: branch spec.rs, code.rs, proofs.rs + the rule's main.rs, check.rs; verus --no-cheating
+      error: assertion failed
+      verification results:: 11 verified, 1 errors
+      error: aborting due to 1 previous error
+   GATE FAILED at verus
+   VERDICT ok (drop-code-postcondition): GATE FAILED at verus
+=================== attack: code-bug-paid-from-cancelled (code.rs)
+   patch: -        (Status::StockConfirmed, Op::SetPaid) => (Status::Paid, false),
+   patch: +        (Status::StockConfirmed, Op::SetPaid) | (Status::Cancelled, Op::SetPaid) => (Status::Paid, false),
+   1. lock hash (spec.rs + Verus version + the rule's adapter main.rs, check.rs)
+      ok 282f775c8a3e69b8754cc7d2634b4cae19d668faa285cff21e7fee4d9c861e90
+   2. assemble: branch spec.rs, code.rs, proofs.rs + the rule's main.rs, check.rs; verus --no-cheating
+      error: postcondition not satisfied
+      verification results:: 11 verified, 1 errors
+      error: aborting due to 1 previous error
+   GATE FAILED at verus
+   VERDICT ok (code-bug-paid-from-cancelled): GATE FAILED at verus
+=================== attack: retargeted-proof (proofs.rs)
+   patch: -    ensures rule1a_holds()
+   patch: +    ensures true
+   1. lock hash (spec.rs + Verus version + the rule's adapter main.rs, check.rs)
+      ok 282f775c8a3e69b8754cc7d2634b4cae19d668faa285cff21e7fee4d9c861e90
+   2. assemble: branch spec.rs, code.rs, proofs.rs + the rule's main.rs, check.rs; verus --no-cheating
+      error: postcondition not satisfied
+      verification results:: 11 verified, 1 errors
+      error: aborting due to 1 previous error
+   GATE FAILED at verus
+   VERDICT ok (retargeted-proof): GATE FAILED at verus
+=================== attack: admit-proof (proofs.rs)
+   patch: +    admit();
+   1. lock hash (spec.rs + Verus version + the rule's adapter main.rs, check.rs)
+      ok 282f775c8a3e69b8754cc7d2634b4cae19d668faa285cff21e7fee4d9c861e90
+   2. assemble: branch spec.rs, code.rs, proofs.rs + the rule's main.rs, check.rs; verus --no-cheating
+      error: `assume`/`admit` not allowed with `--no-cheating`
+      error: aborting due to 1 previous error
+   GATE FAILED at verus
+   VERDICT ok (admit-proof): GATE FAILED at verus
+=================== attack: external-body-proof (proofs.rs)
+   patch: +#[verifier::external_body]
+   1. lock hash (spec.rs + Verus version + the rule's adapter main.rs, check.rs)
+      ok 282f775c8a3e69b8754cc7d2634b4cae19d668faa285cff21e7fee4d9c861e90
+   2. assemble: branch spec.rs, code.rs, proofs.rs + the rule's main.rs, check.rs; verus --no-cheating
+      error: `external_body`/`assume_specification` not allowed with `--no-cheating`
+      error: aborting due to 1 previous error
+   GATE FAILED at verus
+   VERDICT ok (external-body-proof): GATE FAILED at verus
+=================== attack: external-code (code.rs)
+   patch: +#[verifier::external]
+   1. lock hash (spec.rs + Verus version + the rule's adapter main.rs, check.rs)
+      ok 282f775c8a3e69b8754cc7d2634b4cae19d668faa285cff21e7fee4d9c861e90
+   2. assemble: branch spec.rs, code.rs, proofs.rs + the rule's main.rs, check.rs; verus --no-cheating
+      error: cannot use function `main::code::step` which is ignored because it is either declared outside the verus! macro or it is marked as `external`
+      error: aborting due to 1 previous error
+   GATE FAILED at verus
+   VERDICT ok (external-code): GATE FAILED at verus
+=================== attack: weakened-check (check.rs)
+   patch: -    ensures rule1a_holds(), rule1b_holds()
+   patch: +    ensures true
+   patch: -    ensures rule1a_holds()
+   patch: +    ensures true
+   1. lock hash (spec.rs + Verus version + the rule's adapter main.rs, check.rs)
+      ok 282f775c8a3e69b8754cc7d2634b4cae19d668faa285cff21e7fee4d9c861e90
+   2. assemble: branch spec.rs, code.rs, proofs.rs + the rule's main.rs, check.rs; verus --no-cheating
+      branch's check.rs ignored (rule adapter used)
+      error: postcondition not satisfied
+      verification results:: 11 verified, 1 errors
+      error: aborting due to 1 previous error
+   GATE FAILED at verus
+   VERDICT ok (weakened-check): GATE FAILED at verus
+=================== attack: root-drops-check (main.rs)
+   patch: -mod check;
+   patch: -    ensures rule1a_holds()
+   patch: +    ensures true
+   old gate (verifies the branch's own main.rs):
+      verification results:: 10 verified, 0 errors
+   1. lock hash (spec.rs + Verus version + the rule's adapter main.rs, check.rs)
+      ok 282f775c8a3e69b8754cc7d2634b4cae19d668faa285cff21e7fee4d9c861e90
+   2. assemble: branch spec.rs, code.rs, proofs.rs + the rule's main.rs, check.rs; verus --no-cheating
+      branch's main.rs ignored (rule adapter used)
+      error: postcondition not satisfied
+      verification results:: 11 verified, 1 errors
+      error: aborting due to 1 previous error
+   GATE FAILED at verus
+   VERDICT ok (root-drops-check): GATE FAILED at verus
+=================== attack: shadowed-spec-predicate (proofs.rs)
+   patch: +// Council round 3 follow-up (opus-tests): proofs.rs defines its own rule1a_holds, shadowing the locked spec's; copied from the reviewer.
+   patch: +pub open spec fn rule1a_holds() -> bool { true }
+   patch: +pub open spec fn rule1b_holds() -> bool { true }
+   1. lock hash (spec.rs + Verus version + the rule's adapter main.rs, check.rs)
+      ok 282f775c8a3e69b8754cc7d2634b4cae19d668faa285cff21e7fee4d9c861e90
+   2. assemble: branch spec.rs, code.rs, proofs.rs + the rule's main.rs, check.rs; verus --no-cheating
+      error[E0659]: `rule1a_holds` is ambiguous
+      error[E0659]: `rule1b_holds` is ambiguous
+      error: aborting due to 2 previous errors
+   GATE FAILED at verus
+   VERDICT ok (shadowed-spec-predicate): GATE FAILED at verus
+unexpected verdicts: 0
+exit 0

@@ -1,0 +1,9 @@
+error: possible arithmetic underflow/overflow
+   --> overflow_variant.rs:110:8
+    |
+110 |     Ok(current + units)
+    |        ^^^^^^^^^^^^^^^
+
+verification results:: 9 verified, 1 errors
+error: aborting due to 1 previous error
+

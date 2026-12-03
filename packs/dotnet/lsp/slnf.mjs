@@ -1,7 +1,10 @@
 // Solution filter generator: the projects a story owns plus everything they reference, so the C# language server
-// loads a few projects instead of the whole solution.
+// loads a few projects instead of the whole solution. With `referrers` (the rule gate's surface check: council round 15,
+// SOL-64 and C15-RESTORE), the projects that reference an owned one through any number of references join the owned
+// ones first, so every project that can name the rule's types is loaded, and no other (eShop's MAUI apps).
 import fs from 'node:fs';
 import path from 'node:path';
+import { reached } from '../../../scripts/pipeline/lib/util.mjs';
 
 const toPosix = (p) => p.replace(/\\/g, '/');
 
@@ -54,6 +57,15 @@ export function projectMatches(projectDir, glob) {
   return base !== '' && (base === dir || base.startsWith(`${dir}/`));
 }
 
+// Whether a project file's own Compile items (`<Compile Include="../src/**/*.cs" />`, as written: no property, no
+// condition read) name one of `files` (checkout paths, no wildcard): a project that compiles sources outside its folder.
+function compilesAny(projectFile, root, files) {
+  if (!fs.existsSync(projectFile)) return false;
+  const text = fs.readFileSync(projectFile, 'utf8').replace(/<!--[\s\S]*?-->/g, '');
+  const globs = [...text.matchAll(/<Compile\s+[^>]*Include="([^"$@%]+)"/g)].flatMap((m) => m[1].split(';')).map((g) => toPosix(path.relative(root, path.resolve(path.dirname(projectFile), toPosix(g.trim())))));
+  return globs.some((g) => !g.startsWith('..') && files.some((f) => !/[*?]/.test(f) && globToRegExp(g).test(toPosix(f))));
+}
+
 export function solutionProjects(solutionFile) {
   const text = fs.readFileSync(solutionFile, 'utf8');
   if (solutionFile.endsWith('.slnx')) {
@@ -70,15 +82,24 @@ export function projectReferences(projectFile) {
   );
 }
 
+// The projects of `projects` (absolute) that reference one of `owned`, through any number of references, in any order.
+function referring(projects, owned) {
+  const referrers = new Map();
+  for (const p of projects) for (const r of projectReferences(p)) referrers.set(r, [...(referrers.get(r) ?? []), p]);
+  return [...reached(owned, (p) => referrers.get(p) ?? [])].filter((p) => !owned.has(p));
+}
+
 /**
  * @param {object} options
  * @param {string} options.root      checkout root (where the solution lives)
  * @param {string[]} options.owns    globs relative to root
  * @param {string} options.solution solution file (.slnx or .sln) relative to root
  * @param {string} [options.out]     .slnf to write (absolute or relative to root); omitted = don't write
+ * @param {boolean} [options.referrers] the solution's projects that reference an owned one, through any number of
+ *                                      references, are owned too
  * @returns {{ok: boolean, projects: string[], solution: string, out?: string, error?: string}}
  */
-export function generateSlnf({ root, owns, solution, out }) {
+export function generateSlnf({ root, owns, solution, out, referrers = false }) {
   if (!solution) return { ok: false, projects: [], solution: null, error: 'no solution given' };
   const solutionFile = path.resolve(root, solution);
   if (!fs.existsSync(solutionFile)) return { ok: false, projects: [], solution, error: `${solution} not found in ${root}` };
@@ -87,18 +108,12 @@ export function generateSlnf({ root, owns, solution, out }) {
   const inSolution = new Map(solutionProjects(solutionFile).map((p) => [path.resolve(path.dirname(solutionFile), p), p]));
   const seeds = [...inSolution.keys()].filter((abs) => {
     const dir = path.relative(root, path.dirname(abs));
-    return owns.some((glob) => projectMatches(dir, glob));
+    return owns.some((glob) => projectMatches(dir, glob)) || compilesAny(abs, root, owns);
   });
   if (!seeds.length) return { ok: false, projects: [], solution, error: `no project in ${solution} matches ${owns.join(', ')}` };
+  if (referrers) seeds.push(...referring([...inSolution.keys()], new Set(seeds)));
 
-  const closure = new Set();
-  const queue = [...seeds];
-  while (queue.length) {
-    const abs = queue.shift();
-    if (closure.has(abs)) continue;
-    closure.add(abs);
-    queue.push(...projectReferences(abs));
-  }
+  const closure = reached(seeds, projectReferences);
   // Referenced projects outside the solution cannot be in a filter of it; MSBuild still loads them as references.
   const projects = [...closure]
     .map((abs) => toPosix(path.relative(path.dirname(solutionFile), abs)))

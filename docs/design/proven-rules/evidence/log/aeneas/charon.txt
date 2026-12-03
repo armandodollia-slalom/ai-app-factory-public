@@ -1,0 +1,5 @@
+warning: `cargo miri setup` failed for target `aarch64-apple-darwin`; falling back to rustc's default sysroot: error: 'cargo-miri' is not installed for the toolchain 'nightly-2026-09-17-aarch64-apple-darwin'.
+help: run `rustup component add --toolchain nightly-2026-09-17-aarch64-apple-darwin miri` to install it
+   Compiling order_rules v0.1.0 (<spike>/aeneas/order_rules)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 13.81s
+charon cargo --preset=aeneas  0.41s user 6.43s system 43% cpu 15.749 total

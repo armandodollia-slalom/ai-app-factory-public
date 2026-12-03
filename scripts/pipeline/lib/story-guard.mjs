@@ -10,16 +10,12 @@ import path from 'node:path';
 import { INSTALL_ROOT } from './config.mjs';
 import { activeStoryFile } from './stories.mjs';
 import { setting } from './settings.mjs';
-import { escapeRe } from './util.mjs';
+import { escapeRe, isInside as inside } from './util.mjs';
 
 const TICKET_KEY = /^([A-Z][A-Z0-9]*-\d+|(?:epic|spike)-[\w-]+)$/;
 
 const PATH_KEYS = ['file_path', 'path', 'notebook_path', 'absolute_path', 'dir_path', 'directory', 'glob'];
 const isSearch = (tool) => /grep|search/i.test(tool ?? '');
-const inside = (child, parent) => {
-  const rel = path.relative(parent, child);
-  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
-};
 // The fixed part of a glob, e.g. .factory/state/board/*/story.md -> .factory/state/board.
 const staticPrefix = (p) => p.split(/[*?[{]/)[0].replace(/\/+$/, '') || '.';
 

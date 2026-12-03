@@ -1,0 +1,2 @@
+$ grep -rn -E "Set(AwaitingValidation|StockConfirmed|Paid|Shipped|Cancelled)Status" eshop-ro/tests
+matches: 0

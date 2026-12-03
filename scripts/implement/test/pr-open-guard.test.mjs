@@ -50,6 +50,30 @@ test('a PR is opened only by the shared delivery, through its two host adapters'
   for (const c of callers(/['"]pr['"],\s*['"]create['"]|\bpr create\b(?!\(| failed)/)) assert.match(c, /^scripts\/pipeline\/lib\/(hosts|bot)\b/, c);
 });
 
+// The rule store review's pull request (proven rules, persist.mjs; council round 2, F7): `board resolve-check` applies the
+// owner's answers on a branch and hands it to the delivery's lessons adapter (`publish`), the delivery's `open` for a
+// pull request with no ticket. These are the adapter's only callers; persist opens nothing itself; and the adapter's
+// CI gate runs with no fixing round (a red branch opens no pull request: discover.test.mjs runs it).
+test('the rules review\'s pull request is a caller of the shared delivery, after its branch CI, and opens nothing on its own', () => {
+  assert.deepEqual(callers(/\bpublish\(config, \{ branch/), ['scripts/retro/lib/lessons.mjs:lessonsCommand', 'scripts/retro/lib/lessons.mjs:publish', 'scripts/rules/lib/persist.mjs:deliverReview']);
+  assert.deepEqual(callers(/\bdeliverReview\(/), ['scripts/rules/lib/persist.mjs:applyOnBase', 'scripts/rules/lib/persist.mjs:deliverReview']);
+  assert.deepEqual(callers(/\.deliver\?\.\(/), ['scripts/board/lib/escalation.mjs:finishReview'], 'resolve-check runs the review\'s delivery');
+  const persist = fs.readFileSync(path.join(root, 'scripts/rules/lib/persist.mjs'), 'utf8');
+  assert.doesNotMatch(persist, /openPullRequest|\.pr\.open\(|['"]pr['"],\s*['"]create['"]|deliverFinished\(/, 'persist reaches a pull request only through publish');
+  const deliver = persist.slice(persist.indexOf('export async function deliverReview('));
+  assert.match(deliver, /return publish\(config, \{ branch, push: true,/, 'pushed and delivered, never only committed');
+  assert.doesNotMatch(deliver.slice(0, deliver.indexOf('\n}\n')), /\bopen:/, 'no `open` of its own: the adapter\'s, through deliverFinished');
+  const lessons = fs.readFileSync(path.join(root, 'scripts/retro/lib/lessons.mjs'), 'utf8');
+  const pub = lessons.slice(lessons.indexOf('export async function publish('), lessons.indexOf('\n}\n', lessons.indexOf('export async function publish(')));
+  assert.match(pub, /gate: \(opts\) => \(deps\.io\?\.gate \?\? ciGate\)\(\{ \.\.\.opts, fixRounds: 0 \}\)/, 'the branch CI is proven, with no fixing round');
+  // `board resolve-check` hands one publisher to the branch's push and to the delivery, and awaits the delivery.
+  const board = fs.readFileSync(path.join(root, 'scripts/board/board.mjs'), 'utf8');
+  const resolve = board.slice(board.indexOf("case 'resolve-check':"), board.indexOf("case 'clear-reopened':"));
+  assert.match(resolve, /deliveryDeps: await reviewDelivery\(config\) \}\);[\s\S]*return reportDelivery\(r,/);
+  const helper = board.slice(board.indexOf('async function reviewDelivery('), board.indexOf('\n}\n', board.indexOf('async function reviewDelivery(')));
+  assert.match(helper, /return \{ publisher: await \(await import\('\.\.\/pipeline\/lib\/bot\.mjs'\)\)\.prPublisher\(config\) \};/);
+});
+
 test('the delivery opens only after the branch CI proof and the gate rating, and never pushes to an open PR outside it', () => {
   const src = fs.readFileSync(path.join(root, 'scripts/implement/lib/implement.mjs'), 'utf8');
   const fn = src.slice(src.indexOf('export async function deliverFinished('), src.indexOf('\nexport function adoptOpenedPr('));

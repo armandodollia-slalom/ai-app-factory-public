@@ -1,5 +1,6 @@
 import { activeStory, resolveStory } from './stories.mjs';
 import { setting } from './settings.mjs';
+import { isDisabled } from './config.mjs';
 
 export function parseArgs(argv, valueFlags = new Set()) {
   const positional = [];
@@ -99,4 +100,29 @@ export function runMain(main, tag) {
       process.exit(1);
     },
   );
+}
+
+// A stage CLI's `hook <event>`, the same for every stage: story-start resets the stage's state for the story (it comes
+// from the `pipeline start` command, not an agent hook, so it resets even when hooks are disabled); stop runs the
+// stage's stop hook on the active story and prints its output; session-start prints the stage's context.
+export async function stageHook(config, positional, { reset, stop, session }) {
+  const event = positional[0];
+  if (event === 'story-start') {
+    reset(config, requireStory(config, positional[1]));
+    return 0;
+  }
+  if (isDisabled()) return 0;
+  const payload = await readPayload();
+  const story = activeStory(config);
+  if (event === 'stop') {
+    const output = story ? await stop(config, story, payload) : null;
+    if (output) process.stdout.write(JSON.stringify(output));
+    return 0;
+  }
+  if (event === 'session-start') {
+    process.stdout.write(session(config, story));
+    return 0;
+  }
+  console.error(`Unknown hook event "${event}".`);
+  return 2;
 }

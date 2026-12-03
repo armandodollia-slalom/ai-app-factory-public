@@ -1,0 +1,35 @@
+✔ [12/17] Built OrderModel.Spec:c.o (141ms)
+✔ [13/17] Built OrderModel.Model:c.o (269ms)
+✖ [14/17] Building Main (654ms)
+trace: .> LEAN_PATH=<spike>/lean/.lake/build/lib/lean <spike>/tools/elan/toolchains/leanprover--lean4---v4.36.0/bin/lean <spike>/lean/Main.lean -o <spike>/lean/.lake/build/lib/lean/Main.olean -i <spike>/lean/.lake/build/lib/lean/Main.ilean -c <spike>/lean/.lake/build/ir/Main.c --setup <spike>/lean/.lake/build/ir/Main.setup.json --json
+error: Main.lean:54:13: failed to synthesize instance of type class
+  Inhabited AddCall
+
+Hint: Adding the command `deriving instance Inhabited for OrderModel.AddCall` may allow Lean to derive the missing instance.
+error: Main.lean:55:33: Invalid field notation: Type of
+  c
+is not known; cannot resolve field `pid`
+
+Hint: Consider replacing the field projection with a call to one of the following:
+  • `AddCall.pid`
+  • `IO.Process.Child.pid`
+error: Main.lean:55:39: Invalid field notation: Type of
+  c
+is not known; cannot resolve field `price`
+
+Hint: Consider replacing the field projection `.price` with a call to the function `AddCall.price`.
+error: Main.lean:55:47: Invalid field notation: Type of
+  c
+is not known; cannot resolve field `disc`
+
+Hint: Consider replacing the field projection `.disc` with a call to the function `AddCall.disc`.
+error: Main.lean:55:54: Invalid field notation: Type of
+  c
+is not known; cannot resolve field `units`
+
+Hint: Consider replacing the field projection with a call to one of the following:
+  • `AddCall.units`
+  • `Item.units`
+Some required targets logged failures:
+- Main
+error: build failed

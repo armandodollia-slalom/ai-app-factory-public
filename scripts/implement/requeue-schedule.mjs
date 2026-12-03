@@ -12,7 +12,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs, runMain } from '../pipeline/lib/cli.mjs';
 import { INSTALL_ROOT, loadConfig, repoRoot } from '../pipeline/lib/config.mjs';
-import { run } from '../pipeline/lib/util.mjs';
+import { CHILD_ENV, run } from '../pipeline/lib/util.mjs';
 import { lastRequeue } from './lib/requeue.mjs';
 
 // One launchd agent per project (`project.name`), so two repositories on one machine never share a timer.
@@ -21,7 +21,7 @@ export const labelFor = (projectName) => (projectName ? `${LABEL}.${projectName}
 // Environment the agent CLIs and the pipeline need; everything else (secrets included) stays out of the
 // plist: the agent CLIs use their own sign-in. A toolchain's own variables (an SDK root, for example) are
 // added with `implement.requeue.envKeys` in .factory/config.json.
-const ENV_KEYS = ['PATH', 'HOME', 'PIPELINE_AGENT_CLI', 'PIPELINE_AGENT_CMD', 'PIPELINE_BOARD', 'CLAUDE_CONFIG_DIR', 'GH_CONFIG_DIR', 'LANG'];
+const ENV_KEYS = [...CHILD_ENV, 'PIPELINE_AGENT_CLI', 'PIPELINE_AGENT_CMD', 'PIPELINE_BOARD', 'CLAUDE_CONFIG_DIR', 'GH_CONFIG_DIR'];
 
 const xml = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 

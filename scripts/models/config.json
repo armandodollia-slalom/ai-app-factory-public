@@ -41,6 +41,11 @@
     "pr-check-fixer": "opus",
     "bug-triage": "opus",
     "escalation-questions": "sonnet",
+    "rule-formaliser": "opus",
+    "rule-prover": "opus",
+    "story-writer": "opus",
+    "rule-discoverer": "opus",
+    "story-verifier": "sonnet",
     "demo-narrator": "sonnet",
     "retro": "sonnet"
   }

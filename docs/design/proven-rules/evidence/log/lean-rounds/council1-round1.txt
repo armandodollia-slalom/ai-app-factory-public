@@ -1,0 +1,101 @@
+✔ [2/10] Built OrderModel.Model (688ms)
+✔ [4/10] Built OrderModel.Spec (578ms)
+✖ [6/10] Building OrderModel.Proofs (718ms)
+trace: .> LEAN_PATH=<spike>/lean/.lake/build/lib/lean <spike>/tools/elan/toolchains/leanprover--lean4---v4.36.0/bin/lean <spike>/lean/OrderModel/Proofs.lean -o <spike>/lean/.lake/build/lib/lean/OrderModel/Proofs.olean -i <spike>/lean/.lake/build/lib/lean/OrderModel/Proofs.ilean -c <spike>/lean/.lake/build/ir/OrderModel/Proofs.c --setup <spike>/lean/.lake/build/ir/OrderModel/Proofs.setup.json --json
+error: OrderModel/Proofs.lean:127:32: `simp` made no progress
+error: OrderModel/Proofs.lean:130:12: Tactic `split` failed: Could not split an `if` or `match` expression in the goal
+
+Hint: If you meant to destruct this conjunction, use the `cases` tactic instead
+
+Hint: Use `set_option trace.split.failure true` to display additional diagnostic information
+
+case h_1.isTrue.isFalse.isFalse
+S : Int
+items : List Item
+pid : Nat
+price disc units : Int
+hp : 0 ≤ price
+hS : 0 ≤ S
+hb : S + max units 0 ≤ 2147483647
+h : ItemsOk S items
+mono : ∀ (T : Int), ItemsOk T items → T ≤ S + max units 0 → ItemsOk (S + max units 0) items
+hle : S ≤ S + max units 0
+x✝ : Option Item
+it✝ : Item
+heq✝ : List.find? (fun x => decide (x.productId = pid)) items = some it✝
+h✝² : disc > it✝.discount
+h✝¹ : ¬disc < 0
+h✝ : ¬units < 0
+x : Item
+hx :
+  x ∈
+    List.map
+      (fun x =>
+        if x.productId = pid then
+          { productId := it✝.productId, unitPrice := it✝.unitPrice, discount := disc, units := it✝.units }
+        else x)
+      items
+⊢ 0 ≤ x.unitPrice ∧ 0 ≤ x.units ∧ x.units ≤ S + max units 0
+error: OrderModel/Proofs.lean:135:12: Tactic `apply` failed: could not unify the type of `map_ok S ?m.176 items ?m.178 ?m.179 h`
+  ItemsOk ?m.176 (List.map ?m.178 items)
+with the goal
+  ∀ (x : Item),
+    0 ≤ x.unitPrice ∧ 0 ≤ x.units ∧ x.units ≤ S + max units 0 →
+      0 ≤
+          (if x.productId = pid then
+              { productId := x.productId, unitPrice := x.unitPrice, discount := x.discount,
+                units := wrap32 (x.units + units) }
+            else x).unitPrice ∧
+        0 ≤
+            (if x.productId = pid then
+                { productId := x.productId, unitPrice := x.unitPrice, discount := x.discount,
+                  units := wrap32 (x.units + units) }
+              else x).units ∧
+          (if x.productId = pid then
+                { productId := x.productId, unitPrice := x.unitPrice, discount := x.discount,
+                  units := wrap32 (x.units + units) }
+              else x).units ≤
+            S + max units 0
+
+S : Int
+items : List Item
+pid : Nat
+price disc units : Int
+hp : 0 ≤ price
+hS : 0 ≤ S
+hb : S + max units 0 ≤ 2147483647
+h : ItemsOk S items
+mono : ∀ (T : Int), ItemsOk T items → T ≤ S + max units 0 → ItemsOk (S + max units 0) items
+hle : S ≤ S + max units 0
+x✝ : Option Item
+it✝ : Item
+heq✝ : List.find? (fun x => decide (x.productId = pid)) items = some it✝
+h✝² : disc > it✝.discount
+h✝¹ : ¬disc < 0
+h✝ : ¬units < 0
+⊢ ∀ (x : Item),
+    0 ≤ x.unitPrice ∧ 0 ≤ x.units ∧ x.units ≤ S + max units 0 →
+      0 ≤
+          (if x.productId = pid then
+              { productId := x.productId, unitPrice := x.unitPrice, discount := x.discount,
+                units := wrap32 (x.units + units) }
+            else x).unitPrice ∧
+        0 ≤
+            (if x.productId = pid then
+                { productId := x.productId, unitPrice := x.unitPrice, discount := x.discount,
+                  units := wrap32 (x.units + units) }
+              else x).units ∧
+          (if x.productId = pid then
+                { productId := x.productId, unitPrice := x.unitPrice, discount := x.discount,
+                  units := wrap32 (x.units + units) }
+              else x).units ≤
+            S + max units 0
+error: OrderModel/Proofs.lean:169:11: Type mismatch: After simplification, term
+  h
+ has type
+  ItemsOk S items
+but is expected to have type
+  ItemsOk S (addAll items [])
+Some required targets logged failures:
+- OrderModel.Proofs
+error: build failed

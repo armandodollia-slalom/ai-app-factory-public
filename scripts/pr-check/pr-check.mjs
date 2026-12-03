@@ -13,11 +13,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isMain } from '../pipeline/lib/util.mjs';
-import { parseArgs, readPayload, requireStory, runMain } from '../pipeline/lib/cli.mjs';
-import { INSTALL_ROOT, isDisabled, loadConfig } from '../pipeline/lib/config.mjs';
+import { parseArgs, requireStory, runMain, stageHook } from '../pipeline/lib/cli.mjs';
+import { INSTALL_ROOT, loadConfig } from '../pipeline/lib/config.mjs';
 import { git, git as gitIn } from '../pipeline/lib/git.mjs';
 import { lockFile, RUN_CONDITIONS_FILE, metricsFile, readMetricsLocal } from '../pipeline/lib/state.mjs';
-import { activeStory } from '../pipeline/lib/stories.mjs';
 import { acquireLock, appendJsonl, log, lockHolder, nowIso, readJson, releaseLock, selfProcess, setLogTag, sha, writeJson } from '../pipeline/lib/util.mjs';
 import { renderMockups } from '../implement/lib/mockups.mjs';
 import { isClean, removeCheckout, resolveTarget } from './lib/context.mjs';
@@ -613,28 +612,8 @@ async function main() {
       return 0;
     }
 
-    case 'hook': {
-      const event = positional[0];
-      // story-start comes from the `pipeline start` command, not an agent hook, so it resets even when hooks are disabled.
-      if (event === 'story-start') {
-        resetPrCheck(config, requireStory(config, positional[1]));
-        return 0;
-      }
-      if (isDisabled()) return 0;
-      const payload = await readPayload();
-      const story = activeStory(config);
-      if (event === 'stop') {
-        const output = story ? hookStop(config, story, payload) : null;
-        if (output) process.stdout.write(JSON.stringify(output));
-        return 0;
-      }
-      if (event === 'session-start') {
-        process.stdout.write([sessionContext(config, story), ...interruptedRuns(config)].filter(Boolean).join('\n'));
-        return 0;
-      }
-      console.error(`Unknown hook event "${event}".`);
-      return 2;
-    }
+    case 'hook':
+      return stageHook(config, positional, { reset: resetPrCheck, stop: hookStop, session: (c, story) => [sessionContext(c, story), ...interruptedRuns(c)].filter(Boolean).join('\n') });
 
     case 'recheck': {
       const bg = recheck(config, requireStory(config, positional[0]));

@@ -1,0 +1,7 @@
+
+Dafny program verifier did not attempt verification
+OrderRules.Status.AwaitingValidation:false OrderRules.Status.StockConfirmed:false OrderRules.Status.Paid:false OrderRules.Status.Shipped:false OrderRules.Status.Shipped:true 
+total -1
+real 13.40
+user 1.58
+sys 0.39

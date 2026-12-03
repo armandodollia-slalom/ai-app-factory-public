@@ -1,7 +1,7 @@
 // Test hygiene: a test run removes every temp directory its tests and their processes create, passed or failed
 // (run.mjs, temp-preload.mjs). The suites used to leave about 65,000 directories in $TMPDIR.
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -41,45 +41,85 @@ test('a failing test file that leaves temp directories (its own and a child proc
   }
 });
 
-// No test starts a paid agent: under the runner every agent CLI on PATH is a stand-in that records the call and fails,
-// so a test that reads the failure as an unavailable provider (and passes) still fails its file and the run, naming
-// them. A fake CLI first on PATH is what tests use, and passes.
-test('a test file that starts the real claude fails, and the run names the file; a fake claude first on PATH passes', { skip: process.platform === 'win32' ? 'the stand-ins are shell scripts' : false }, () => {
+// No test starts a paid agent (council round 3, CC-24: one enforcement, the launcher's guard). Under the runner, a test
+// that launches an agent without a fake is refused by the launcher, loudly, naming its file: the file and the run fail,
+// though the test reads a failed run as an unavailable provider. A fake CLI first on PATH is what tests use, and passes.
+// The runner's stand-ins only answer a version probe (not installed, exit 127), the same on every machine.
+test('a test file that launches a real agent fails, naming the file; a fake first on PATH passes; a version probe sees no CLI', { skip: process.platform === 'win32' ? 'the stand-ins are shell scripts' : false }, () => {
   const parent = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'guard-agent-')));
   const fixture = path.join(here, 'fixtures', 'real-agent.fixture.mjs');
   const run = (extra = {}) => {
-    const env = { ...process.env, FACTORY_TEST_TMP_PARENT: parent, ...extra };
-    for (const k of ['FACTORY_TEST_KEEP_TMP', 'FACTORY_TEST_AGENT_CALLS', 'FACTORY_TEST_FILE']) delete env[k];
+    const env = { ...process.env, FACTORY_TEST_TMP_PARENT: parent, PIPELINE_AGENT_CMD: '', ...extra };
+    for (const k of ['FACTORY_TEST_KEEP_TMP', 'FACTORY_TEST_FILE', 'FACTORY_TEST_STANDINS']) delete env[k];
     return spawnSync(process.execPath, [path.join(here, 'run.mjs'), fixture], { encoding: 'utf8', env, timeout: 120_000 });
   };
   try {
     const real = run();
     assert.equal(real.status, 1, real.stdout + real.stderr);
     const out = real.stdout + real.stderr;
-    assert.match(out, /# pass 1\n# fail 1/, 'the test passed, its file failed');
-    assert.match(out, /not ok \d+ - \S*real-agent\.fixture\.mjs\n/);
-    assert.match(out, new RegExp(`a test started a real agent CLI[^\\n]*real-agent\\.fixture\\.mjs\\t[^\\n]*\\tclaude -p --model claude-opus-5-5`));
-    // A process started with a bare environment names no test file: its own file passes, the run fails and says so.
-    const bare = run({ REAL_AGENT_BARE_ENV: '1' });
-    assert.equal(bare.status, 1, bare.stdout + bare.stderr);
-    assert.match(bare.stdout + bare.stderr, /# pass 1\n# fail 0[\s\S]*a test started a real agent CLI: \?\t[^\n]*\tclaude -p --model claude-opus-5-5/);
+    assert.match(out, /# pass 0\n# fail 1/);
+    assert.match(out, new RegExp(`a test started the real (${AGENT_CLIS.join('|')}) agent CLI \\([^)]*ftrun-nohost-[^)]*\\) for the agent echo, in [^\\n]*real-agent\\.fixture\\.mjs`));
     const bin = fs.mkdtempSync(path.join(parent, 'fake-bin-'));
-    fs.writeFileSync(path.join(bin, 'claude'), '#!/bin/sh\necho fake\n', { mode: 0o755 });
+    for (const cli of AGENT_CLIS) fs.writeFileSync(path.join(bin, cli), '#!/bin/sh\necho fake\n', { mode: 0o755 });
     const fake = run({ REAL_AGENT_FAKE_BIN: bin });
     assert.equal(fake.status, 0, fake.stdout + fake.stderr);
-    assert.doesNotMatch(fake.stdout + fake.stderr, /real agent CLI/);
-    // Council r3 (test-value follow-up): every CLI the factory runs (models.pool) or probes (the interview) has its
-    // stand-in, and a version probe of one sees no CLI (exit 127, nothing recorded), the same on every machine.
+    assert.doesNotMatch(fake.stdout + fake.stderr, /real .* agent CLI/);
+    // Every CLI the factory runs (models.pool) or probes (the interview) has its stand-in; a version probe sees none.
     const product = [...new Set([...POOL_CLIS.filter((c) => c !== 'custom'), ...INTERVIEW_CLIS])];
     assert.deepEqual(product.filter((c) => !AGENT_CLIS.includes(c)), [], 'a stand-in for each');
     for (const cli of product) {
-      const other = run({ REAL_AGENT_CLI: cli });
-      assert.equal(other.status, 1, `${cli}: ${other.stdout}${other.stderr}`);
-      assert.match(other.stdout + other.stderr, new RegExp(`a test started a real agent CLI: [^\\n]*\\t${cli} -p --model`), cli);
+      const probe = run({ REAL_AGENT_VERSION: '1', REAL_AGENT_CLI: cli });
+      assert.equal(probe.status, 0, `${cli}: ${probe.stdout}${probe.stderr}`);
     }
-    const probe = run({ REAL_AGENT_VERSION: '1' });
-    assert.equal(probe.status, 0, probe.stdout + probe.stderr);
-    assert.doesNotMatch(probe.stdout + probe.stderr, /real agent CLI/);
+  } finally {
+    fs.rmSync(parent, { recursive: true, force: true });
+  }
+});
+
+// FU-R10-3 (council round 10): a test file whose event loop stays blocked runs past its tests' timeouts and the run's
+// SIGTERM. The run's watchdog (temp-preload.mjs) ends it after FACTORY_TEST_STALL_SECONDS, naming the file and the
+// processes it started, which it kills too; the run fails instead of hanging.
+test('a test file whose event loop stays blocked fails within the stall limit, naming the file and killing what it started', { skip: process.platform === 'win32' ? 'ps and sleep' : false }, () => {
+  const parent = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'guard-stall-')));
+  try {
+    const env = { ...process.env, FACTORY_TEST_TMP_PARENT: parent, FACTORY_TEST_STALL_SECONDS: '3' };
+    delete env.FACTORY_TEST_KEEP_TMP;
+    const started = Date.now();
+    const r = spawnSync(process.execPath, [path.join(here, 'run.mjs'), path.join(here, 'fixtures', 'stall.fixture.mjs')], { encoding: 'utf8', env, timeout: 90_000 });
+    const out = r.stdout + r.stderr;
+    assert.equal(r.error, undefined, out);
+    assert.notEqual(r.status, 0, out);
+    assert.ok(Date.now() - started < 60_000, `ended in ${Date.now() - started} ms: ${out}`);
+    assert.match(out, /stall\.fixture\.mjs: the test process's event loop has been blocked for \d+ s .*no test timeout can fire; the process is stopped/);
+    const sleeper = Number(/^#\s+(\d+) \d+ \S+ sleep 600$/m.exec(out)?.[1]);
+    assert.ok(sleeper, `the processes it had started are named: ${out}`);
+    assert.doesNotMatch(out, /ps -axo/, 'the watchdog\'s own read is not one of them');
+    assert.throws(() => process.kill(sleeper, 0), { code: 'ESRCH' }, 'and killed');
+  } finally {
+    fs.rmSync(parent, { recursive: true, force: true });
+  }
+});
+
+// FU-R10-3: a run told to stop (`timeout`'s SIGTERM) whose test file is blocked stops anyway, with every process it
+// started: the runner's whole process group is killed after the grace period.
+test('a run told to stop while a test file is blocked ends within the grace period, with every process of the run', { skip: process.platform === 'win32' ? 'process groups' : false, timeout: 120_000 }, async () => {
+  const parent = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'guard-stop-')));
+  const pids = path.join(parent, 'pids');
+  try {
+    const env = { ...process.env, FACTORY_TEST_TMP_PARENT: parent, FACTORY_TEST_STALL_SECONDS: '600', FACTORY_TEST_STOP_GRACE_MS: '3000', STALL_PIDS: pids };
+    delete env.FACTORY_TEST_KEEP_TMP;
+    const run = spawn(process.execPath, [path.join(here, 'run.mjs'), path.join(here, 'fixtures', 'stall.fixture.mjs')], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+    let out = '';
+    run.stdout.on('data', (d) => (out += d));
+    run.stderr.on('data', (d) => (out += d));
+    for (let i = 0; i < 100 && !fs.existsSync(pids); i++) await new Promise((resolve) => setTimeout(resolve, 200));
+    assert.ok(fs.existsSync(pids), 'the blocked test started');
+    const stopped = Date.now();
+    run.kill('SIGTERM');
+    const code = await new Promise((resolve) => run.on('close', (c, signal) => resolve(c ?? signal)));
+    assert.notEqual(code, 0, out);
+    assert.ok(Date.now() - stopped < 30_000, `stopped in ${Date.now() - stopped} ms: ${out}`);
+    for (const pid of fs.readFileSync(pids, 'utf8').trim().split(' ').map(Number)) assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' }, `${pid} is gone: ${out}`);
   } finally {
     fs.rmSync(parent, { recursive: true, force: true });
   }

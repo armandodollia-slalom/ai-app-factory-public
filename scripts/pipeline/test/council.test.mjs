@@ -286,7 +286,7 @@ test('the PR body gets the skill\'s "Council review" table with every sitting, r
 test('doctor lists every pool entry with its family and login check, and each stage\'s seats', () => {
   const rows = councilDoctorRows({ ...POOLED, council: COUNCIL }, { probe: (cmd, args) => !(cmd === 'codex' && args[0] === 'login'), env: {}, home: '/nowhere', versionOf: () => 'codex-cli 0.167.1' });
   const get = (what) => rows.find((r) => r[0] === what);
-  assert.deepEqual(rows[0], ['council seats per stage', true, 'pairVerify 1, pairUiVerify 1, architectureReview 3, testPlan 1, testAutomation 1, prCheck 1']);
+  assert.deepEqual(rows[0], ['council seats per stage', true, 'pairVerify 1, pairUiVerify 1, architectureReview 3, testPlan 1, testAutomation 1, prCheck 1, storyWriting 1']);
   assert.equal(get('pool entry opus (claude, claude-opus-5-5, family Anthropic): signed in')[1], true);
   assert.equal(get('pool entry sol (codex, gpt-6.1-sol, family OpenAI): signed in')[1], false, 'sol sits on the architecture review');
   assert.equal(get('pool entry tests (copilot, claude-sonnet-5.5, family Anthropic): signed in')[1], false, 'no Copilot token or config');

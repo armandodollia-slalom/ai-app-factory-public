@@ -1,135 +1,5 @@
 [
  {
-  "kind": "instruction-clone",
-  "key": "instruction-clone agents/pair-ui-verifier.agent.md ~ agents/pair-verifier.agent.md (13 lines)",
-  "area": "agents",
-  "files": [
-   "agents/pair-ui-verifier.agent.md",
-   "agents/pair-verifier.agent.md"
-  ],
-  "where": "agents/pair-ui-verifier.agent.md:45-57 and agents/pair-verifier.agent.md:24-36",
-  "lines": 13,
-  "tokens": 239,
-  "digest": "8cf879f901dc"
- },
- {
-  "kind": "instruction-clone",
-  "key": "instruction-clone agents/pr-check-acceptance.agent.md ~ agents/pr-check-design.agent.md (7 lines)",
-  "area": "agents",
-  "files": [
-   "agents/pr-check-acceptance.agent.md",
-   "agents/pr-check-design.agent.md"
-  ],
-  "where": "agents/pr-check-acceptance.agent.md:37-43 and agents/pr-check-design.agent.md:41-47",
-  "lines": 7,
-  "tokens": 51,
-  "digest": "836f173c90f2"
- },
- {
-  "kind": "instruction-clone",
-  "key": "instruction-clone agents/pr-check-acceptance.agent.md ~ agents/pr-check-flow.agent.md (7 lines)",
-  "area": "agents",
-  "files": [
-   "agents/pr-check-acceptance.agent.md",
-   "agents/pr-check-flow.agent.md"
-  ],
-  "where": "agents/pr-check-acceptance.agent.md:37-43 and agents/pr-check-flow.agent.md:37-43",
-  "lines": 7,
-  "tokens": 51,
-  "digest": "b9c7cdb18e1f"
- },
- {
-  "kind": "instruction-clone",
-  "key": "instruction-clone agents/pr-check-acceptance.agent.md ~ agents/pr-check-style.agent.md (7 lines)",
-  "area": "agents",
-  "files": [
-   "agents/pr-check-acceptance.agent.md",
-   "agents/pr-check-style.agent.md"
-  ],
-  "where": "agents/pr-check-acceptance.agent.md:37-43 and agents/pr-check-style.agent.md:40-46",
-  "lines": 7,
-  "tokens": 50,
-  "digest": "3cca2953acef"
- },
- {
-  "kind": "instruction-clone",
-  "key": "instruction-clone agents/pr-check-design.agent.md ~ agents/pr-check-flow.agent.md (9 lines)",
-  "area": "agents",
-  "files": [
-   "agents/pr-check-design.agent.md",
-   "agents/pr-check-flow.agent.md"
-  ],
-  "where": "agents/pr-check-design.agent.md:33-41 and agents/pr-check-flow.agent.md:29-37",
-  "lines": 9,
-  "tokens": 66,
-  "digest": "57bf209553f7"
- },
- {
-  "kind": "instruction-clone",
-  "key": "instruction-clone agents/pr-check-design.agent.md ~ agents/pr-check-style.agent.md (11 lines)",
-  "area": "agents",
-  "files": [
-   "agents/pr-check-design.agent.md",
-   "agents/pr-check-style.agent.md"
-  ],
-  "where": "agents/pr-check-design.agent.md:31-41 and agents/pr-check-style.agent.md:30-40",
-  "lines": 11,
-  "tokens": 67,
-  "digest": "3631765b9818"
- },
- {
-  "kind": "instruction-clone",
-  "key": "instruction-clone agents/pr-check-design.agent.md ~ agents/pr-check-video.agent.md (11 lines)",
-  "area": "agents",
-  "files": [
-   "agents/pr-check-design.agent.md",
-   "agents/pr-check-video.agent.md"
-  ],
-  "where": "agents/pr-check-design.agent.md:31-41 and agents/pr-check-video.agent.md:21-31",
-  "lines": 11,
-  "tokens": 67,
-  "digest": "8b626b7687e5"
- },
- {
-  "kind": "instruction-clone",
-  "key": "instruction-clone agents/test-automation-verifier.agent.md ~ agents/test-plan-verifier.agent.md (7 lines)",
-  "area": "agents",
-  "files": [
-   "agents/test-automation-verifier.agent.md",
-   "agents/test-plan-verifier.agent.md"
-  ],
-  "where": "agents/test-automation-verifier.agent.md:29-35 and agents/test-plan-verifier.agent.md:34-40",
-  "lines": 7,
-  "tokens": 67,
-  "digest": "31d901078e31"
- },
- {
-  "kind": "clone",
-  "key": "clone scripts/pipeline/lib/analysis/parsers.mjs ~ scripts/pipeline/lib/analysis/parsers.mjs (6 lines)",
-  "area": "analysis",
-  "files": [
-   "scripts/pipeline/lib/analysis/parsers.mjs",
-   "scripts/pipeline/lib/analysis/parsers.mjs"
-  ],
-  "where": "scripts/pipeline/lib/analysis/parsers.mjs:134-139 and scripts/pipeline/lib/analysis/parsers.mjs:139-144",
-  "lines": 6,
-  "tokens": 84,
-  "digest": "15a3260b6312"
- },
- {
-  "kind": "clone",
-  "key": "clone scripts/pipeline/lib/analysis/report.mjs ~ scripts/pipeline/lib/council.mjs (8 lines)",
-  "area": "analysis",
-  "files": [
-   "scripts/pipeline/lib/analysis/report.mjs",
-   "scripts/pipeline/lib/council.mjs"
-  ],
-  "where": "scripts/pipeline/lib/analysis/report.mjs:199-206 and scripts/pipeline/lib/council.mjs:1517-1524",
-  "lines": 8,
-  "tokens": 120,
-  "digest": "9c8a135049ba"
- },
- {
   "kind": "clone",
   "key": "clone scripts/pipeline/lib/analysis/runner.mjs ~ templates/analysis/ci.mjs (6 lines)",
   "area": "analysis",
@@ -137,7 +7,7 @@
    "scripts/pipeline/lib/analysis/runner.mjs",
    "templates/analysis/ci.mjs"
   ],
-  "where": "scripts/pipeline/lib/analysis/runner.mjs:123-128 and templates/analysis/ci.mjs:89-94",
+  "where": "scripts/pipeline/lib/analysis/runner.mjs:124-129 and templates/analysis/ci.mjs:89-94",
   "lines": 6,
   "tokens": 124,
   "digest": "bdc4bc760957"
@@ -215,7 +85,7 @@
   "files": [
    "scripts/pipeline/lib/analysis/fixloop.mjs"
   ],
-  "where": "scripts/pipeline/lib/analysis/fixloop.mjs:20-52",
+  "where": "scripts/pipeline/lib/analysis/fixloop.mjs:23-55",
   "ccn": 20,
   "length": 33
  },
@@ -226,7 +96,7 @@
   "files": [
    "scripts/pipeline/lib/analysis/fixloop.mjs"
   ],
-  "where": "scripts/pipeline/lib/analysis/fixloop.mjs:117-159",
+  "where": "scripts/pipeline/lib/analysis/fixloop.mjs:131-173",
   "ccn": 26,
   "length": 43
  },
@@ -259,7 +129,7 @@
   "files": [
    "scripts/pipeline/lib/analysis/parsers.mjs"
   ],
-  "where": "scripts/pipeline/lib/analysis/parsers.mjs:187-205",
+  "where": "scripts/pipeline/lib/analysis/parsers.mjs:189-207",
   "ccn": 25,
   "length": 19
  },
@@ -281,9 +151,9 @@
   "files": [
    "scripts/pipeline/lib/analysis/report.mjs"
   ],
-  "where": "scripts/pipeline/lib/analysis/report.mjs:84-109",
+  "where": "scripts/pipeline/lib/analysis/report.mjs:85-111",
   "ccn": 20,
-  "length": 26
+  "length": 27
  },
  {
   "kind": "complexity",
@@ -292,7 +162,7 @@
   "files": [
    "scripts/pipeline/lib/analysis/report.mjs"
   ],
-  "where": "scripts/pipeline/lib/analysis/report.mjs:142-190",
+  "where": "scripts/pipeline/lib/analysis/report.mjs:157-205",
   "ccn": 54,
   "length": 49
  },
@@ -303,7 +173,7 @@
   "files": [
    "scripts/pipeline/lib/analysis/runner.mjs"
   ],
-  "where": "scripts/pipeline/lib/analysis/runner.mjs:211-238",
+  "where": "scripts/pipeline/lib/analysis/runner.mjs:212-239",
   "ccn": 18,
   "length": 28
  },
@@ -314,9 +184,9 @@
   "files": [
    "scripts/pipeline/lib/analysis/runner.mjs"
   ],
-  "where": "scripts/pipeline/lib/analysis/runner.mjs:345-428",
+  "where": "scripts/pipeline/lib/analysis/runner.mjs:349-434",
   "ccn": 41,
-  "length": 84
+  "length": 86
  },
  {
   "kind": "complexity",
@@ -325,7 +195,7 @@
   "files": [
    "scripts/pipeline/lib/analysis/runner.mjs"
   ],
-  "where": "scripts/pipeline/lib/analysis/runner.mjs:145-207",
+  "where": "scripts/pipeline/lib/analysis/runner.mjs:146-208",
   "ccn": 60,
   "length": 63
  },
@@ -336,7 +206,7 @@
   "files": [
    "scripts/pipeline/lib/analysis/scanners/github-code-scanning.mjs"
   ],
-  "where": "scripts/pipeline/lib/analysis/scanners/github-code-scanning.mjs:37-57",
+  "where": "scripts/pipeline/lib/analysis/scanners/github-code-scanning.mjs:38-58",
   "ccn": 32,
   "length": 21
  },
@@ -394,46 +264,6 @@
   "where": "scripts/pipeline/lib/analysis/suppressions.mjs:9-45",
   "ccn": 16,
   "length": 37
- },
- {
-  "kind": "dead-export",
-  "key": "dead-export scripts/pipeline/lib/analysis/baseline.mjs sameFindingId",
-  "area": "analysis",
-  "files": [
-   "scripts/pipeline/lib/analysis/baseline.mjs"
-  ],
-  "where": "scripts/pipeline/lib/analysis/baseline.mjs",
-  "name": "sameFindingId"
- },
- {
-  "kind": "dead-export",
-  "key": "dead-export scripts/pipeline/lib/analysis/licences.mjs licenceProblems",
-  "area": "analysis",
-  "files": [
-   "scripts/pipeline/lib/analysis/licences.mjs"
-  ],
-  "where": "scripts/pipeline/lib/analysis/licences.mjs",
-  "name": "licenceProblems"
- },
- {
-  "kind": "repeat",
-  "key": "repeat scripts/pipeline/lib/analysis/ci.mjs repeated-constant '.factory/bin/analysis/ci.mjs' repeats the constant JOBS_SCRIPT, which scripts/implement/lib/analysis-gate.mjs",
-  "area": "analysis",
-  "files": [
-   "scripts/pipeline/lib/analysis/ci.mjs"
-  ],
-  "where": "scripts/pipeline/lib/analysis/ci.mjs:12",
-  "message": "'.factory/bin/analysis/ci.mjs' repeats the constant JOBS_SCRIPT, which scripts/implement/lib/analysis-gate.mjs:21 defines with this value: use the constant instead (CC-1)"
- },
- {
-  "kind": "repeat",
-  "key": "repeat scripts/pipeline/lib/analysis/ci.mjs repeated-constant '.factory/bin/analysis/jobs.json' repeats the constant JOBS_DATA, which scripts/implement/lib/analysis-gate.mjs",
-  "area": "analysis",
-  "files": [
-   "scripts/pipeline/lib/analysis/ci.mjs"
-  ],
-  "where": "scripts/pipeline/lib/analysis/ci.mjs:13",
-  "message": "'.factory/bin/analysis/jobs.json' repeats the constant JOBS_DATA, which scripts/implement/lib/analysis-gate.mjs:20 defines with this value: use the constant instead (CC-1)"
  },
  {
   "kind": "repeat",
@@ -497,23 +327,13 @@
  },
  {
   "kind": "repeat",
-  "key": "repeat scripts/pipeline/lib/analysis/fixloop.mjs repeated-constant 'analysis-gate.jsonl' repeats the constant GATE_METRICS, which scripts/implement/lib/analysis-gate.mjs",
+  "key": "repeat scripts/pipeline/lib/analysis/fetch.mjs repeated-constant 600 repeats the constant TOOL_TIMEOUT_SEC, which scripts/pipeline/lib/analysis/config.mjs",
   "area": "analysis",
   "files": [
-   "scripts/pipeline/lib/analysis/fixloop.mjs"
+   "scripts/pipeline/lib/analysis/fetch.mjs"
   ],
-  "where": "scripts/pipeline/lib/analysis/fixloop.mjs:148",
-  "message": "'analysis-gate.jsonl' repeats the constant GATE_METRICS, which scripts/implement/lib/analysis-gate.mjs:25 defines with this value: use the constant instead (CC-1)"
- },
- {
-  "kind": "repeat",
-  "key": "repeat scripts/pipeline/lib/analysis/scanners/github-code-scanning.mjs repeated-constant 'https://api.github.com' repeats the constant API, which scripts/pipeline/lib/bot.mjs",
-  "area": "analysis",
-  "files": [
-   "scripts/pipeline/lib/analysis/scanners/github-code-scanning.mjs"
-  ],
-  "where": "scripts/pipeline/lib/analysis/scanners/github-code-scanning.mjs:18",
-  "message": "'https://api.github.com' repeats the constant API, which scripts/pipeline/lib/bot.mjs:35 defines with this value: use the constant instead (CC-1)"
+  "where": "scripts/pipeline/lib/analysis/fetch.mjs:12",
+  "message": "600 repeats the constant TOOL_TIMEOUT_SEC, which scripts/pipeline/lib/analysis/config.mjs:45 defines with this value: use the constant instead (CC-1)"
  },
  {
   "kind": "repeat",
@@ -527,26 +347,13 @@
  },
  {
   "kind": "clone",
-  "key": "clone scripts/board/lib/migrate.mjs ~ scripts/board/lib/migrate.mjs (6 lines)",
-  "area": "board",
-  "files": [
-   "scripts/board/lib/migrate.mjs",
-   "scripts/board/lib/migrate.mjs"
-  ],
-  "where": "scripts/board/lib/migrate.mjs:199-204 and scripts/board/lib/migrate.mjs:251-256",
-  "lines": 6,
-  "tokens": 118,
-  "digest": "9f057553c296"
- },
- {
-  "kind": "clone",
   "key": "clone scripts/board/lib/trackers/azure-boards.mjs ~ scripts/board/lib/trackers/gitlab.mjs (6 lines)",
   "area": "board",
   "files": [
    "scripts/board/lib/trackers/azure-boards.mjs",
    "scripts/board/lib/trackers/gitlab.mjs"
   ],
-  "where": "scripts/board/lib/trackers/azure-boards.mjs:414-419 and scripts/board/lib/trackers/gitlab.mjs:250-255",
+  "where": "scripts/board/lib/trackers/azure-boards.mjs:414-419 and scripts/board/lib/trackers/gitlab.mjs:245-250",
   "lines": 6,
   "tokens": 57,
   "digest": "d6c72c93f927"
@@ -624,7 +431,7 @@
    "scripts/board/lib/trackers/gitlab.mjs",
    "scripts/board/lib/trackers/linear.mjs"
   ],
-  "where": "scripts/board/lib/trackers/gitlab.mjs:300-313 and scripts/board/lib/trackers/linear.mjs:289-302",
+  "where": "scripts/board/lib/trackers/gitlab.mjs:295-308 and scripts/board/lib/trackers/linear.mjs:289-302",
   "lines": 14,
   "tokens": 122,
   "digest": "59a5216d6d37"
@@ -637,23 +444,10 @@
    "scripts/board/lib/trackers/gitlab.mjs",
    "scripts/board/lib/trackers/linear.mjs"
   ],
-  "where": "scripts/board/lib/trackers/gitlab.mjs:201-209 and scripts/board/lib/trackers/linear.mjs:199-206",
+  "where": "scripts/board/lib/trackers/gitlab.mjs:196-204 and scripts/board/lib/trackers/linear.mjs:199-206",
   "lines": 9,
   "tokens": 78,
   "digest": "e4fd2a7f2751"
- },
- {
-  "kind": "clone",
-  "key": "clone scripts/board/lib/trackers/gitlab.mjs ~ scripts/pipeline/lib/hosts/gitlab.mjs (8 lines)",
-  "area": "board",
-  "files": [
-   "scripts/board/lib/trackers/gitlab.mjs",
-   "scripts/pipeline/lib/hosts/gitlab.mjs"
-  ],
-  "where": "scripts/board/lib/trackers/gitlab.mjs:133-140 and scripts/pipeline/lib/hosts/gitlab.mjs:163-170",
-  "lines": 8,
-  "tokens": 95,
-  "digest": "82118b55c047"
  },
  {
   "kind": "clone",
@@ -732,7 +526,7 @@
   "files": [
    "scripts/board/lib/escalation.mjs"
   ],
-  "where": "scripts/board/lib/escalation.mjs:203-230",
+  "where": "scripts/board/lib/escalation.mjs:209-236",
   "ccn": 30,
   "length": 28
  },
@@ -743,7 +537,7 @@
   "files": [
    "scripts/board/lib/escalation.mjs"
   ],
-  "where": "scripts/board/lib/escalation.mjs:412-444",
+  "where": "scripts/board/lib/escalation.mjs:418-450",
   "ccn": 31,
   "length": 33
  },
@@ -754,7 +548,7 @@
   "files": [
    "scripts/board/lib/evidence.mjs"
   ],
-  "where": "scripts/board/lib/evidence.mjs:143-170",
+  "where": "scripts/board/lib/evidence.mjs:142-169",
   "ccn": 17,
   "length": 28
  },
@@ -765,7 +559,7 @@
   "files": [
    "scripts/board/lib/flow.mjs"
   ],
-  "where": "scripts/board/lib/flow.mjs:125-167",
+  "where": "scripts/board/lib/flow.mjs:124-166",
   "ccn": 32,
   "length": 43
  },
@@ -787,9 +581,9 @@
   "files": [
    "scripts/board/lib/migrate.mjs"
   ],
-  "where": "scripts/board/lib/migrate.mjs:165-245",
+  "where": "scripts/board/lib/migrate.mjs:173-250",
   "ccn": 32,
-  "length": 81
+  "length": 78
  },
  {
   "kind": "complexity",
@@ -798,7 +592,7 @@
   "files": [
    "scripts/board/lib/migrate.mjs"
   ],
-  "where": "scripts/board/lib/migrate.mjs:374-404",
+  "where": "scripts/board/lib/migrate.mjs:376-406",
   "ccn": 19,
   "length": 31
  },
@@ -820,7 +614,7 @@
   "files": [
    "scripts/board/lib/migrate.mjs"
   ],
-  "where": "scripts/board/lib/migrate.mjs:291-364",
+  "where": "scripts/board/lib/migrate.mjs:293-366",
   "ccn": 32,
   "length": 74
  },
@@ -853,7 +647,7 @@
   "files": [
    "scripts/board/lib/source.mjs"
   ],
-  "where": "scripts/board/lib/source.mjs:206-273",
+  "where": "scripts/board/lib/source.mjs:195-262",
   "ccn": 39,
   "length": 68
  },
@@ -864,7 +658,7 @@
   "files": [
    "scripts/board/lib/source.mjs"
   ],
-  "where": "scripts/board/lib/source.mjs:167-190",
+  "where": "scripts/board/lib/source.mjs:156-179",
   "ccn": 17,
   "length": 24
  },
@@ -1029,20 +823,9 @@
   "files": [
    "scripts/board/lib/trackers/gitlab.mjs"
   ],
-  "where": "scripts/board/lib/trackers/gitlab.mjs:42-319",
+  "where": "scripts/board/lib/trackers/gitlab.mjs:43-314",
   "ccn": 8,
-  "length": 278
- },
- {
-  "kind": "complexity",
-  "key": "complexity scripts/board/lib/trackers/gitlab.mjs update",
-  "area": "board",
-  "files": [
-   "scripts/board/lib/trackers/gitlab.mjs"
-  ],
-  "where": "scripts/board/lib/trackers/gitlab.mjs:124-142",
-  "ccn": 20,
-  "length": 19
+  "length": 272
  },
  {
   "kind": "complexity",
@@ -1287,56 +1070,6 @@
   "length": 75
  },
  {
-  "kind": "dead-export",
-  "key": "dead-export scripts/board/lib/board.mjs storyKeyOf",
-  "area": "board",
-  "files": [
-   "scripts/board/lib/board.mjs"
-  ],
-  "where": "scripts/board/lib/board.mjs",
-  "name": "storyKeyOf"
- },
- {
-  "kind": "dead-export",
-  "key": "dead-export scripts/board/lib/flow.mjs resetOwner",
-  "area": "board",
-  "files": [
-   "scripts/board/lib/flow.mjs"
-  ],
-  "where": "scripts/board/lib/flow.mjs",
-  "name": "resetOwner"
- },
- {
-  "kind": "dead-export",
-  "key": "dead-export scripts/board/lib/source.mjs copyTicket",
-  "area": "board",
-  "files": [
-   "scripts/board/lib/source.mjs"
-  ],
-  "where": "scripts/board/lib/source.mjs",
-  "name": "copyTicket"
- },
- {
-  "kind": "dead-export",
-  "key": "dead-export scripts/board/lib/trackers/index.mjs isGithub",
-  "area": "board",
-  "files": [
-   "scripts/board/lib/trackers/index.mjs"
-  ],
-  "where": "scripts/board/lib/trackers/index.mjs",
-  "name": "isGithub"
- },
- {
-  "kind": "dead-export",
-  "key": "dead-export scripts/board/lib/trackers/shared.mjs applyLabelChange",
-  "area": "board",
-  "files": [
-   "scripts/board/lib/trackers/shared.mjs"
-  ],
-  "where": "scripts/board/lib/trackers/shared.mjs",
-  "name": "applyLabelChange"
- },
- {
   "kind": "repeat",
   "key": "repeat scripts/board/lib/assets.mjs repeated-constant 1000 repeats the constant FETCH_LIMIT, which scripts/review-gate/lib/rejections.mjs",
   "area": "board",
@@ -1353,7 +1086,7 @@
   "files": [
    "scripts/board/lib/escalation.mjs"
   ],
-  "where": "scripts/board/lib/escalation.mjs:318",
+  "where": "scripts/board/lib/escalation.mjs:20",
   "message": "'Other' repeats the constant OTHER, which scripts/review-gate/lib/systems.mjs:14 defines with this value: use the constant instead (CC-1)"
  },
  {
@@ -1363,7 +1096,7 @@
   "files": [
    "scripts/board/lib/evidence.mjs"
   ],
-  "where": "scripts/board/lib/evidence.mjs:143",
+  "where": "scripts/board/lib/evidence.mjs:142",
   "message": "60000 repeats the constant MAX_CHARS, which scripts/board/lib/epics.mjs:10 defines with this value: use the constant instead (CC-1)"
  },
  {
@@ -1374,7 +1107,7 @@
    "scripts/board/lib/trackers/azure-boards.mjs"
   ],
   "where": "scripts/board/lib/trackers/azure-boards.mjs:267",
-  "message": "200 repeats the constant ITEMS_MAX, which scripts/pipeline/lib/decisions.mjs:15 defines with this value: use the constant instead (CC-1)"
+  "message": "200 repeats the constant ITEMS_MAX, which scripts/pipeline/lib/decisions.mjs:21 defines with this value: use the constant instead (CC-1)"
  },
  {
   "kind": "repeat",
@@ -1384,17 +1117,27 @@
    "scripts/board/lib/trackers/azure-boards.mjs"
   ],
   "where": "scripts/board/lib/trackers/azure-boards.mjs:325",
-  "message": "200 repeats the constant ITEMS_MAX, which scripts/pipeline/lib/decisions.mjs:15 defines with this value: use the constant instead (CC-1)"
+  "message": "200 repeats the constant ITEMS_MAX, which scripts/pipeline/lib/decisions.mjs:21 defines with this value: use the constant instead (CC-1)"
  },
  {
   "kind": "repeat",
-  "key": "repeat scripts/board/lib/trackers/gitlab.mjs repeated-constant 'https://gitlab.com' repeats the constant DEFAULT_URL, which scripts/pipeline/lib/hosts/gitlab.mjs",
+  "key": "repeat scripts/board/lib/trackers/azure-boards.mjs repeated-constant 4 repeats the constant CHARS_PER_TOKEN, which scripts/pipeline/lib/writer-rules.mjs",
+  "area": "board",
+  "files": [
+   "scripts/board/lib/trackers/azure-boards.mjs"
+  ],
+  "where": "scripts/board/lib/trackers/azure-boards.mjs:76",
+  "message": "4 repeats the constant CHARS_PER_TOKEN, which scripts/pipeline/lib/writer-rules.mjs:34 defines with this value: use the constant instead (CC-1)"
+ },
+ {
+  "kind": "repeat",
+  "key": "repeat scripts/board/lib/trackers/gitlab.mjs repeated-constant 4 repeats the constant CHARS_PER_TOKEN, which scripts/pipeline/lib/writer-rules.mjs",
   "area": "board",
   "files": [
    "scripts/board/lib/trackers/gitlab.mjs"
   ],
-  "where": "scripts/board/lib/trackers/gitlab.mjs:44",
-  "message": "'https://gitlab.com' repeats the constant DEFAULT_URL, which scripts/pipeline/lib/hosts/gitlab.mjs:12 defines with this value: use the constant instead (CC-1)"
+  "where": "scripts/board/lib/trackers/gitlab.mjs:55",
+  "message": "4 repeats the constant CHARS_PER_TOKEN, which scripts/pipeline/lib/writer-rules.mjs:34 defines with this value: use the constant instead (CC-1)"
  },
  {
   "kind": "repeat",
@@ -1407,13 +1150,23 @@
   "message": "5000 repeats the constant HTTP_TIMEOUT_MS, which scripts/teststack/lib/readiness.mjs:9 defines with this value: use the constant instead (CC-1)"
  },
  {
+  "kind": "repeat",
+  "key": "repeat scripts/board/lib/trackers/linear.mjs repeated-constant 4 repeats the constant CHARS_PER_TOKEN, which scripts/pipeline/lib/writer-rules.mjs",
+  "area": "board",
+  "files": [
+   "scripts/board/lib/trackers/linear.mjs"
+  ],
+  "where": "scripts/board/lib/trackers/linear.mjs:37",
+  "message": "4 repeats the constant CHARS_PER_TOKEN, which scripts/pipeline/lib/writer-rules.mjs:34 defines with this value: use the constant instead (CC-1)"
+ },
+ {
   "kind": "complexity",
   "key": "complexity scripts/pipeline/lib/council-config.mjs intercomProblems",
   "area": "council",
   "files": [
    "scripts/pipeline/lib/council-config.mjs"
   ],
-  "where": "scripts/pipeline/lib/council-config.mjs:76-110",
+  "where": "scripts/pipeline/lib/council-config.mjs:105-139",
   "ccn": 39,
   "length": 35
  },
@@ -1424,9 +1177,9 @@
   "files": [
    "scripts/pipeline/lib/council.mjs"
   ],
-  "where": "scripts/pipeline/lib/council.mjs:653-750",
+  "where": "scripts/pipeline/lib/council.mjs:818-917",
   "ccn": 50,
-  "length": 98
+  "length": 100
  },
  {
   "kind": "complexity",
@@ -1435,7 +1188,7 @@
   "files": [
    "scripts/pipeline/lib/council.mjs"
   ],
-  "where": "scripts/pipeline/lib/council.mjs:979-1000",
+  "where": "scripts/pipeline/lib/council.mjs:1147-1168",
   "ccn": 24,
   "length": 22
  },
@@ -1446,7 +1199,7 @@
   "files": [
    "scripts/pipeline/lib/council.mjs"
   ],
-  "where": "scripts/pipeline/lib/council.mjs:1564-1598",
+  "where": "scripts/pipeline/lib/council.mjs:1733-1767",
   "ccn": 27,
   "length": 35
  },
@@ -1457,7 +1210,7 @@
   "files": [
    "scripts/pipeline/lib/council.mjs"
   ],
-  "where": "scripts/pipeline/lib/council.mjs:1221-1296",
+  "where": "scripts/pipeline/lib/council.mjs:1389-1464",
   "ccn": 24,
   "length": 76
  },
@@ -1468,7 +1221,7 @@
   "files": [
    "scripts/pipeline/lib/council.mjs"
   ],
-  "where": "scripts/pipeline/lib/council.mjs:1446-1502",
+  "where": "scripts/pipeline/lib/council.mjs:1628-1684",
   "ccn": 36,
   "length": 57
  },
@@ -1479,7 +1232,7 @@
   "files": [
    "scripts/pipeline/lib/council.mjs"
   ],
-  "where": "scripts/pipeline/lib/council.mjs:1629-1655",
+  "where": "scripts/pipeline/lib/council.mjs:1798-1824",
   "ccn": 18,
   "length": 27
  },
@@ -1490,20 +1243,9 @@
   "files": [
    "scripts/pipeline/lib/council.mjs"
   ],
-  "where": "scripts/pipeline/lib/council.mjs:559-582",
+  "where": "scripts/pipeline/lib/council.mjs:661-684",
   "ccn": 23,
   "length": 24
- },
- {
-  "kind": "complexity",
-  "key": "complexity scripts/pipeline/lib/council.mjs memberTask",
-  "area": "council",
-  "files": [
-   "scripts/pipeline/lib/council.mjs"
-  ],
-  "where": "scripts/pipeline/lib/council.mjs:220-261",
-  "ccn": 17,
-  "length": 42
  },
  {
   "kind": "complexity",
@@ -1512,9 +1254,9 @@
   "files": [
    "scripts/pipeline/lib/council.mjs"
   ],
-  "where": "scripts/pipeline/lib/council.mjs:589-854",
+  "where": "scripts/pipeline/lib/council.mjs:773-1022",
   "ccn": 96,
-  "length": 266
+  "length": 250
  },
  {
   "kind": "complexity",
@@ -1523,9 +1265,9 @@
   "files": [
    "scripts/pipeline/lib/council.mjs"
   ],
-  "where": "scripts/pipeline/lib/council.mjs:1391-1442",
+  "where": "scripts/pipeline/lib/council.mjs:1570-1624",
   "ccn": 30,
-  "length": 52
+  "length": 55
  },
  {
   "kind": "complexity",
@@ -1534,9 +1276,9 @@
   "files": [
    "scripts/pipeline/lib/council.mjs"
   ],
-  "where": "scripts/pipeline/lib/council.mjs:351-404",
+  "where": "scripts/pipeline/lib/council.mjs:452-506",
   "ccn": 17,
-  "length": 54
+  "length": 55
  },
  {
   "kind": "complexity",
@@ -1545,7 +1287,7 @@
   "files": [
    "scripts/pipeline/lib/council.mjs"
   ],
-  "where": "scripts/pipeline/lib/council.mjs:480-493",
+  "where": "scripts/pipeline/lib/council.mjs:582-595",
   "ccn": 20,
   "length": 14
  },
@@ -1556,7 +1298,7 @@
   "files": [
    "scripts/pipeline/lib/council.mjs"
   ],
-  "where": "scripts/pipeline/lib/council.mjs:1132-1172",
+  "where": "scripts/pipeline/lib/council.mjs:1300-1340",
   "ccn": 27,
   "length": 41
  },
@@ -1600,7 +1342,7 @@
   "files": [
    "scripts/pipeline/lib/findings.mjs"
   ],
-  "where": "scripts/pipeline/lib/findings.mjs:68-75",
+  "where": "scripts/pipeline/lib/findings.mjs:81-88",
   "ccn": 16,
   "length": 8
  },
@@ -1611,7 +1353,7 @@
   "files": [
    "scripts/pipeline/lib/findings.mjs"
   ],
-  "where": "scripts/pipeline/lib/findings.mjs:128-140",
+  "where": "scripts/pipeline/lib/findings.mjs:141-153",
   "ccn": 26,
   "length": 13
  },
@@ -1622,7 +1364,7 @@
   "files": [
    "scripts/pipeline/lib/findings.mjs"
   ],
-  "where": "scripts/pipeline/lib/findings.mjs:99-112",
+  "where": "scripts/pipeline/lib/findings.mjs:112-125",
   "ccn": 22,
   "length": 14
  },
@@ -1633,7 +1375,7 @@
   "files": [
    "scripts/pipeline/lib/findings.mjs"
   ],
-  "where": "scripts/pipeline/lib/findings.mjs:60-92",
+  "where": "scripts/pipeline/lib/findings.mjs:73-105",
   "ccn": 18,
   "length": 33
  },
@@ -1710,7 +1452,7 @@
   "files": [
    "scripts/pipeline/lib/scorecard.mjs"
   ],
-  "where": "scripts/pipeline/lib/scorecard.mjs:70-165",
+  "where": "scripts/pipeline/lib/scorecard.mjs:71-166",
   "ccn": 42,
   "length": 96
  },
@@ -1721,7 +1463,7 @@
   "files": [
    "scripts/pipeline/lib/selection.mjs"
   ],
-  "where": "scripts/pipeline/lib/selection.mjs:127-183",
+  "where": "scripts/pipeline/lib/selection.mjs:144-200",
   "ccn": 26,
   "length": 57
  },
@@ -1732,7 +1474,7 @@
   "files": [
    "scripts/pipeline/lib/selection.mjs"
   ],
-  "where": "scripts/pipeline/lib/selection.mjs:87-117",
+  "where": "scripts/pipeline/lib/selection.mjs:88-118",
   "ccn": 26,
   "length": 31
  },
@@ -1743,19 +1485,19 @@
   "files": [
    "scripts/pipeline/lib/selection.mjs"
   ],
-  "where": "scripts/pipeline/lib/selection.mjs:237-332",
-  "ccn": 23,
-  "length": 96
+  "where": "scripts/pipeline/lib/selection.mjs:298-380",
+  "ccn": 20,
+  "length": 83
  },
  {
-  "kind": "dead-export",
-  "key": "dead-export scripts/pipeline/lib/council-config.mjs COUNCIL_DEFAULTS",
+  "kind": "repeat",
+  "key": "repeat scripts/pipeline/lib/council-config.mjs repeated-constant 'clean-code' repeats the constant CLEAN_CODE_LENS, which scripts/pipeline/lib/clean-code.mjs",
   "area": "council",
   "files": [
    "scripts/pipeline/lib/council-config.mjs"
   ],
-  "where": "scripts/pipeline/lib/council-config.mjs",
-  "name": "COUNCIL_DEFAULTS"
+  "where": "scripts/pipeline/lib/council-config.mjs:38",
+  "message": "'clean-code' repeats the constant CLEAN_CODE_LENS, which scripts/pipeline/lib/clean-code.mjs:22 defines with this value: use the constant instead (CC-1)"
  },
  {
   "kind": "repeat",
@@ -1764,8 +1506,8 @@
   "files": [
    "scripts/pipeline/lib/council.mjs"
   ],
-  "where": "scripts/pipeline/lib/council.mjs:364",
-  "message": "1000 repeats the constant REASON_MAX, which scripts/pipeline/lib/decisions.mjs:14 defines with this value: use the constant instead (CC-1)"
+  "where": "scripts/pipeline/lib/council.mjs:465",
+  "message": "1000 repeats the constant REASON_MAX, which scripts/pipeline/lib/decisions.mjs:20 defines with this value: use the constant instead (CC-1)"
  },
  {
   "kind": "repeat",
@@ -1774,8 +1516,8 @@
   "files": [
    "scripts/pipeline/lib/council.mjs"
   ],
-  "where": "scripts/pipeline/lib/council.mjs:368",
-  "message": "1000 repeats the constant REASON_MAX, which scripts/pipeline/lib/decisions.mjs:14 defines with this value: use the constant instead (CC-1)"
+  "where": "scripts/pipeline/lib/council.mjs:469",
+  "message": "1000 repeats the constant REASON_MAX, which scripts/pipeline/lib/decisions.mjs:20 defines with this value: use the constant instead (CC-1)"
  },
  {
   "kind": "repeat",
@@ -1784,8 +1526,8 @@
   "files": [
    "scripts/pipeline/lib/council.mjs"
   ],
-  "where": "scripts/pipeline/lib/council.mjs:370",
-  "message": "1000 repeats the constant REASON_MAX, which scripts/pipeline/lib/decisions.mjs:14 defines with this value: use the constant instead (CC-1)"
+  "where": "scripts/pipeline/lib/council.mjs:471",
+  "message": "1000 repeats the constant REASON_MAX, which scripts/pipeline/lib/decisions.mjs:20 defines with this value: use the constant instead (CC-1)"
  },
  {
   "kind": "repeat",
@@ -1794,8 +1536,8 @@
   "files": [
    "scripts/pipeline/lib/council.mjs"
   ],
-  "where": "scripts/pipeline/lib/council.mjs:380",
-  "message": "1000 repeats the constant REASON_MAX, which scripts/pipeline/lib/decisions.mjs:14 defines with this value: use the constant instead (CC-1)"
+  "where": "scripts/pipeline/lib/council.mjs:482",
+  "message": "1000 repeats the constant REASON_MAX, which scripts/pipeline/lib/decisions.mjs:20 defines with this value: use the constant instead (CC-1)"
  },
  {
   "kind": "repeat",
@@ -1804,28 +1546,8 @@
   "files": [
    "scripts/pipeline/lib/council.mjs"
   ],
-  "where": "scripts/pipeline/lib/council.mjs:1690",
-  "message": "1800 repeats the constant CI_JOB_TIMEOUT_SEC, which scripts/pipeline/lib/analysis/config.mjs:40 defines with this value: use the constant instead (CC-1)"
- },
- {
-  "kind": "repeat",
-  "key": "repeat scripts/pipeline/lib/findings.mjs repeated-constant 'all' repeats the constant SOLE_LENS, which scripts/pipeline/lib/council-config.mjs",
-  "area": "council",
-  "files": [
-   "scripts/pipeline/lib/findings.mjs"
-  ],
-  "where": "scripts/pipeline/lib/findings.mjs:134",
-  "message": "'all' repeats the constant SOLE_LENS, which scripts/pipeline/lib/council-config.mjs:22 defines with this value: use the constant instead (CC-1)"
- },
- {
-  "kind": "repeat",
-  "key": "repeat scripts/pipeline/lib/findings.mjs repeated-constant 'council-findings.jsonl' repeats the constant FINDINGS_FILE, which scripts/pipeline/lib/scorecard.mjs",
-  "area": "council",
-  "files": [
-   "scripts/pipeline/lib/findings.mjs"
-  ],
-  "where": "scripts/pipeline/lib/findings.mjs:28",
-  "message": "'council-findings.jsonl' repeats the constant FINDINGS_FILE, which scripts/pipeline/lib/scorecard.mjs:36 defines with this value: use the constant instead (CC-1)"
+  "where": "scripts/pipeline/lib/council.mjs:1859",
+  "message": "1800 repeats the constant CI_JOB_TIMEOUT_SEC, which scripts/pipeline/lib/analysis/config.mjs:43 defines with this value: use the constant instead (CC-1)"
  },
  {
   "kind": "repeat",
@@ -1836,86 +1558,6 @@
   ],
   "where": "scripts/pipeline/lib/intercom-room.mjs:35",
   "message": "32 repeats the constant KEY_BYTES, which packs/dotnet/stack/hash-password.mjs:14 defines with this value: use the constant instead (CC-1)"
- },
- {
-  "kind": "repeat",
-  "key": "repeat scripts/pipeline/lib/scorecard.mjs repeated-constant 'all' repeats the constant SOLE_LENS, which scripts/pipeline/lib/council-config.mjs",
-  "area": "council",
-  "files": [
-   "scripts/pipeline/lib/scorecard.mjs"
-  ],
-  "where": "scripts/pipeline/lib/scorecard.mjs:75",
-  "message": "'all' repeats the constant SOLE_LENS, which scripts/pipeline/lib/council-config.mjs:22 defines with this value: use the constant instead (CC-1)"
- },
- {
-  "kind": "repeat",
-  "key": "repeat scripts/pipeline/lib/scorecard.mjs repeated-constant 'all' repeats the constant SOLE_LENS, which scripts/pipeline/lib/council-config.mjs",
-  "area": "council",
-  "files": [
-   "scripts/pipeline/lib/scorecard.mjs"
-  ],
-  "where": "scripts/pipeline/lib/scorecard.mjs:79",
-  "message": "'all' repeats the constant SOLE_LENS, which scripts/pipeline/lib/council-config.mjs:22 defines with this value: use the constant instead (CC-1)"
- },
- {
-  "kind": "repeat",
-  "key": "repeat scripts/pipeline/lib/scorecard.mjs repeated-constant 'all' repeats the constant SOLE_LENS, which scripts/pipeline/lib/council-config.mjs",
-  "area": "council",
-  "files": [
-   "scripts/pipeline/lib/scorecard.mjs"
-  ],
-  "where": "scripts/pipeline/lib/scorecard.mjs:141",
-  "message": "'all' repeats the constant SOLE_LENS, which scripts/pipeline/lib/council-config.mjs:22 defines with this value: use the constant instead (CC-1)"
- },
- {
-  "kind": "repeat",
-  "key": "repeat scripts/pipeline/lib/scorecard.mjs repeated-constant 'council-findings.jsonl' repeats the constant FINDINGS_FILE, which scripts/pipeline/lib/findings.mjs",
-  "area": "council",
-  "files": [
-   "scripts/pipeline/lib/scorecard.mjs"
-  ],
-  "where": "scripts/pipeline/lib/scorecard.mjs:36",
-  "message": "'council-findings.jsonl' repeats the constant FINDINGS_FILE, which scripts/pipeline/lib/findings.mjs:28 defines with this value: use the constant instead (CC-1)"
- },
- {
-  "kind": "repeat",
-  "key": "repeat scripts/pipeline/lib/scorecard.mjs repeated-constant 'implement-verify' repeats the constant VERIFY_STAGE, which scripts/implement/lib/decisions.mjs",
-  "area": "council",
-  "files": [
-   "scripts/pipeline/lib/scorecard.mjs"
-  ],
-  "where": "scripts/pipeline/lib/scorecard.mjs:38",
-  "message": "'implement-verify' repeats the constant VERIFY_STAGE, which scripts/implement/lib/decisions.mjs:14 defines with this value: use the constant instead (CC-1)"
- },
- {
-  "kind": "repeat",
-  "key": "repeat scripts/pipeline/lib/selection.mjs repeated-constant 'all' repeats the constant SOLE_LENS, which scripts/pipeline/lib/council-config.mjs",
-  "area": "council",
-  "files": [
-   "scripts/pipeline/lib/selection.mjs"
-  ],
-  "where": "scripts/pipeline/lib/selection.mjs:273",
-  "message": "'all' repeats the constant SOLE_LENS, which scripts/pipeline/lib/council-config.mjs:22 defines with this value: use the constant instead (CC-1)"
- },
- {
-  "kind": "repeat",
-  "key": "repeat scripts/pipeline/lib/selection.mjs repeated-constant 'all' repeats the constant SOLE_LENS, which scripts/pipeline/lib/council-config.mjs",
-  "area": "council",
-  "files": [
-   "scripts/pipeline/lib/selection.mjs"
-  ],
-  "where": "scripts/pipeline/lib/selection.mjs:282",
-  "message": "'all' repeats the constant SOLE_LENS, which scripts/pipeline/lib/council-config.mjs:22 defines with this value: use the constant instead (CC-1)"
- },
- {
-  "kind": "repeat",
-  "key": "repeat scripts/pipeline/lib/selection.mjs repeated-constant 'all' repeats the constant SOLE_LENS, which scripts/pipeline/lib/council-config.mjs",
-  "area": "council",
-  "files": [
-   "scripts/pipeline/lib/selection.mjs"
-  ],
-  "where": "scripts/pipeline/lib/selection.mjs:286",
-  "message": "'all' repeats the constant SOLE_LENS, which scripts/pipeline/lib/council-config.mjs:22 defines with this value: use the constant instead (CC-1)"
  },
  {
   "kind": "complexity",
@@ -1962,17 +1604,14 @@
   "length": 25
  },
  {
-  "kind": "clone",
-  "key": "clone scripts/factory/install-setup.mjs ~ scripts/pr-check/pr-check.mjs (12 lines)",
-  "area": "factory",
+  "kind": "repeat",
+  "key": "repeat scripts/docs/clean-code-report.mjs repeated-constant 120_000 repeats the constant GIT_TIMEOUT_MS, which scripts/teststack/lib/images.mjs",
+  "area": "docs build",
   "files": [
-   "scripts/factory/install-setup.mjs",
-   "scripts/pr-check/pr-check.mjs"
+   "scripts/docs/clean-code-report.mjs"
   ],
-  "where": "scripts/factory/install-setup.mjs:56-67 and scripts/pr-check/pr-check.mjs:706-717",
-  "lines": 12,
-  "tokens": 57,
-  "digest": "0357c17c4546"
+  "where": "scripts/docs/clean-code-report.mjs:30",
+  "message": "120_000 repeats the constant GIT_TIMEOUT_MS, which scripts/teststack/lib/images.mjs:22 defines with this value: use the constant instead (CC-1)"
  },
  {
   "kind": "complexity",
@@ -2003,9 +1642,9 @@
   "files": [
    "scripts/factory/factory.mjs"
   ],
-  "where": "scripts/factory/factory.mjs:311-564",
-  "ccn": 132,
-  "length": 254
+  "where": "scripts/factory/factory.mjs:320-571",
+  "ccn": 130,
+  "length": 252
  },
  {
   "kind": "complexity",
@@ -2036,9 +1675,9 @@
   "files": [
    "scripts/factory/lib/detect.mjs"
   ],
-  "where": "scripts/factory/lib/detect.mjs:64-143",
+  "where": "scripts/factory/lib/detect.mjs:68-148",
   "ccn": 47,
-  "length": 80
+  "length": 81
  },
  {
   "kind": "complexity",
@@ -2047,7 +1686,7 @@
   "files": [
    "scripts/factory/lib/init.mjs"
   ],
-  "where": "scripts/factory/lib/init.mjs:21-74",
+  "where": "scripts/factory/lib/init.mjs:22-75",
   "ccn": 19,
   "length": 54
  },
@@ -2058,7 +1697,7 @@
   "files": [
    "scripts/factory/lib/interview.mjs"
   ],
-  "where": "scripts/factory/lib/interview.mjs:210-247",
+  "where": "scripts/factory/lib/interview.mjs:213-250",
   "ccn": 24,
   "length": 38
  },
@@ -2146,7 +1785,7 @@
   "files": [
    "scripts/factory/lib/render.mjs"
   ],
-  "where": "scripts/factory/lib/render.mjs:561-579",
+  "where": "scripts/factory/lib/render.mjs:580-598",
   "ccn": 17,
   "length": 19
  },
@@ -2157,7 +1796,7 @@
   "files": [
    "scripts/factory/lib/render.mjs"
   ],
-  "where": "scripts/factory/lib/render.mjs:347-463",
+  "where": "scripts/factory/lib/render.mjs:366-482",
   "ccn": 34,
   "length": 117
  },
@@ -2168,7 +1807,7 @@
   "files": [
    "scripts/factory/lib/render.mjs"
   ],
-  "where": "scripts/factory/lib/render.mjs:531-558",
+  "where": "scripts/factory/lib/render.mjs:550-577",
   "ccn": 16,
   "length": 28
  },
@@ -2195,44 +1834,14 @@
   "length": 51
  },
  {
-  "kind": "dead-export",
-  "key": "dead-export scripts/factory/lib/github.mjs githubRepo",
-  "area": "factory",
-  "files": [
-   "scripts/factory/lib/github.mjs"
-  ],
-  "where": "scripts/factory/lib/github.mjs",
-  "name": "githubRepo"
- },
- {
-  "kind": "dead-export",
-  "key": "dead-export scripts/factory/lib/github.mjs hostEnforcement",
-  "area": "factory",
-  "files": [
-   "scripts/factory/lib/github.mjs"
-  ],
-  "where": "scripts/factory/lib/github.mjs",
-  "name": "hostEnforcement"
- },
- {
   "kind": "repeat",
-  "key": "repeat scripts/factory/factory.mjs repeated-constant '.factory/config.json' repeats the constant OVERLAY, which scripts/retro/lib/lessons.mjs",
-  "area": "factory",
-  "files": [
-   "scripts/factory/factory.mjs"
-  ],
-  "where": "scripts/factory/factory.mjs:130",
-  "message": "'.factory/config.json' repeats the constant OVERLAY, which scripts/retro/lib/lessons.mjs:348 defines with this value: use the constant instead (CC-1)"
- },
- {
-  "kind": "repeat",
-  "key": "repeat scripts/factory/install-setup.mjs repeated-constant 'lsp' repeats the constant LSP_SERVER, which scripts/pipeline/lib/agents.mjs",
+  "key": "repeat scripts/factory/install-setup.mjs repeated-constant 'lsp' repeats the constant LSP_RECORD, which scripts/implement/lib/lsp.mjs",
   "area": "factory",
   "files": [
    "scripts/factory/install-setup.mjs"
   ],
   "where": "scripts/factory/install-setup.mjs:55",
-  "message": "'lsp' repeats the constant LSP_SERVER, which scripts/pipeline/lib/agents.mjs:71 defines with this value: use the constant instead (CC-1)"
+  "message": "'lsp' repeats the constant LSP_RECORD, which scripts/implement/lib/lsp.mjs:31 defines with this value: use the constant instead (CC-1)"
  },
  {
   "kind": "repeat",
@@ -2252,7 +1861,7 @@
    "scripts/factory/lib/adapters.mjs"
   ],
   "where": "scripts/factory/lib/adapters.mjs:52",
-  "message": "the fallback 'none' repeats the default of metrics:sink:type, which scripts/pipeline/config.json:132 already defines as none: read the configured value instead (CC-1)"
+  "message": "the fallback 'none' repeats the default of metrics:sink:type, which scripts/pipeline/config.json:136 already defines as none: read the configured value instead (CC-1)"
  },
  {
   "kind": "repeat",
@@ -2261,38 +1870,18 @@
   "files": [
    "scripts/factory/lib/detect.mjs"
   ],
-  "where": "scripts/factory/lib/detect.mjs:31",
+  "where": "scripts/factory/lib/detect.mjs:32",
   "message": "120_000 repeats the constant GIT_TIMEOUT_MS, which scripts/teststack/lib/images.mjs:22 defines with this value: use the constant instead (CC-1)"
  },
  {
   "kind": "repeat",
-  "key": "repeat scripts/factory/lib/init.mjs repeated-constant 'https://gitlab.com' repeats the constant DEFAULT_URL, which scripts/pipeline/lib/hosts/gitlab.mjs",
+  "key": "repeat scripts/factory/lib/init.mjs repeated-constant 'lsp' repeats the constant LSP_RECORD, which scripts/implement/lib/lsp.mjs",
   "area": "factory",
   "files": [
    "scripts/factory/lib/init.mjs"
   ],
-  "where": "scripts/factory/lib/init.mjs:86",
-  "message": "'https://gitlab.com' repeats the constant DEFAULT_URL, which scripts/pipeline/lib/hosts/gitlab.mjs:12 defines with this value: use the constant instead (CC-1)"
- },
- {
-  "kind": "repeat",
-  "key": "repeat scripts/factory/lib/init.mjs repeated-constant 'lsp' repeats the constant LSP_SERVER, which scripts/pipeline/lib/agents.mjs",
-  "area": "factory",
-  "files": [
-   "scripts/factory/lib/init.mjs"
-  ],
-  "where": "scripts/factory/lib/init.mjs:29",
-  "message": "'lsp' repeats the constant LSP_SERVER, which scripts/pipeline/lib/agents.mjs:71 defines with this value: use the constant instead (CC-1)"
- },
- {
-  "kind": "repeat",
-  "key": "repeat scripts/factory/lib/interview.mjs repeated-constant 'https://gitlab.com' repeats the constant DEFAULT_URL, which scripts/pipeline/lib/hosts/gitlab.mjs",
-  "area": "factory",
-  "files": [
-   "scripts/factory/lib/interview.mjs"
-  ],
-  "where": "scripts/factory/lib/interview.mjs:95",
-  "message": "'https://gitlab.com' repeats the constant DEFAULT_URL, which scripts/pipeline/lib/hosts/gitlab.mjs:12 defines with this value: use the constant instead (CC-1)"
+  "where": "scripts/factory/lib/init.mjs:30",
+  "message": "'lsp' repeats the constant LSP_RECORD, which scripts/implement/lib/lsp.mjs:31 defines with this value: use the constant instead (CC-1)"
  },
  {
   "kind": "repeat",
@@ -2336,25 +1925,45 @@
  },
  {
   "kind": "repeat",
+  "key": "repeat scripts/factory/lib/prune.mjs repeated-constant 600 repeats the constant TOOL_TIMEOUT_SEC, which scripts/pipeline/lib/analysis/config.mjs",
+  "area": "factory",
+  "files": [
+   "scripts/factory/lib/prune.mjs"
+  ],
+  "where": "scripts/factory/lib/prune.mjs:490",
+  "message": "600 repeats the constant TOOL_TIMEOUT_SEC, which scripts/pipeline/lib/analysis/config.mjs:45 defines with this value: use the constant instead (CC-1)"
+ },
+ {
+  "kind": "repeat",
+  "key": "repeat scripts/factory/lib/prune.mjs repeated-constant 600 repeats the constant TOOL_TIMEOUT_SEC, which scripts/pipeline/lib/analysis/config.mjs",
+  "area": "factory",
+  "files": [
+   "scripts/factory/lib/prune.mjs"
+  ],
+  "where": "scripts/factory/lib/prune.mjs:708",
+  "message": "600 repeats the constant TOOL_TIMEOUT_SEC, which scripts/pipeline/lib/analysis/config.mjs:45 defines with this value: use the constant instead (CC-1)"
+ },
+ {
+  "kind": "repeat",
+  "key": "repeat scripts/factory/lib/prune.mjs repeated-constant 600 repeats the constant TOOL_TIMEOUT_SEC, which scripts/pipeline/lib/analysis/config.mjs",
+  "area": "factory",
+  "files": [
+   "scripts/factory/lib/prune.mjs"
+  ],
+  "where": "scripts/factory/lib/prune.mjs:842",
+  "message": "600 repeats the constant TOOL_TIMEOUT_SEC, which scripts/pipeline/lib/analysis/config.mjs:45 defines with this value: use the constant instead (CC-1)"
+ },
+ {
+  "kind": "repeat",
   "key": "repeat scripts/factory/lib/render.mjs repeated-constant 120_000 repeats the constant GIT_TIMEOUT_MS, which scripts/teststack/lib/images.mjs",
   "area": "factory",
   "files": [
    "scripts/factory/lib/render.mjs"
   ],
-  "where": "scripts/factory/lib/render.mjs:576",
+  "where": "scripts/factory/lib/render.mjs:595",
   "message": "120_000 repeats the constant GIT_TIMEOUT_MS, which scripts/teststack/lib/images.mjs:22 defines with this value: use the constant instead (CC-1)"
  },
  {
-  "kind": "repeat",
-  "key": "repeat scripts/factory/lib/workflow-safety.mjs repeated-constant '.gitlab-ci.yml' repeats the constant GITLAB_ROOT, which scripts/factory/lib/render.mjs",
-  "area": "factory",
-  "files": [
-   "scripts/factory/lib/workflow-safety.mjs"
-  ],
-  "where": "scripts/factory/lib/workflow-safety.mjs:40",
-  "message": "'.gitlab-ci.yml' repeats the constant GITLAB_ROOT, which scripts/factory/lib/render.mjs:194 defines with this value: use the constant instead (CC-1)"
- },
- {
   "kind": "clone",
   "key": "clone scripts/feature-verification/lib/verify.mjs ~ scripts/review/lib/review.mjs (7 lines)",
   "area": "feature-verification",
@@ -2362,49 +1971,10 @@
    "scripts/feature-verification/lib/verify.mjs",
    "scripts/review/lib/review.mjs"
   ],
-  "where": "scripts/feature-verification/lib/verify.mjs:196-202 and scripts/review/lib/review.mjs:167-173",
-  "lines": 7,
-  "tokens": 69,
-  "digest": "f0b8efd931d6"
- },
- {
-  "kind": "clone",
-  "key": "clone scripts/feature-verification/lib/verify.mjs ~ scripts/review/lib/review.mjs (7 lines)",
-  "area": "feature-verification",
-  "files": [
-   "scripts/feature-verification/lib/verify.mjs",
-   "scripts/review/lib/review.mjs"
-  ],
-  "where": "scripts/feature-verification/lib/verify.mjs:225-231 and scripts/review/lib/review.mjs:185-193",
+  "where": "scripts/feature-verification/lib/verify.mjs:225-231 and scripts/review/lib/review.mjs:188-196",
   "lines": 7,
   "tokens": 78,
   "digest": "91593b0258ce"
- },
- {
-  "kind": "clone",
-  "key": "clone scripts/feature-verification/lib/verify.mjs ~ scripts/review/lib/review.mjs (7 lines)",
-  "area": "feature-verification",
-  "files": [
-   "scripts/feature-verification/lib/verify.mjs",
-   "scripts/review/lib/review.mjs"
-  ],
-  "where": "scripts/feature-verification/lib/verify.mjs:232-238 and scripts/review/lib/review.mjs:194-202",
-  "lines": 7,
-  "tokens": 59,
-  "digest": "89eb1928b688"
- },
- {
-  "kind": "clone",
-  "key": "clone scripts/feature-verification/lib/workflows.mjs ~ scripts/feature-verification/lib/workflows.mjs (9 lines)",
-  "area": "feature-verification",
-  "files": [
-   "scripts/feature-verification/lib/workflows.mjs",
-   "scripts/feature-verification/lib/workflows.mjs"
-  ],
-  "where": "scripts/feature-verification/lib/workflows.mjs:781-789 and scripts/feature-verification/lib/workflows.mjs:898-906",
-  "lines": 9,
-  "tokens": 69,
-  "digest": "7f696884d901"
  },
  {
   "kind": "complexity",
@@ -2469,7 +2039,7 @@
    "scripts/feature-verification/lib/verify.mjs"
   ],
   "where": "scripts/feature-verification/lib/verify.mjs:192-275",
-  "ccn": 23,
+  "ccn": 21,
   "length": 84
  },
  {
@@ -2490,7 +2060,7 @@
   "files": [
    "scripts/feature-verification/lib/workflows.mjs"
   ],
-  "where": "scripts/feature-verification/lib/workflows.mjs:711-744",
+  "where": "scripts/feature-verification/lib/workflows.mjs:725-758",
   "ccn": 17,
   "length": 34
  },
@@ -2501,9 +2071,9 @@
   "files": [
    "scripts/feature-verification/lib/workflows.mjs"
   ],
-  "where": "scripts/feature-verification/lib/workflows.mjs:746-940",
-  "ccn": 62,
-  "length": 195
+  "where": "scripts/feature-verification/lib/workflows.mjs:795-971",
+  "ccn": 61,
+  "length": 177
  },
  {
   "kind": "complexity",
@@ -2512,7 +2082,7 @@
   "files": [
    "scripts/feature-verification/lib/workflows.mjs"
   ],
-  "where": "scripts/feature-verification/lib/workflows.mjs:254-396",
+  "where": "scripts/feature-verification/lib/workflows.mjs:256-398",
   "ccn": 50,
   "length": 143
  },
@@ -2523,19 +2093,9 @@
   "files": [
    "scripts/feature-verification/lib/workflows.mjs"
   ],
-  "where": "scripts/feature-verification/lib/workflows.mjs:451-622",
-  "ccn": 66,
-  "length": 172
- },
- {
-  "kind": "dead-export",
-  "key": "dead-export scripts/feature-verification/lib/slots.mjs heldSlot",
-  "area": "feature-verification",
-  "files": [
-   "scripts/feature-verification/lib/slots.mjs"
-  ],
-  "where": "scripts/feature-verification/lib/slots.mjs",
-  "name": "heldSlot"
+  "where": "scripts/feature-verification/lib/workflows.mjs:465-633",
+  "ccn": 63,
+  "length": 169
  },
  {
   "kind": "repeat",
@@ -2545,37 +2105,7 @@
    "scripts/feature-verification/lib/evidence.mjs"
   ],
   "where": "scripts/feature-verification/lib/evidence.mjs:43",
-  "message": "3 repeats the constant EXAMPLES_PER_ENDPOINT, which scripts/pr-video/lib/api-summary.mjs:23 defines with this value: use the constant instead (CC-1)"
- },
- {
-  "kind": "repeat",
-  "key": "repeat scripts/feature-verification/lib/metrics.mjs repeated-constant 'arch-reviews.jsonl' repeats the constant REVIEWS_FILE, which scripts/review/lib/review.mjs",
-  "area": "feature-verification",
-  "files": [
-   "scripts/feature-verification/lib/metrics.mjs"
-  ],
-  "where": "scripts/feature-verification/lib/metrics.mjs:12",
-  "message": "'arch-reviews.jsonl' repeats the constant REVIEWS_FILE, which scripts/review/lib/review.mjs:25 defines with this value: use the constant instead (CC-1)"
- },
- {
-  "kind": "repeat",
-  "key": "repeat scripts/feature-verification/lib/metrics.mjs repeated-constant 'decision-outcomes.jsonl' repeats the constant OUTCOMES_FILE, which scripts/implement/lib/decisions.mjs",
-  "area": "feature-verification",
-  "files": [
-   "scripts/feature-verification/lib/metrics.mjs"
-  ],
-  "where": "scripts/feature-verification/lib/metrics.mjs:15",
-  "message": "'decision-outcomes.jsonl' repeats the constant OUTCOMES_FILE, which scripts/implement/lib/decisions.mjs:16 defines with this value: use the constant instead (CC-1)"
- },
- {
-  "kind": "repeat",
-  "key": "repeat scripts/feature-verification/lib/metrics.mjs repeated-constant 'pr-checks.jsonl' repeats the constant PR_CHECKS_FILE, which scripts/implement/lib/decisions.mjs",
-  "area": "feature-verification",
-  "files": [
-   "scripts/feature-verification/lib/metrics.mjs"
-  ],
-  "where": "scripts/feature-verification/lib/metrics.mjs:13",
-  "message": "'pr-checks.jsonl' repeats the constant PR_CHECKS_FILE, which scripts/implement/lib/decisions.mjs:19 defines with this value: use the constant instead (CC-1)"
+  "message": "3 repeats the constant EXAMPLES_PER_ENDPOINT, which scripts/pr-video/lib/api-summary.mjs:24 defines with this value: use the constant instead (CC-1)"
  },
  {
   "kind": "repeat",
@@ -2594,86 +2124,18 @@
   "files": [
    "scripts/feature-verification/lib/workflows.mjs"
   ],
-  "where": "scripts/feature-verification/lib/workflows.mjs:602",
+  "where": "scripts/feature-verification/lib/workflows.mjs:613",
   "message": "2 repeats the constant EXTERNAL_RETRY_DELAY_SEC, which scripts/pipeline/lib/external.mjs:11 defines with this value: use the constant instead (CC-1)"
  },
  {
-  "kind": "clone",
-  "key": "clone scripts/implement/lib/ci-wait.mjs ~ scripts/implement/lib/ci-wait.mjs (10 lines)",
-  "area": "implement",
+  "kind": "repeat",
+  "key": "repeat scripts/feature-verification/lib/workflows.mjs repeated-constant 600 repeats the constant TOOL_TIMEOUT_SEC, which scripts/pipeline/lib/analysis/config.mjs",
+  "area": "feature-verification",
   "files": [
-   "scripts/implement/lib/ci-wait.mjs",
-   "scripts/implement/lib/ci-wait.mjs"
+   "scripts/feature-verification/lib/workflows.mjs"
   ],
-  "where": "scripts/implement/lib/ci-wait.mjs:303-312 and scripts/implement/lib/ci-wait.mjs:383-391",
-  "lines": 10,
-  "tokens": 85,
-  "digest": "8d31ee83827e"
- },
- {
-  "kind": "clone",
-  "key": "clone scripts/implement/lib/mockups.mjs ~ scripts/pr-check/lib/video.mjs (11 lines)",
-  "area": "implement",
-  "files": [
-   "scripts/implement/lib/mockups.mjs",
-   "scripts/pr-check/lib/video.mjs"
-  ],
-  "where": "scripts/implement/lib/mockups.mjs:139-149 and scripts/pr-check/lib/video.mjs:106-116",
-  "lines": 11,
-  "tokens": 60,
-  "digest": "aa77be45acde"
- },
- {
-  "kind": "clone",
-  "key": "clone scripts/implement/lib/orchestrate.mjs ~ scripts/implement/lib/orchestrate.mjs (10 lines)",
-  "area": "implement",
-  "files": [
-   "scripts/implement/lib/orchestrate.mjs",
-   "scripts/implement/lib/orchestrate.mjs"
-  ],
-  "where": "scripts/implement/lib/orchestrate.mjs:561-570 and scripts/implement/lib/orchestrate.mjs:640-647",
-  "lines": 10,
-  "tokens": 51,
-  "digest": "7b7966ca9268"
- },
- {
-  "kind": "clone",
-  "key": "clone scripts/implement/lib/orchestrate.mjs ~ scripts/implement/lib/orchestrate.mjs (10 lines)",
-  "area": "implement",
-  "files": [
-   "scripts/implement/lib/orchestrate.mjs",
-   "scripts/implement/lib/orchestrate.mjs"
-  ],
-  "where": "scripts/implement/lib/orchestrate.mjs:561-570 and scripts/implement/lib/orchestrate.mjs:771-778",
-  "lines": 10,
-  "tokens": 50,
-  "digest": "c09b73b0e31e"
- },
- {
-  "kind": "clone",
-  "key": "clone scripts/implement/lib/orchestrate.mjs ~ scripts/implement/lib/orchestrate.mjs (8 lines)",
-  "area": "implement",
-  "files": [
-   "scripts/implement/lib/orchestrate.mjs",
-   "scripts/implement/lib/orchestrate.mjs"
-  ],
-  "where": "scripts/implement/lib/orchestrate.mjs:640-647 and scripts/implement/lib/orchestrate.mjs:771-778",
-  "lines": 8,
-  "tokens": 67,
-  "digest": "de275577a34c"
- },
- {
-  "kind": "clone",
-  "key": "clone scripts/implement/lib/tasks.mjs ~ scripts/implement/lib/tasks.mjs (18 lines)",
-  "area": "implement",
-  "files": [
-   "scripts/implement/lib/tasks.mjs",
-   "scripts/implement/lib/tasks.mjs"
-  ],
-  "where": "scripts/implement/lib/tasks.mjs:198-215 and scripts/implement/lib/tasks.mjs:246-263",
-  "lines": 18,
-  "tokens": 52,
-  "digest": "398658f0fe10"
+  "where": "scripts/feature-verification/lib/workflows.mjs:508",
+  "message": "600 repeats the constant TOOL_TIMEOUT_SEC, which scripts/pipeline/lib/analysis/config.mjs:45 defines with this value: use the constant instead (CC-1)"
  },
  {
   "kind": "complexity",
@@ -2704,7 +2166,7 @@
   "files": [
    "scripts/implement/lib/analysis-gate.mjs"
   ],
-  "where": "scripts/implement/lib/analysis-gate.mjs:174-222",
+  "where": "scripts/implement/lib/analysis-gate.mjs:173-221",
   "ccn": 30,
   "length": 49
  },
@@ -2715,7 +2177,7 @@
   "files": [
    "scripts/implement/lib/analysis-gate.mjs"
   ],
-  "where": "scripts/implement/lib/analysis-gate.mjs:40-81",
+  "where": "scripts/implement/lib/analysis-gate.mjs:39-80",
   "ccn": 21,
   "length": 42
  },
@@ -2737,7 +2199,7 @@
   "files": [
    "scripts/implement/lib/ci-parity.mjs"
   ],
-  "where": "scripts/implement/lib/ci-parity.mjs:98-139",
+  "where": "scripts/implement/lib/ci-parity.mjs:95-136",
   "ccn": 20,
   "length": 42
  },
@@ -2748,7 +2210,7 @@
   "files": [
    "scripts/implement/lib/ci-wait.mjs"
   ],
-  "where": "scripts/implement/lib/ci-wait.mjs:344-373",
+  "where": "scripts/implement/lib/ci-wait.mjs:346-375",
   "ccn": 26,
   "length": 30
  },
@@ -2803,7 +2265,7 @@
   "files": [
    "scripts/implement/lib/decisions.mjs"
   ],
-  "where": "scripts/implement/lib/decisions.mjs:50-72",
+  "where": "scripts/implement/lib/decisions.mjs:49-71",
   "ccn": 25,
   "length": 23
  },
@@ -2814,7 +2276,7 @@
   "files": [
    "scripts/implement/lib/decisions.mjs"
   ],
-  "where": "scripts/implement/lib/decisions.mjs:230-280",
+  "where": "scripts/implement/lib/decisions.mjs:232-282",
   "ccn": 49,
   "length": 51
  },
@@ -2825,7 +2287,7 @@
   "files": [
    "scripts/implement/lib/decisions.mjs"
   ],
-  "where": "scripts/implement/lib/decisions.mjs:294-310",
+  "where": "scripts/implement/lib/decisions.mjs:296-312",
   "ccn": 17,
   "length": 17
  },
@@ -2836,7 +2298,7 @@
   "files": [
    "scripts/implement/lib/decisions.mjs"
   ],
-  "where": "scripts/implement/lib/decisions.mjs:155-184",
+  "where": "scripts/implement/lib/decisions.mjs:157-186",
   "ccn": 28,
   "length": 30
  },
@@ -2924,7 +2386,7 @@
   "files": [
    "scripts/implement/lib/epic.mjs"
   ],
-  "where": "scripts/implement/lib/epic.mjs:83-94",
+  "where": "scripts/implement/lib/epic.mjs:82-93",
   "ccn": 19,
   "length": 12
  },
@@ -2957,9 +2419,9 @@
   "files": [
    "scripts/implement/lib/epic.mjs"
   ],
-  "where": "scripts/implement/lib/epic.mjs:161-200",
+  "where": "scripts/implement/lib/epic.mjs:160-200",
   "ccn": 24,
-  "length": 40
+  "length": 41
  },
  {
   "kind": "complexity",
@@ -2968,7 +2430,7 @@
   "files": [
    "scripts/implement/lib/epic.mjs"
   ],
-  "where": "scripts/implement/lib/epic.mjs:102-133",
+  "where": "scripts/implement/lib/epic.mjs:101-132",
   "ccn": 16,
   "length": 32
  },
@@ -3001,7 +2463,7 @@
   "files": [
    "scripts/implement/lib/gitops.mjs"
   ],
-  "where": "scripts/implement/lib/gitops.mjs:142-168",
+  "where": "scripts/implement/lib/gitops.mjs:143-169",
   "ccn": 16,
   "length": 27
  },
@@ -3177,7 +2639,7 @@
   "files": [
    "scripts/implement/lib/lsp.mjs"
   ],
-  "where": "scripts/implement/lib/lsp.mjs:164-183",
+  "where": "scripts/implement/lib/lsp.mjs:172-191",
   "ccn": 17,
   "length": 20
  },
@@ -3188,7 +2650,7 @@
   "files": [
    "scripts/implement/lib/lsp.mjs"
   ],
-  "where": "scripts/implement/lib/lsp.mjs:63-191",
+  "where": "scripts/implement/lib/lsp.mjs:71-199",
   "ccn": 7,
   "length": 129
  },
@@ -3199,7 +2661,7 @@
   "files": [
    "scripts/implement/lib/lsp.mjs"
   ],
-  "where": "scripts/implement/lib/lsp.mjs:93-131",
+  "where": "scripts/implement/lib/lsp.mjs:101-139",
   "ccn": 24,
   "length": 39
  },
@@ -3210,7 +2672,7 @@
   "files": [
    "scripts/implement/lib/mockups.mjs"
   ],
-  "where": "scripts/implement/lib/mockups.mjs:153-254",
+  "where": "scripts/implement/lib/mockups.mjs:154-255",
   "ccn": 1,
   "length": 102
  },
@@ -3232,7 +2694,7 @@
   "files": [
    "scripts/implement/lib/mockups.mjs"
   ],
-  "where": "scripts/implement/lib/mockups.mjs:210-246",
+  "where": "scripts/implement/lib/mockups.mjs:211-247",
   "ccn": 16,
   "length": 37
  },
@@ -3243,7 +2705,7 @@
   "files": [
    "scripts/implement/lib/mockups.mjs"
   ],
-  "where": "scripts/implement/lib/mockups.mjs:287-344",
+  "where": "scripts/implement/lib/mockups.mjs:288-345",
   "ccn": 17,
   "length": 58
  },
@@ -3254,7 +2716,7 @@
   "files": [
    "scripts/implement/lib/mockups.mjs"
   ],
-  "where": "scripts/implement/lib/mockups.mjs:169-209",
+  "where": "scripts/implement/lib/mockups.mjs:170-210",
   "ccn": 23,
   "length": 41
  },
@@ -3265,7 +2727,7 @@
   "files": [
    "scripts/implement/lib/orchestrate.mjs"
   ],
-  "where": "scripts/implement/lib/orchestrate.mjs:130-159",
+  "where": "scripts/implement/lib/orchestrate.mjs:131-160",
   "ccn": 25,
   "length": 30
  },
@@ -3276,9 +2738,9 @@
   "files": [
    "scripts/implement/lib/orchestrate.mjs"
   ],
-  "where": "scripts/implement/lib/orchestrate.mjs:535-750",
-  "ccn": 64,
-  "length": 216
+  "where": "scripts/implement/lib/orchestrate.mjs:547-751",
+  "ccn": 60,
+  "length": 205
  },
  {
   "kind": "complexity",
@@ -3287,9 +2749,9 @@
   "files": [
    "scripts/implement/lib/orchestrate.mjs"
   ],
-  "where": "scripts/implement/lib/orchestrate.mjs:236-292",
+  "where": "scripts/implement/lib/orchestrate.mjs:237-298",
   "ccn": 22,
-  "length": 57
+  "length": 62
  },
  {
   "kind": "complexity",
@@ -3298,7 +2760,7 @@
   "files": [
    "scripts/implement/lib/orchestrate.mjs"
   ],
-  "where": "scripts/implement/lib/orchestrate.mjs:1050-1125",
+  "where": "scripts/implement/lib/orchestrate.mjs:1046-1121",
   "ccn": 32,
   "length": 76
  },
@@ -3309,7 +2771,7 @@
   "files": [
    "scripts/implement/lib/orchestrate.mjs"
   ],
-  "where": "scripts/implement/lib/orchestrate.mjs:843-902",
+  "where": "scripts/implement/lib/orchestrate.mjs:839-898",
   "ccn": 19,
   "length": 60
  },
@@ -3320,7 +2782,7 @@
   "files": [
    "scripts/implement/lib/orchestrate.mjs"
   ],
-  "where": "scripts/implement/lib/orchestrate.mjs:356-405",
+  "where": "scripts/implement/lib/orchestrate.mjs:362-411",
   "ccn": 18,
   "length": 50
  },
@@ -3331,7 +2793,7 @@
   "files": [
    "scripts/implement/lib/plan.mjs"
   ],
-  "where": "scripts/implement/lib/plan.mjs:54-62",
+  "where": "scripts/implement/lib/plan.mjs:55-63",
   "ccn": 17,
   "length": 9
  },
@@ -3342,9 +2804,9 @@
   "files": [
    "scripts/implement/lib/plan.mjs"
   ],
-  "where": "scripts/implement/lib/plan.mjs:277-313",
+  "where": "scripts/implement/lib/plan.mjs:279-317",
   "ccn": 40,
-  "length": 37
+  "length": 39
  },
  {
   "kind": "complexity",
@@ -3353,7 +2815,7 @@
   "files": [
    "scripts/implement/lib/plan.mjs"
   ],
-  "where": "scripts/implement/lib/plan.mjs:329-345",
+  "where": "scripts/implement/lib/plan.mjs:333-349",
   "ccn": 18,
   "length": 17
  },
@@ -3364,7 +2826,7 @@
   "files": [
    "scripts/implement/lib/plan.mjs"
   ],
-  "where": "scripts/implement/lib/plan.mjs:117-141",
+  "where": "scripts/implement/lib/plan.mjs:118-142",
   "ccn": 20,
   "length": 25
  },
@@ -3375,7 +2837,7 @@
   "files": [
    "scripts/implement/lib/plan.mjs"
   ],
-  "where": "scripts/implement/lib/plan.mjs:36-50",
+  "where": "scripts/implement/lib/plan.mjs:37-51",
   "ccn": 20,
   "length": 15
  },
@@ -3386,9 +2848,9 @@
   "files": [
    "scripts/implement/lib/plan.mjs"
   ],
-  "where": "scripts/implement/lib/plan.mjs:235-325",
+  "where": "scripts/implement/lib/plan.mjs:236-329",
   "ccn": 43,
-  "length": 91
+  "length": 94
  },
  {
   "kind": "complexity",
@@ -3501,36 +2963,6 @@
   "length": 60
  },
  {
-  "kind": "dead-export",
-  "key": "dead-export scripts/implement/lib/ci-parity.mjs gitHead",
-  "area": "implement",
-  "files": [
-   "scripts/implement/lib/ci-parity.mjs"
-  ],
-  "where": "scripts/implement/lib/ci-parity.mjs",
-  "name": "gitHead"
- },
- {
-  "kind": "dead-export",
-  "key": "dead-export scripts/implement/lib/pr-check-return.mjs sameAsLast",
-  "area": "implement",
-  "files": [
-   "scripts/implement/lib/pr-check-return.mjs"
-  ],
-  "where": "scripts/implement/lib/pr-check-return.mjs",
-  "name": "sameAsLast"
- },
- {
-  "kind": "dead-export",
-  "key": "dead-export scripts/implement/lib/project.mjs packCommands",
-  "area": "implement",
-  "files": [
-   "scripts/implement/lib/project.mjs"
-  ],
-  "where": "scripts/implement/lib/project.mjs",
-  "name": "packCommands"
- },
- {
   "kind": "repeat",
   "key": "repeat scripts/implement/implement.mjs repeated-constant 60 repeats the constant CUSTOM_CALL_TIMEOUT_SEC, which scripts/pipeline/lib/providers/custom.mjs",
   "area": "implement",
@@ -3542,33 +2974,23 @@
  },
  {
   "kind": "repeat",
-  "key": "repeat scripts/implement/lib/analysis-gate.mjs repeated-constant '.factory/bin/analysis/ci.mjs' repeats the constant CI_SCRIPT, which scripts/pipeline/lib/analysis/ci.mjs",
-  "area": "implement",
-  "files": [
-   "scripts/implement/lib/analysis-gate.mjs"
-  ],
-  "where": "scripts/implement/lib/analysis-gate.mjs:21",
-  "message": "'.factory/bin/analysis/ci.mjs' repeats the constant CI_SCRIPT, which scripts/pipeline/lib/analysis/ci.mjs:12 defines with this value: use the constant instead (CC-1)"
- },
- {
-  "kind": "repeat",
-  "key": "repeat scripts/implement/lib/analysis-gate.mjs repeated-constant '.factory/bin/analysis/jobs.json' repeats the constant CI_DATA, which scripts/pipeline/lib/analysis/ci.mjs",
-  "area": "implement",
-  "files": [
-   "scripts/implement/lib/analysis-gate.mjs"
-  ],
-  "where": "scripts/implement/lib/analysis-gate.mjs:20",
-  "message": "'.factory/bin/analysis/jobs.json' repeats the constant CI_DATA, which scripts/pipeline/lib/analysis/ci.mjs:13 defines with this value: use the constant instead (CC-1)"
- },
- {
-  "kind": "repeat",
   "key": "repeat scripts/implement/lib/analysis-gate.mjs repeated-constant 60 repeats the constant CUSTOM_CALL_TIMEOUT_SEC, which scripts/pipeline/lib/providers/custom.mjs",
   "area": "implement",
   "files": [
    "scripts/implement/lib/analysis-gate.mjs"
   ],
-  "where": "scripts/implement/lib/analysis-gate.mjs:55",
+  "where": "scripts/implement/lib/analysis-gate.mjs:54",
   "message": "60 repeats the constant CUSTOM_CALL_TIMEOUT_SEC, which scripts/pipeline/lib/providers/custom.mjs:99 defines with this value: use the constant instead (CC-1)"
+ },
+ {
+  "kind": "repeat",
+  "key": "repeat scripts/implement/lib/board-events.mjs repeated-constant 600 repeats the constant TOOL_TIMEOUT_SEC, which scripts/pipeline/lib/analysis/config.mjs",
+  "area": "implement",
+  "files": [
+   "scripts/implement/lib/board-events.mjs"
+  ],
+  "where": "scripts/implement/lib/board-events.mjs:19",
+  "message": "600 repeats the constant TOOL_TIMEOUT_SEC, which scripts/pipeline/lib/analysis/config.mjs:45 defines with this value: use the constant instead (CC-1)"
  },
  {
   "kind": "repeat",
@@ -3577,7 +2999,7 @@
   "files": [
    "scripts/implement/lib/ci-parity.mjs"
   ],
-  "where": "scripts/implement/lib/ci-parity.mjs:116",
+  "where": "scripts/implement/lib/ci-parity.mjs:113",
   "message": "2 repeats the constant EXTERNAL_RETRY_DELAY_SEC, which scripts/pipeline/lib/external.mjs:11 defines with this value: use the constant instead (CC-1)"
  },
  {
@@ -3602,53 +3024,13 @@
  },
  {
   "kind": "repeat",
-  "key": "repeat scripts/implement/lib/decisions.mjs repeated-constant 'pr-checks.jsonl' repeats the constant CHECKS_FILE, which scripts/pr-check/lib/loop.mjs",
-  "area": "implement",
-  "files": [
-   "scripts/implement/lib/decisions.mjs"
-  ],
-  "where": "scripts/implement/lib/decisions.mjs:19",
-  "message": "'pr-checks.jsonl' repeats the constant CHECKS_FILE, which scripts/pr-check/lib/loop.mjs:39 defines with this value: use the constant instead (CC-1)"
- },
- {
-  "kind": "repeat",
-  "key": "repeat scripts/implement/lib/implement.mjs repeated-constant 'implementer' repeats the constant IMPLEMENTER, which scripts/retro/lib/lessons.mjs",
-  "area": "implement",
-  "files": [
-   "scripts/implement/lib/implement.mjs"
-  ],
-  "where": "scripts/implement/lib/implement.mjs:1125",
-  "message": "'implementer' repeats the constant IMPLEMENTER, which scripts/retro/lib/lessons.mjs:158 defines with this value: use the constant instead (CC-1)"
- },
- {
-  "kind": "repeat",
-  "key": "repeat scripts/implement/lib/implement.mjs repeated-constant 'lsp' repeats the constant LSP_SERVER, which scripts/pipeline/lib/agents.mjs",
-  "area": "implement",
-  "files": [
-   "scripts/implement/lib/implement.mjs"
-  ],
-  "where": "scripts/implement/lib/implement.mjs:2136",
-  "message": "'lsp' repeats the constant LSP_SERVER, which scripts/pipeline/lib/agents.mjs:71 defines with this value: use the constant instead (CC-1)"
- },
- {
-  "kind": "repeat",
-  "key": "repeat scripts/implement/lib/implement.mjs repeated-constant 'token-usage.jsonl' repeats the constant USAGE_FILE, which scripts/pipeline/lib/usage.mjs",
-  "area": "implement",
-  "files": [
-   "scripts/implement/lib/implement.mjs"
-  ],
-  "where": "scripts/implement/lib/implement.mjs:1831",
-  "message": "'token-usage.jsonl' repeats the constant USAGE_FILE, which scripts/pipeline/lib/usage.mjs:23 defines with this value: use the constant instead (CC-1)"
- },
- {
-  "kind": "repeat",
   "key": "repeat scripts/implement/lib/implement.mjs repeated-constant 1000 repeats the constant REASON_MAX, which scripts/pipeline/lib/decisions.mjs",
   "area": "implement",
   "files": [
    "scripts/implement/lib/implement.mjs"
   ],
   "where": "scripts/implement/lib/implement.mjs:1008",
-  "message": "1000 repeats the constant REASON_MAX, which scripts/pipeline/lib/decisions.mjs:14 defines with this value: use the constant instead (CC-1)"
+  "message": "1000 repeats the constant REASON_MAX, which scripts/pipeline/lib/decisions.mjs:20 defines with this value: use the constant instead (CC-1)"
  },
  {
   "kind": "repeat",
@@ -3692,53 +3074,43 @@
  },
  {
   "kind": "repeat",
-  "key": "repeat scripts/implement/lib/orchestrate.mjs repeated-constant 'implement-plan' repeats the constant PLAN_STAGE, which scripts/implement/lib/decisions.mjs",
+  "key": "repeat scripts/implement/lib/implement.mjs repeated-constant 600 repeats the constant TOOL_TIMEOUT_SEC, which scripts/pipeline/lib/analysis/config.mjs",
   "area": "implement",
   "files": [
-   "scripts/implement/lib/orchestrate.mjs"
+   "scripts/implement/lib/implement.mjs"
   ],
-  "where": "scripts/implement/lib/orchestrate.mjs:865",
-  "message": "'implement-plan' repeats the constant PLAN_STAGE, which scripts/implement/lib/decisions.mjs:13 defines with this value: use the constant instead (CC-1)"
+  "where": "scripts/implement/lib/implement.mjs:703",
+  "message": "600 repeats the constant TOOL_TIMEOUT_SEC, which scripts/pipeline/lib/analysis/config.mjs:45 defines with this value: use the constant instead (CC-1)"
  },
  {
   "kind": "repeat",
-  "key": "repeat scripts/implement/lib/orchestrate.mjs repeated-constant 'implement-verify' repeats the constant VERIFY_STAGE, which scripts/implement/lib/decisions.mjs",
+  "key": "repeat scripts/implement/lib/implement.mjs repeated-constant 600 repeats the constant TOOL_TIMEOUT_SEC, which scripts/pipeline/lib/analysis/config.mjs",
   "area": "implement",
   "files": [
-   "scripts/implement/lib/orchestrate.mjs"
+   "scripts/implement/lib/implement.mjs"
   ],
-  "where": "scripts/implement/lib/orchestrate.mjs:127",
-  "message": "'implement-verify' repeats the constant VERIFY_STAGE, which scripts/implement/lib/decisions.mjs:14 defines with this value: use the constant instead (CC-1)"
+  "where": "scripts/implement/lib/implement.mjs:707",
+  "message": "600 repeats the constant TOOL_TIMEOUT_SEC, which scripts/pipeline/lib/analysis/config.mjs:45 defines with this value: use the constant instead (CC-1)"
  },
  {
   "kind": "repeat",
-  "key": "repeat scripts/implement/lib/orchestrate.mjs repeated-constant 'implementer' repeats the constant IMPLEMENTER, which scripts/retro/lib/lessons.mjs",
+  "key": "repeat scripts/implement/lib/implement.mjs repeated-constant 600 repeats the constant TOOL_TIMEOUT_SEC, which scripts/pipeline/lib/analysis/config.mjs",
   "area": "implement",
   "files": [
-   "scripts/implement/lib/orchestrate.mjs"
+   "scripts/implement/lib/implement.mjs"
   ],
-  "where": "scripts/implement/lib/orchestrate.mjs:894",
-  "message": "'implementer' repeats the constant IMPLEMENTER, which scripts/retro/lib/lessons.mjs:158 defines with this value: use the constant instead (CC-1)"
+  "where": "scripts/implement/lib/implement.mjs:1770",
+  "message": "600 repeats the constant TOOL_TIMEOUT_SEC, which scripts/pipeline/lib/analysis/config.mjs:45 defines with this value: use the constant instead (CC-1)"
  },
  {
   "kind": "repeat",
-  "key": "repeat scripts/implement/lib/orchestrate.mjs repeated-constant 'implementer' repeats the constant IMPLEMENTER, which scripts/retro/lib/lessons.mjs",
+  "key": "repeat scripts/implement/lib/lsp.mjs repeated-constant 'lsp' repeats the constant LSP_SERVER, which scripts/pipeline/lib/agents.mjs",
   "area": "implement",
   "files": [
-   "scripts/implement/lib/orchestrate.mjs"
+   "scripts/implement/lib/lsp.mjs"
   ],
-  "where": "scripts/implement/lib/orchestrate.mjs:998",
-  "message": "'implementer' repeats the constant IMPLEMENTER, which scripts/retro/lib/lessons.mjs:158 defines with this value: use the constant instead (CC-1)"
- },
- {
-  "kind": "repeat",
-  "key": "repeat scripts/implement/lib/orchestrate.mjs repeated-constant 'implementer' repeats the constant IMPLEMENTER, which scripts/retro/lib/lessons.mjs",
-  "area": "implement",
-  "files": [
-   "scripts/implement/lib/orchestrate.mjs"
-  ],
-  "where": "scripts/implement/lib/orchestrate.mjs:1027",
-  "message": "'implementer' repeats the constant IMPLEMENTER, which scripts/retro/lib/lessons.mjs:158 defines with this value: use the constant instead (CC-1)"
+  "where": "scripts/implement/lib/lsp.mjs:31",
+  "message": "'lsp' repeats the constant LSP_SERVER, which scripts/pipeline/lib/agents.mjs:118 defines with this value: use the constant instead (CC-1)"
  },
  {
   "kind": "repeat",
@@ -3748,7 +3120,7 @@
    "scripts/implement/lib/post-publish.mjs"
   ],
   "where": "scripts/implement/lib/post-publish.mjs:12",
-  "message": "1800 repeats the constant CI_JOB_TIMEOUT_SEC, which scripts/pipeline/lib/analysis/config.mjs:40 defines with this value: use the constant instead (CC-1)"
+  "message": "1800 repeats the constant CI_JOB_TIMEOUT_SEC, which scripts/pipeline/lib/analysis/config.mjs:43 defines with this value: use the constant instead (CC-1)"
  },
  {
   "kind": "repeat",
@@ -3758,7 +3130,7 @@
    "scripts/implement/lib/post-publish.mjs"
   ],
   "where": "scripts/implement/lib/post-publish.mjs:26",
-  "message": "1800 repeats the constant CI_JOB_TIMEOUT_SEC, which scripts/pipeline/lib/analysis/config.mjs:40 defines with this value: use the constant instead (CC-1)"
+  "message": "1800 repeats the constant CI_JOB_TIMEOUT_SEC, which scripts/pipeline/lib/analysis/config.mjs:43 defines with this value: use the constant instead (CC-1)"
  },
  {
   "kind": "repeat",
@@ -3768,7 +3140,7 @@
    "scripts/implement/lib/requeue.mjs"
   ],
   "where": "scripts/implement/lib/requeue.mjs:33",
-  "message": "1000 repeats the constant REASON_MAX, which scripts/pipeline/lib/decisions.mjs:14 defines with this value: use the constant instead (CC-1)"
+  "message": "1000 repeats the constant REASON_MAX, which scripts/pipeline/lib/decisions.mjs:20 defines with this value: use the constant instead (CC-1)"
  },
  {
   "kind": "complexity",
@@ -3788,7 +3160,7 @@
   "files": [
    "scripts/lsp/lib/common.mjs"
   ],
-  "where": "scripts/lsp/lib/common.mjs:238-267",
+  "where": "scripts/lsp/lib/common.mjs:234-263",
   "ccn": 21,
   "length": 30
  },
@@ -3799,7 +3171,7 @@
   "files": [
    "scripts/lsp/lib/common.mjs"
   ],
-  "where": "scripts/lsp/lib/common.mjs:29-48",
+  "where": "scripts/lsp/lib/common.mjs:30-49",
   "ccn": 17,
   "length": 20
  },
@@ -3864,7 +3236,7 @@
   "files": [
    "scripts/lsp/lib/common.mjs"
   ],
-  "where": "scripts/lsp/lib/common.mjs:107",
+  "where": "scripts/lsp/lib/common.mjs:108",
   "message": "120_000 repeats the constant GIT_TIMEOUT_MS, which scripts/teststack/lib/images.mjs:22 defines with this value: use the constant instead (CC-1)"
  },
  {
@@ -3874,7 +3246,7 @@
   "files": [
    "scripts/lsp/lib/common.mjs"
   ],
-  "where": "scripts/lsp/lib/common.mjs:306",
+  "where": "scripts/lsp/lib/common.mjs:302",
   "message": "5000 repeats the constant HTTP_TIMEOUT_MS, which scripts/teststack/lib/readiness.mjs:9 defines with this value: use the constant instead (CC-1)"
  },
  {
@@ -3904,7 +3276,7 @@
   "files": [
    "scripts/models/lib/models.mjs"
   ],
-  "where": "scripts/models/lib/models.mjs:365-413",
+  "where": "scripts/models/lib/models.mjs:361-409",
   "ccn": 21,
   "length": 49
  },
@@ -3915,7 +3287,7 @@
   "files": [
    "scripts/models/lib/models.mjs"
   ],
-  "where": "scripts/models/lib/models.mjs:288-317",
+  "where": "scripts/models/lib/models.mjs:284-313",
   "ccn": 17,
   "length": 30
  },
@@ -3931,63 +3303,14 @@
   "length": 65
  },
  {
-  "kind": "dead-export",
-  "key": "dead-export scripts/models/lib/models.mjs defaultModel",
-  "area": "models",
-  "files": [
-   "scripts/models/lib/models.mjs"
-  ],
-  "where": "scripts/models/lib/models.mjs",
-  "name": "defaultModel"
- },
- {
   "kind": "repeat",
   "key": "repeat scripts/models/lib/models.mjs repeated-constant 1000 repeats the constant FETCH_LIMIT, which scripts/review-gate/lib/rejections.mjs",
   "area": "models",
   "files": [
    "scripts/models/lib/models.mjs"
   ],
-  "where": "scripts/models/lib/models.mjs:204",
+  "where": "scripts/models/lib/models.mjs:200",
   "message": "1000 repeats the constant FETCH_LIMIT, which scripts/review-gate/lib/rejections.mjs:38 defines with this value: use the constant instead (CC-1)"
- },
- {
-  "kind": "clone",
-  "key": "clone packs/dotnet/lsp/prepare.mjs ~ packs/dotnet/lsp/scope.mjs (12 lines)",
-  "area": "packs",
-  "files": [
-   "packs/dotnet/lsp/prepare.mjs",
-   "packs/dotnet/lsp/scope.mjs"
-  ],
-  "where": "packs/dotnet/lsp/prepare.mjs:57-68 and packs/dotnet/lsp/scope.mjs:58-69",
-  "lines": 12,
-  "tokens": 55,
-  "digest": "b42892b0e312"
- },
- {
-  "kind": "clone",
-  "key": "clone packs/dotnet/lsp/prepare.mjs ~ packs/dotnet/stack/aspire-publish.mjs (12 lines)",
-  "area": "packs",
-  "files": [
-   "packs/dotnet/lsp/prepare.mjs",
-   "packs/dotnet/stack/aspire-publish.mjs"
-  ],
-  "where": "packs/dotnet/lsp/prepare.mjs:57-68 and packs/dotnet/stack/aspire-publish.mjs:196-206",
-  "lines": 12,
-  "tokens": 55,
-  "digest": "20f733b28c87"
- },
- {
-  "kind": "clone",
-  "key": "clone packs/dotnet/lsp/prepare.mjs ~ packs/dotnet/stack/publish-container.mjs (12 lines)",
-  "area": "packs",
-  "files": [
-   "packs/dotnet/lsp/prepare.mjs",
-   "packs/dotnet/stack/publish-container.mjs"
-  ],
-  "where": "packs/dotnet/lsp/prepare.mjs:57-68 and packs/dotnet/stack/publish-container.mjs:76-87",
-  "lines": 12,
-  "tokens": 55,
-  "digest": "e4a8b2f8c11a"
  },
  {
   "kind": "clone",
@@ -4001,32 +3324,6 @@
   "lines": 6,
   "tokens": 66,
   "digest": "bdaca6ba86c5"
- },
- {
-  "kind": "clone",
-  "key": "clone packs/dotnet/lsp/scope.mjs ~ packs/dotnet/stack/aspire-publish.mjs (9 lines)",
-  "area": "packs",
-  "files": [
-   "packs/dotnet/lsp/scope.mjs",
-   "packs/dotnet/stack/aspire-publish.mjs"
-  ],
-  "where": "packs/dotnet/lsp/scope.mjs:61-69 and packs/dotnet/stack/aspire-publish.mjs:199-206",
-  "lines": 9,
-  "tokens": 50,
-  "digest": "2329cd0d4354"
- },
- {
-  "kind": "clone",
-  "key": "clone packs/dotnet/lsp/scope.mjs ~ packs/dotnet/stack/publish-container.mjs (9 lines)",
-  "area": "packs",
-  "files": [
-   "packs/dotnet/lsp/scope.mjs",
-   "packs/dotnet/stack/publish-container.mjs"
-  ],
-  "where": "packs/dotnet/lsp/scope.mjs:61-69 and packs/dotnet/stack/publish-container.mjs:79-87",
-  "lines": 9,
-  "tokens": 50,
-  "digest": "c3b894d638f0"
  },
  {
   "kind": "complexity",
@@ -4068,7 +3365,7 @@
   "files": [
    "packs/dotnet/stack/aspire-publish.mjs"
   ],
-  "where": "packs/dotnet/stack/aspire-publish.mjs:80-155",
+  "where": "packs/dotnet/stack/aspire-publish.mjs:81-156",
   "ccn": 44,
   "length": 76
  },
@@ -4179,58 +3476,6 @@
  },
  {
   "kind": "clone",
-  "key": "clone scripts/pipeline/lib/ci/evidence.mjs ~ scripts/pipeline/lib/ci/evidence.mjs (6 lines)",
-  "area": "pipeline",
-  "files": [
-   "scripts/pipeline/lib/ci/evidence.mjs",
-   "scripts/pipeline/lib/ci/evidence.mjs"
-  ],
-  "where": "scripts/pipeline/lib/ci/evidence.mjs:103-108 and scripts/pipeline/lib/ci/evidence.mjs:136-141",
-  "lines": 6,
-  "tokens": 73,
-  "digest": "fa725c059fd1"
- },
- {
-  "kind": "clone",
-  "key": "clone scripts/pipeline/lib/ci/github-actions.mjs ~ scripts/pipeline/lib/ci/github-actions.mjs (14 lines)",
-  "area": "pipeline",
-  "files": [
-   "scripts/pipeline/lib/ci/github-actions.mjs",
-   "scripts/pipeline/lib/ci/github-actions.mjs"
-  ],
-  "where": "scripts/pipeline/lib/ci/github-actions.mjs:130-143 and scripts/pipeline/lib/ci/github-actions.mjs:168-181",
-  "lines": 14,
-  "tokens": 124,
-  "digest": "b0bde9e1e857"
- },
- {
-  "kind": "clone",
-  "key": "clone scripts/pipeline/lib/ci/github-actions.mjs ~ scripts/pipeline/lib/ci/github-actions.mjs (7 lines)",
-  "area": "pipeline",
-  "files": [
-   "scripts/pipeline/lib/ci/github-actions.mjs",
-   "scripts/pipeline/lib/ci/github-actions.mjs"
-  ],
-  "where": "scripts/pipeline/lib/ci/github-actions.mjs:140-146 and scripts/pipeline/lib/ci/github-actions.mjs:211-217",
-  "lines": 7,
-  "tokens": 92,
-  "digest": "2d6ae9e2cb5d"
- },
- {
-  "kind": "clone",
-  "key": "clone scripts/pipeline/lib/ci/github-actions.mjs ~ scripts/pipeline/lib/ci/github-actions.mjs (7 lines)",
-  "area": "pipeline",
-  "files": [
-   "scripts/pipeline/lib/ci/github-actions.mjs",
-   "scripts/pipeline/lib/ci/github-actions.mjs"
-  ],
-  "where": "scripts/pipeline/lib/ci/github-actions.mjs:141-147 and scripts/pipeline/lib/ci/github-actions.mjs:212-218",
-  "lines": 7,
-  "tokens": 90,
-  "digest": "786434c852cc"
- },
- {
-  "kind": "clone",
   "key": "clone scripts/pipeline/lib/ci/github-actions.mjs ~ templates/analysis/ci.mjs (9 lines)",
   "area": "pipeline",
   "files": [
@@ -4250,7 +3495,7 @@
    "scripts/pipeline/lib/hosts/azure-devops.mjs",
    "scripts/pipeline/lib/hosts/bitbucket.mjs"
   ],
-  "where": "scripts/pipeline/lib/hosts/azure-devops.mjs:383-402 and scripts/pipeline/lib/hosts/bitbucket.mjs:330-348",
+  "where": "scripts/pipeline/lib/hosts/azure-devops.mjs:387-406 and scripts/pipeline/lib/hosts/bitbucket.mjs:331-349",
   "lines": 20,
   "tokens": 128,
   "digest": "4a1d22a558c4"
@@ -4263,23 +3508,23 @@
    "scripts/pipeline/lib/hosts/azure-devops.mjs",
    "scripts/pipeline/lib/hosts/gitlab.mjs"
   ],
-  "where": "scripts/pipeline/lib/hosts/azure-devops.mjs:383-402 and scripts/pipeline/lib/hosts/gitlab.mjs:408-427",
+  "where": "scripts/pipeline/lib/hosts/azure-devops.mjs:387-406 and scripts/pipeline/lib/hosts/gitlab.mjs:416-435",
   "lines": 20,
   "tokens": 128,
   "digest": "3ad1ed0d0e75"
  },
  {
   "kind": "clone",
-  "key": "clone scripts/pipeline/lib/hosts/azure-devops.mjs ~ scripts/pipeline/lib/hosts/gitlab.mjs (7 lines)",
+  "key": "clone scripts/pipeline/lib/hosts/azure-devops.mjs ~ scripts/pipeline/lib/hosts/gitlab.mjs (6 lines)",
   "area": "pipeline",
   "files": [
    "scripts/pipeline/lib/hosts/azure-devops.mjs",
    "scripts/pipeline/lib/hosts/gitlab.mjs"
   ],
-  "where": "scripts/pipeline/lib/hosts/azure-devops.mjs:148-154 and scripts/pipeline/lib/hosts/gitlab.mjs:156-163",
-  "lines": 7,
-  "tokens": 64,
-  "digest": "d2f22050f9c0"
+  "where": "scripts/pipeline/lib/hosts/azure-devops.mjs:152-157 and scripts/pipeline/lib/hosts/gitlab.mjs:170-176",
+  "lines": 6,
+  "tokens": 62,
+  "digest": "4ffc82464c6a"
  },
  {
   "kind": "clone",
@@ -4321,27 +3566,14 @@
   "digest": "12f52a2bb47c"
  },
  {
-  "kind": "clone",
-  "key": "clone scripts/pipeline/lib/sink.mjs ~ scripts/pipeline/lib/sink.mjs (7 lines)",
-  "area": "pipeline",
-  "files": [
-   "scripts/pipeline/lib/sink.mjs",
-   "scripts/pipeline/lib/sink.mjs"
-  ],
-  "where": "scripts/pipeline/lib/sink.mjs:143-149 and scripts/pipeline/lib/sink.mjs:266-272",
-  "lines": 7,
-  "tokens": 50,
-  "digest": "d542adb37184"
- },
- {
   "kind": "complexity",
   "key": "complexity scripts/pipeline/lib/agents.mjs cliInvocation",
   "area": "pipeline",
   "files": [
    "scripts/pipeline/lib/agents.mjs"
   ],
-  "where": "scripts/pipeline/lib/agents.mjs:147-244",
-  "ccn": 42,
+  "where": "scripts/pipeline/lib/agents.mjs:194-291",
+  "ccn": 41,
   "length": 98
  },
  {
@@ -4351,7 +3583,7 @@
   "files": [
    "scripts/pipeline/lib/agents.mjs"
   ],
-  "where": "scripts/pipeline/lib/agents.mjs:248-310",
+  "where": "scripts/pipeline/lib/agents.mjs:295-357",
   "ccn": 22,
   "length": 63
  },
@@ -4362,7 +3594,7 @@
   "files": [
    "scripts/pipeline/lib/agents.mjs"
   ],
-  "where": "scripts/pipeline/lib/agents.mjs:334-360",
+  "where": "scripts/pipeline/lib/agents.mjs:384-410",
   "ccn": 16,
   "length": 27
  },
@@ -4373,7 +3605,7 @@
   "files": [
    "scripts/pipeline/lib/agents.mjs"
   ],
-  "where": "scripts/pipeline/lib/agents.mjs:433-451",
+  "where": "scripts/pipeline/lib/agents.mjs:483-501",
   "ccn": 22,
   "length": 19
  },
@@ -4384,7 +3616,7 @@
   "files": [
    "scripts/pipeline/lib/agents.mjs"
   ],
-  "where": "scripts/pipeline/lib/agents.mjs:456-517",
+  "where": "scripts/pipeline/lib/agents.mjs:506-567",
   "ccn": 20,
   "length": 62
  },
@@ -4472,9 +3704,9 @@
   "files": [
    "scripts/pipeline/lib/ci/evidence.mjs"
   ],
-  "where": "scripts/pipeline/lib/ci/evidence.mjs:75-120",
-  "ccn": 24,
-  "length": 46
+  "where": "scripts/pipeline/lib/ci/evidence.mjs:83-126",
+  "ccn": 22,
+  "length": 44
  },
  {
   "kind": "complexity",
@@ -4483,9 +3715,9 @@
   "files": [
    "scripts/pipeline/lib/ci/github-actions.mjs"
   ],
-  "where": "scripts/pipeline/lib/ci/github-actions.mjs:130-163",
-  "ccn": 31,
-  "length": 34
+  "where": "scripts/pipeline/lib/ci/github-actions.mjs:152-171",
+  "ccn": 26,
+  "length": 20
  },
  {
   "kind": "complexity",
@@ -4500,25 +3732,14 @@
  },
  {
   "kind": "complexity",
-  "key": "complexity scripts/pipeline/lib/ci/github-actions.mjs providedChecks",
-  "area": "pipeline",
-  "files": [
-   "scripts/pipeline/lib/ci/github-actions.mjs"
-  ],
-  "where": "scripts/pipeline/lib/ci/github-actions.mjs:168-195",
-  "ccn": 17,
-  "length": 28
- },
- {
-  "kind": "complexity",
   "key": "complexity scripts/pipeline/lib/ci/github-actions.mjs uncoveredChecks",
   "area": "pipeline",
   "files": [
    "scripts/pipeline/lib/ci/github-actions.mjs"
   ],
-  "where": "scripts/pipeline/lib/ci/github-actions.mjs:200-241",
-  "ccn": 26,
-  "length": 42
+  "where": "scripts/pipeline/lib/ci/github-actions.mjs:197-224",
+  "ccn": 21,
+  "length": 28
  },
  {
   "kind": "complexity",
@@ -4549,7 +3770,7 @@
   "files": [
    "scripts/pipeline/lib/costs.mjs"
   ],
-  "where": "scripts/pipeline/lib/costs.mjs:17-85",
+  "where": "scripts/pipeline/lib/costs.mjs:18-86",
   "ccn": 19,
   "length": 69
  },
@@ -4560,7 +3781,7 @@
   "files": [
    "scripts/pipeline/lib/decisions.mjs"
   ],
-  "where": "scripts/pipeline/lib/decisions.mjs:50-58",
+  "where": "scripts/pipeline/lib/decisions.mjs:54-62",
   "ccn": 16,
   "length": 9
  },
@@ -4681,9 +3902,9 @@
   "files": [
    "scripts/pipeline/lib/hosts/azure-devops.mjs"
   ],
-  "where": "scripts/pipeline/lib/hosts/azure-devops.mjs:52-344",
+  "where": "scripts/pipeline/lib/hosts/azure-devops.mjs:57-348",
   "ccn": 12,
-  "length": 293
+  "length": 292
  },
  {
   "kind": "complexity",
@@ -4692,7 +3913,7 @@
   "files": [
    "scripts/pipeline/lib/hosts/azure-devops.mjs"
   ],
-  "where": "scripts/pipeline/lib/hosts/azure-devops.mjs:252-263",
+  "where": "scripts/pipeline/lib/hosts/azure-devops.mjs:256-267",
   "ccn": 17,
   "length": 12
  },
@@ -4703,7 +3924,7 @@
   "files": [
    "scripts/pipeline/lib/hosts/azure-devops.mjs"
   ],
-  "where": "scripts/pipeline/lib/hosts/azure-devops.mjs:74-97",
+  "where": "scripts/pipeline/lib/hosts/azure-devops.mjs:79-102",
   "ccn": 16,
   "length": 24
  },
@@ -4714,7 +3935,7 @@
   "files": [
    "scripts/pipeline/lib/hosts/bitbucket.mjs"
   ],
-  "where": "scripts/pipeline/lib/hosts/bitbucket.mjs:62-321",
+  "where": "scripts/pipeline/lib/hosts/bitbucket.mjs:63-322",
   "ccn": 12,
   "length": 260
  },
@@ -4725,7 +3946,7 @@
   "files": [
    "scripts/pipeline/lib/hosts/bitbucket.mjs"
   ],
-  "where": "scripts/pipeline/lib/hosts/bitbucket.mjs:34-60",
+  "where": "scripts/pipeline/lib/hosts/bitbucket.mjs:35-61",
   "ccn": 21,
   "length": 27
  },
@@ -4736,7 +3957,7 @@
   "files": [
    "scripts/pipeline/lib/hosts/github.mjs"
   ],
-  "where": "scripts/pipeline/lib/hosts/github.mjs:115-461",
+  "where": "scripts/pipeline/lib/hosts/github.mjs:116-462",
   "ccn": 17,
   "length": 347
  },
@@ -4747,7 +3968,7 @@
   "files": [
    "scripts/pipeline/lib/hosts/github.mjs"
   ],
-  "where": "scripts/pipeline/lib/hosts/github.mjs:433-455",
+  "where": "scripts/pipeline/lib/hosts/github.mjs:434-456",
   "ccn": 19,
   "length": 23
  },
@@ -4758,7 +3979,7 @@
   "files": [
    "scripts/pipeline/lib/hosts/github.mjs"
   ],
-  "where": "scripts/pipeline/lib/hosts/github.mjs:130-144",
+  "where": "scripts/pipeline/lib/hosts/github.mjs:131-145",
   "ccn": 18,
   "length": 15
  },
@@ -4769,7 +3990,7 @@
   "files": [
    "scripts/pipeline/lib/hosts/github.mjs"
   ],
-  "where": "scripts/pipeline/lib/hosts/github.mjs:34-60",
+  "where": "scripts/pipeline/lib/hosts/github.mjs:35-61",
   "ccn": 24,
   "length": 27
  },
@@ -4780,7 +4001,7 @@
   "files": [
    "scripts/pipeline/lib/hosts/github.mjs"
   ],
-  "where": "scripts/pipeline/lib/hosts/github.mjs:224-241",
+  "where": "scripts/pipeline/lib/hosts/github.mjs:225-242",
   "ccn": 17,
   "length": 18
  },
@@ -4791,9 +4012,9 @@
   "files": [
    "scripts/pipeline/lib/hosts/gitlab.mjs"
   ],
-  "where": "scripts/pipeline/lib/hosts/gitlab.mjs:83-396",
+  "where": "scripts/pipeline/lib/hosts/gitlab.mjs:97-404",
   "ccn": 8,
-  "length": 314
+  "length": 308
  },
  {
   "kind": "complexity",
@@ -4802,7 +4023,7 @@
   "files": [
    "scripts/pipeline/lib/hosts/gitlab.mjs"
   ],
-  "where": "scripts/pipeline/lib/hosts/gitlab.mjs:367-389",
+  "where": "scripts/pipeline/lib/hosts/gitlab.mjs:375-397",
   "ccn": 21,
   "length": 23
  },
@@ -4813,7 +4034,7 @@
   "files": [
    "scripts/pipeline/lib/hosts/gitlab.mjs"
   ],
-  "where": "scripts/pipeline/lib/hosts/gitlab.mjs:18-43",
+  "where": "scripts/pipeline/lib/hosts/gitlab.mjs:32-57",
   "ccn": 28,
   "length": 26
  },
@@ -4824,7 +4045,7 @@
   "files": [
    "scripts/pipeline/lib/hosts/gitlab.mjs"
   ],
-  "where": "scripts/pipeline/lib/hosts/gitlab.mjs:195-216",
+  "where": "scripts/pipeline/lib/hosts/gitlab.mjs:203-224",
   "ccn": 27,
   "length": 22
  },
@@ -4907,17 +4128,6 @@
  },
  {
   "kind": "complexity",
-  "key": "complexity scripts/pipeline/lib/orchestrator.mjs decide",
-  "area": "pipeline",
-  "files": [
-   "scripts/pipeline/lib/orchestrator.mjs"
-  ],
-  "where": "scripts/pipeline/lib/orchestrator.mjs:44-71",
-  "ccn": 16,
-  "length": 28
- },
- {
-  "kind": "complexity",
   "key": "complexity scripts/pipeline/lib/policy-topology.mjs (anonymous)",
   "area": "pipeline",
   "files": [
@@ -4967,7 +4177,7 @@
   "files": [
    "scripts/pipeline/lib/products.mjs"
   ],
-  "where": "scripts/pipeline/lib/products.mjs:68-114",
+  "where": "scripts/pipeline/lib/products.mjs:71-117",
   "ccn": 47,
   "length": 47
  },
@@ -4978,7 +4188,7 @@
   "files": [
    "scripts/pipeline/lib/products.mjs"
   ],
-  "where": "scripts/pipeline/lib/products.mjs:142-154",
+  "where": "scripts/pipeline/lib/products.mjs:145-157",
   "ccn": 34,
   "length": 13
  },
@@ -5022,7 +4232,7 @@
   "files": [
    "scripts/pipeline/lib/story-guard.mjs"
   ],
-  "where": "scripts/pipeline/lib/story-guard.mjs:341-373",
+  "where": "scripts/pipeline/lib/story-guard.mjs:342-374",
   "ccn": 22,
   "length": 33
  },
@@ -5033,7 +4243,7 @@
   "files": [
    "scripts/pipeline/lib/story-guard.mjs"
   ],
-  "where": "scripts/pipeline/lib/story-guard.mjs:113-173",
+  "where": "scripts/pipeline/lib/story-guard.mjs:114-174",
   "ccn": 25,
   "length": 61
  },
@@ -5044,7 +4254,7 @@
   "files": [
    "scripts/pipeline/lib/story-guard.mjs"
   ],
-  "where": "scripts/pipeline/lib/story-guard.mjs:247-301",
+  "where": "scripts/pipeline/lib/story-guard.mjs:248-302",
   "ccn": 45,
   "length": 55
  },
@@ -5055,7 +4265,7 @@
   "files": [
    "scripts/pipeline/lib/story-guard.mjs"
   ],
-  "where": "scripts/pipeline/lib/story-guard.mjs:380-389",
+  "where": "scripts/pipeline/lib/story-guard.mjs:381-390",
   "ccn": 17,
   "length": 10
  },
@@ -5066,7 +4276,7 @@
   "files": [
    "scripts/pipeline/lib/story-guard.mjs"
   ],
-  "where": "scripts/pipeline/lib/story-guard.mjs:312-331",
+  "where": "scripts/pipeline/lib/story-guard.mjs:313-332",
   "ccn": 20,
   "length": 20
  },
@@ -5077,7 +4287,7 @@
   "files": [
    "scripts/pipeline/lib/story-guard.mjs"
   ],
-  "where": "scripts/pipeline/lib/story-guard.mjs:64-78",
+  "where": "scripts/pipeline/lib/story-guard.mjs:65-79",
   "ccn": 16,
   "length": 15
  },
@@ -5099,7 +4309,7 @@
   "files": [
    "scripts/pipeline/lib/usage.mjs"
   ],
-  "where": "scripts/pipeline/lib/usage.mjs:182-241",
+  "where": "scripts/pipeline/lib/usage.mjs:183-242",
   "ccn": 27,
   "length": 60
  },
@@ -5110,7 +4320,7 @@
   "files": [
    "scripts/pipeline/lib/util.mjs"
   ],
-  "where": "scripts/pipeline/lib/util.mjs:53-76",
+  "where": "scripts/pipeline/lib/util.mjs:70-93",
   "ccn": 28,
   "length": 24
  },
@@ -5121,7 +4331,7 @@
   "files": [
    "scripts/pipeline/lib/util.mjs"
   ],
-  "where": "scripts/pipeline/lib/util.mjs:140-155",
+  "where": "scripts/pipeline/lib/util.mjs:157-172",
   "ccn": 21,
   "length": 16
  },
@@ -5132,7 +4342,7 @@
   "files": [
    "scripts/pipeline/lib/util.mjs"
   ],
-  "where": "scripts/pipeline/lib/util.mjs:334-346",
+  "where": "scripts/pipeline/lib/util.mjs:352-364",
   "ccn": 16,
   "length": 13
  },
@@ -5143,29 +4353,29 @@
   "files": [
    "scripts/pipeline/pipeline.mjs"
   ],
-  "where": "scripts/pipeline/pipeline.mjs:77-257",
-  "ccn": 82,
+  "where": "scripts/pipeline/pipeline.mjs:86-266",
+  "ccn": 76,
   "length": 181
  },
  {
-  "kind": "dead-export",
-  "key": "dead-export scripts/pipeline/lib/decisions.mjs loadDecisions",
+  "kind": "repeat",
+  "key": "repeat scripts/pipeline/lib/agents.mjs repeated-constant 'clean-code' repeats the constant CLEAN_CODE_LENS, which scripts/pipeline/lib/clean-code.mjs",
   "area": "pipeline",
   "files": [
-   "scripts/pipeline/lib/decisions.mjs"
+   "scripts/pipeline/lib/agents.mjs"
   ],
-  "where": "scripts/pipeline/lib/decisions.mjs",
-  "name": "loadDecisions"
+  "where": "scripts/pipeline/lib/agents.mjs:55",
+  "message": "'clean-code' repeats the constant CLEAN_CODE_LENS, which scripts/pipeline/lib/clean-code.mjs:22 defines with this value: use the constant instead (CC-1)"
  },
  {
-  "kind": "dead-export",
-  "key": "dead-export scripts/pipeline/lib/state.mjs allStates",
+  "kind": "repeat",
+  "key": "repeat scripts/pipeline/lib/agents.mjs repeated-constant 'lsp' repeats the constant LSP_RECORD, which scripts/implement/lib/lsp.mjs",
   "area": "pipeline",
   "files": [
-   "scripts/pipeline/lib/state.mjs"
+   "scripts/pipeline/lib/agents.mjs"
   ],
-  "where": "scripts/pipeline/lib/state.mjs",
-  "name": "allStates"
+  "where": "scripts/pipeline/lib/agents.mjs:118",
+  "message": "'lsp' repeats the constant LSP_RECORD, which scripts/implement/lib/lsp.mjs:31 defines with this value: use the constant instead (CC-1)"
  },
  {
   "kind": "repeat",
@@ -5174,7 +4384,7 @@
   "files": [
    "scripts/pipeline/lib/agents.mjs"
   ],
-  "where": "scripts/pipeline/lib/agents.mjs:500",
+  "where": "scripts/pipeline/lib/agents.mjs:550",
   "message": "1000 repeats the constant FETCH_LIMIT, which scripts/review-gate/lib/rejections.mjs:38 defines with this value: use the constant instead (CC-1)"
  },
  {
@@ -5259,83 +4469,33 @@
  },
  {
   "kind": "repeat",
-  "key": "repeat scripts/pipeline/lib/ci/azure-pipelines.mjs repeated-constant 'https://dev.azure.com' repeats the constant DEFAULT_URL, which scripts/pipeline/lib/hosts/azure-devops.mjs",
+  "key": "repeat scripts/pipeline/lib/ci/rest.mjs repeated-constant 4 repeats the constant CHARS_PER_TOKEN, which scripts/pipeline/lib/writer-rules.mjs",
   "area": "pipeline",
   "files": [
-   "scripts/pipeline/lib/ci/azure-pipelines.mjs"
+   "scripts/pipeline/lib/ci/rest.mjs"
   ],
-  "where": "scripts/pipeline/lib/ci/azure-pipelines.mjs:20",
-  "message": "'https://dev.azure.com' repeats the constant DEFAULT_URL, which scripts/pipeline/lib/hosts/azure-devops.mjs:14 defines with this value: use the constant instead (CC-1)"
+  "where": "scripts/pipeline/lib/ci/rest.mjs:17",
+  "message": "4 repeats the constant CHARS_PER_TOKEN, which scripts/pipeline/lib/writer-rules.mjs:34 defines with this value: use the constant instead (CC-1)"
  },
  {
   "kind": "repeat",
-  "key": "repeat scripts/pipeline/lib/ci/gitlab-ci.mjs repeated-constant 'https://gitlab.com' repeats the constant DEFAULT_URL, which scripts/pipeline/lib/hosts/gitlab.mjs",
+  "key": "repeat scripts/pipeline/lib/clean-code.mjs repeated-constant 'clean-code' repeats the constant CLEAN_CODE_SEAT, which scripts/pipeline/lib/council-config.mjs",
   "area": "pipeline",
   "files": [
-   "scripts/pipeline/lib/ci/gitlab-ci.mjs"
+   "scripts/pipeline/lib/clean-code.mjs"
   ],
-  "where": "scripts/pipeline/lib/ci/gitlab-ci.mjs:18",
-  "message": "'https://gitlab.com' repeats the constant DEFAULT_URL, which scripts/pipeline/lib/hosts/gitlab.mjs:12 defines with this value: use the constant instead (CC-1)"
+  "where": "scripts/pipeline/lib/clean-code.mjs:22",
+  "message": "'clean-code' repeats the constant CLEAN_CODE_SEAT, which scripts/pipeline/lib/council-config.mjs:38 defines with this value: use the constant instead (CC-1)"
  },
  {
   "kind": "repeat",
-  "key": "repeat scripts/pipeline/lib/costs.mjs repeated-constant 'implement-verify' repeats the constant VERIFY_STAGE, which scripts/implement/lib/decisions.mjs",
+  "key": "repeat scripts/pipeline/lib/decisions.mjs repeated-constant 'lessons' repeats the constant LESSONS_KEY, which scripts/retro/lib/lessons.mjs",
   "area": "pipeline",
   "files": [
-   "scripts/pipeline/lib/costs.mjs"
+   "scripts/pipeline/lib/decisions.mjs"
   ],
-  "where": "scripts/pipeline/lib/costs.mjs:6",
-  "message": "'implement-verify' repeats the constant VERIFY_STAGE, which scripts/implement/lib/decisions.mjs:14 defines with this value: use the constant instead (CC-1)"
- },
- {
-  "kind": "repeat",
-  "key": "repeat scripts/pipeline/lib/experiment.mjs repeated-constant 'decision-outcomes.jsonl' repeats the constant OUTCOMES_FILE, which scripts/implement/lib/decisions.mjs",
-  "area": "pipeline",
-  "files": [
-   "scripts/pipeline/lib/experiment.mjs"
-  ],
-  "where": "scripts/pipeline/lib/experiment.mjs:289",
-  "message": "'decision-outcomes.jsonl' repeats the constant OUTCOMES_FILE, which scripts/implement/lib/decisions.mjs:16 defines with this value: use the constant instead (CC-1)"
- },
- {
-  "kind": "repeat",
-  "key": "repeat scripts/pipeline/lib/experiment.mjs repeated-constant 'decisions.jsonl' repeats the constant DECISIONS_FILE, which scripts/pipeline/lib/decisions.mjs",
-  "area": "pipeline",
-  "files": [
-   "scripts/pipeline/lib/experiment.mjs"
-  ],
-  "where": "scripts/pipeline/lib/experiment.mjs:289",
-  "message": "'decisions.jsonl' repeats the constant DECISIONS_FILE, which scripts/pipeline/lib/decisions.mjs:13 defines with this value: use the constant instead (CC-1)"
- },
- {
-  "kind": "repeat",
-  "key": "repeat scripts/pipeline/lib/experiment.mjs repeated-constant 'implement-verify' repeats the constant VERIFY_STAGE, which scripts/implement/lib/decisions.mjs",
-  "area": "pipeline",
-  "files": [
-   "scripts/pipeline/lib/experiment.mjs"
-  ],
-  "where": "scripts/pipeline/lib/experiment.mjs:242",
-  "message": "'implement-verify' repeats the constant VERIFY_STAGE, which scripts/implement/lib/decisions.mjs:14 defines with this value: use the constant instead (CC-1)"
- },
- {
-  "kind": "repeat",
-  "key": "repeat scripts/pipeline/lib/experiment.mjs repeated-constant 'subtask-runs.jsonl' repeats the constant SUBTASK_RUNS_FILE, which scripts/implement/lib/decisions.mjs",
-  "area": "pipeline",
-  "files": [
-   "scripts/pipeline/lib/experiment.mjs"
-  ],
-  "where": "scripts/pipeline/lib/experiment.mjs:289",
-  "message": "'subtask-runs.jsonl' repeats the constant SUBTASK_RUNS_FILE, which scripts/implement/lib/decisions.mjs:15 defines with this value: use the constant instead (CC-1)"
- },
- {
-  "kind": "repeat",
-  "key": "repeat scripts/pipeline/lib/experiment.mjs repeated-constant 'token-usage.jsonl' repeats the constant USAGE_FILE, which scripts/pipeline/lib/usage.mjs",
-  "area": "pipeline",
-  "files": [
-   "scripts/pipeline/lib/experiment.mjs"
-  ],
-  "where": "scripts/pipeline/lib/experiment.mjs:280",
-  "message": "'token-usage.jsonl' repeats the constant USAGE_FILE, which scripts/pipeline/lib/usage.mjs:23 defines with this value: use the constant instead (CC-1)"
+  "where": "scripts/pipeline/lib/decisions.mjs:15",
+  "message": "'lessons' repeats the constant LESSONS_KEY, which scripts/retro/lib/lessons.mjs:519 defines with this value: use the constant instead (CC-1)"
  },
  {
   "kind": "repeat",
@@ -5369,36 +4529,6 @@
  },
  {
   "kind": "repeat",
-  "key": "repeat scripts/pipeline/lib/factory-guard.mjs repeated-constant '.factory/manifest.json' repeats the constant MANIFEST, which scripts/factory/lib/render.mjs",
-  "area": "pipeline",
-  "files": [
-   "scripts/pipeline/lib/factory-guard.mjs"
-  ],
-  "where": "scripts/pipeline/lib/factory-guard.mjs:355",
-  "message": "'.factory/manifest.json' repeats the constant MANIFEST, which scripts/factory/lib/render.mjs:23 defines with this value: use the constant instead (CC-1)"
- },
- {
-  "kind": "repeat",
-  "key": "repeat scripts/pipeline/lib/hosts/bitbucket.mjs repeated-default the fallback 'squash' repeats the default of implement:autoMerge:method, which scripts/implement/config.json",
-  "area": "pipeline",
-  "files": [
-   "scripts/pipeline/lib/hosts/bitbucket.mjs"
-  ],
-  "where": "scripts/pipeline/lib/hosts/bitbucket.mjs:220",
-  "message": "the fallback 'squash' repeats the default of implement:autoMerge:method, which scripts/implement/config.json:138 already defines as squash: read the configured value instead (CC-1)"
- },
- {
-  "kind": "repeat",
-  "key": "repeat scripts/pipeline/lib/hosts/github.mjs repeated-constant 'https://api.github.com' repeats the constant API, which scripts/pipeline/lib/bot.mjs",
-  "area": "pipeline",
-  "files": [
-   "scripts/pipeline/lib/hosts/github.mjs"
-  ],
-  "where": "scripts/pipeline/lib/hosts/github.mjs:468",
-  "message": "'https://api.github.com' repeats the constant API, which scripts/pipeline/lib/bot.mjs:35 defines with this value: use the constant instead (CC-1)"
- },
- {
-  "kind": "repeat",
   "key": "repeat scripts/pipeline/lib/hosts/http.mjs repeated-constant 120_000 repeats the constant GIT_TIMEOUT_MS, which scripts/teststack/lib/images.mjs",
   "area": "pipeline",
   "files": [
@@ -5419,13 +4549,23 @@
  },
  {
   "kind": "repeat",
-  "key": "repeat scripts/pipeline/lib/instruction-check.mjs repeated-constant 'lessons' repeats the constant LESSONS_KEY, which scripts/retro/lib/lessons.mjs",
+  "key": "repeat scripts/pipeline/lib/instruction-check.mjs repeated-constant 'lessons' repeats the constant LESSONS_STAGE, which scripts/pipeline/lib/decisions.mjs",
   "area": "pipeline",
   "files": [
    "scripts/pipeline/lib/instruction-check.mjs"
   ],
   "where": "scripts/pipeline/lib/instruction-check.mjs:201",
-  "message": "'lessons' repeats the constant LESSONS_KEY, which scripts/retro/lib/lessons.mjs:520 defines with this value: use the constant instead (CC-1)"
+  "message": "'lessons' repeats the constant LESSONS_STAGE, which scripts/pipeline/lib/decisions.mjs:15 defines with this value: use the constant instead (CC-1)"
+ },
+ {
+  "kind": "repeat",
+  "key": "repeat scripts/pipeline/lib/lint.mjs repeated-constant 600 repeats the constant TOOL_TIMEOUT_SEC, which scripts/pipeline/lib/analysis/config.mjs",
+  "area": "pipeline",
+  "files": [
+   "scripts/pipeline/lib/lint.mjs"
+  ],
+  "where": "scripts/pipeline/lib/lint.mjs:105",
+  "message": "600 repeats the constant TOOL_TIMEOUT_SEC, which scripts/pipeline/lib/analysis/config.mjs:45 defines with this value: use the constant instead (CC-1)"
  },
  {
   "kind": "repeat",
@@ -5475,17 +4615,17 @@
    "scripts/pipeline/lib/redact.mjs"
   ],
   "where": "scripts/pipeline/lib/redact.mjs:141",
-  "message": "'.factory' repeats the constant FACTORY_DIR, which scripts/pipeline/lib/config.mjs:49 defines with this value: use the constant instead (CC-1)"
+  "message": "'.factory' repeats the constant FACTORY_DIR, which scripts/pipeline/lib/config.mjs:46 defines with this value: use the constant instead (CC-1)"
  },
  {
   "kind": "repeat",
-  "key": "repeat scripts/pipeline/lib/redact.mjs repeated-constant 'factoryfake' repeats the constant FAKE_SECRET_MARKER, which scripts/pipeline/lib/analysis/config.mjs",
+  "key": "repeat scripts/pipeline/lib/sink.mjs repeated-constant 600 repeats the constant TOOL_TIMEOUT_SEC, which scripts/pipeline/lib/analysis/config.mjs",
   "area": "pipeline",
   "files": [
-   "scripts/pipeline/lib/redact.mjs"
+   "scripts/pipeline/lib/sink.mjs"
   ],
-  "where": "scripts/pipeline/lib/redact.mjs:26",
-  "message": "'factoryfake' repeats the constant FAKE_SECRET_MARKER, which scripts/pipeline/lib/analysis/config.mjs:170 defines with this value: use the constant instead (CC-1)"
+  "where": "scripts/pipeline/lib/sink.mjs:134",
+  "message": "600 repeats the constant TOOL_TIMEOUT_SEC, which scripts/pipeline/lib/analysis/config.mjs:45 defines with this value: use the constant instead (CC-1)"
  },
  {
   "kind": "repeat",
@@ -5494,7 +4634,7 @@
   "files": [
    "scripts/pipeline/lib/util.mjs"
   ],
-  "where": "scripts/pipeline/lib/util.mjs:185",
+  "where": "scripts/pipeline/lib/util.mjs:202",
   "message": "2 repeats the constant EXTERNAL_RETRY_DELAY_SEC, which scripts/pipeline/lib/external.mjs:11 defines with this value: use the constant instead (CC-1)"
  },
  {
@@ -5504,34 +4644,8 @@
   "files": [
    "scripts/pipeline/lib/util.mjs"
   ],
-  "where": "scripts/pipeline/lib/util.mjs:176",
+  "where": "scripts/pipeline/lib/util.mjs:193",
   "message": "5000 repeats the constant HTTP_TIMEOUT_MS, which scripts/teststack/lib/readiness.mjs:9 defines with this value: use the constant instead (CC-1)"
- },
- {
-  "kind": "clone",
-  "key": "clone scripts/pr-check/lib/hooks.mjs ~ scripts/review/lib/review.mjs (6 lines)",
-  "area": "PR check",
-  "files": [
-   "scripts/pr-check/lib/hooks.mjs",
-   "scripts/review/lib/review.mjs"
-  ],
-  "where": "scripts/pr-check/lib/hooks.mjs:25-30 and scripts/review/lib/review.mjs:435-442",
-  "lines": 6,
-  "tokens": 55,
-  "digest": "2a524e96af49"
- },
- {
-  "kind": "clone",
-  "key": "clone scripts/pr-check/lib/loop.mjs ~ scripts/pr-check/lib/loop.mjs (6 lines)",
-  "area": "PR check",
-  "files": [
-   "scripts/pr-check/lib/loop.mjs",
-   "scripts/pr-check/lib/loop.mjs"
-  ],
-  "where": "scripts/pr-check/lib/loop.mjs:1102-1107 and scripts/pr-check/lib/loop.mjs:1136-1141",
-  "lines": 6,
-  "tokens": 70,
-  "digest": "42793f7b64d9"
  },
  {
   "kind": "clone",
@@ -5541,7 +4655,7 @@
    "scripts/pr-check/pr-check.mjs",
    "scripts/review/review.mjs"
   ],
-  "where": "scripts/pr-check/pr-check.mjs:618-625 and scripts/review/review.mjs:71-78",
+  "where": "scripts/pr-check/pr-check.mjs:620-627 and scripts/review/review.mjs:71-78",
   "lines": 8,
   "tokens": 55,
   "digest": "375e3cb37b7b"
@@ -5586,7 +4700,7 @@
   "files": [
    "scripts/pr-check/lib/loop.mjs"
   ],
-  "where": "scripts/pr-check/lib/loop.mjs:925-945",
+  "where": "scripts/pr-check/lib/loop.mjs:986-1006",
   "ccn": 19,
   "length": 21
  },
@@ -5597,8 +4711,8 @@
   "files": [
    "scripts/pr-check/lib/loop.mjs"
   ],
-  "where": "scripts/pr-check/lib/loop.mjs:366-389",
-  "ccn": 25,
+  "where": "scripts/pr-check/lib/loop.mjs:376-399",
+  "ccn": 24,
   "length": 24
  },
  {
@@ -5608,7 +4722,7 @@
   "files": [
    "scripts/pr-check/lib/loop.mjs"
   ],
-  "where": "scripts/pr-check/lib/loop.mjs:646-686",
+  "where": "scripts/pr-check/lib/loop.mjs:698-738",
   "ccn": 32,
   "length": 41
  },
@@ -5619,8 +4733,8 @@
   "files": [
    "scripts/pr-check/lib/loop.mjs"
   ],
-  "where": "scripts/pr-check/lib/loop.mjs:719-799",
-  "ccn": 33,
+  "where": "scripts/pr-check/lib/loop.mjs:771-851",
+  "ccn": 31,
   "length": 81
  },
  {
@@ -5630,9 +4744,9 @@
   "files": [
    "scripts/pr-check/lib/loop.mjs"
   ],
-  "where": "scripts/pr-check/lib/loop.mjs:290-312",
+  "where": "scripts/pr-check/lib/loop.mjs:297-321",
   "ccn": 24,
-  "length": 23
+  "length": 25
  },
  {
   "kind": "complexity",
@@ -5641,9 +4755,9 @@
   "files": [
    "scripts/pr-check/lib/loop.mjs"
   ],
-  "where": "scripts/pr-check/lib/loop.mjs:549-612",
-  "ccn": 21,
-  "length": 64
+  "where": "scripts/pr-check/lib/loop.mjs:604-659",
+  "ccn": 18,
+  "length": 56
  },
  {
   "kind": "complexity",
@@ -5652,7 +4766,7 @@
   "files": [
    "scripts/pr-check/lib/loop.mjs"
   ],
-  "where": "scripts/pr-check/lib/loop.mjs:332-364",
+  "where": "scripts/pr-check/lib/loop.mjs:342-374",
   "ccn": 17,
   "length": 33
  },
@@ -5663,9 +4777,9 @@
   "files": [
    "scripts/pr-check/lib/loop.mjs"
   ],
-  "where": "scripts/pr-check/lib/loop.mjs:1027-1218",
-  "ccn": 82,
-  "length": 192
+  "where": "scripts/pr-check/lib/loop.mjs:1100-1284",
+  "ccn": 72,
+  "length": 185
  },
  {
   "kind": "complexity",
@@ -5674,7 +4788,7 @@
   "files": [
    "scripts/pr-check/lib/loop.mjs"
   ],
-  "where": "scripts/pr-check/lib/loop.mjs:888-991",
+  "where": "scripts/pr-check/lib/loop.mjs:949-1052",
   "ccn": 44,
   "length": 104
  },
@@ -5685,9 +4799,9 @@
   "files": [
    "scripts/pr-check/lib/loop.mjs"
   ],
-  "where": "scripts/pr-check/lib/loop.mjs:191-279",
+  "where": "scripts/pr-check/lib/loop.mjs:196-286",
   "ccn": 67,
-  "length": 89
+  "length": 91
  },
  {
   "kind": "complexity",
@@ -5707,7 +4821,7 @@
   "files": [
    "scripts/pr-check/lib/video.mjs"
   ],
-  "where": "scripts/pr-check/lib/video.mjs:24-59",
+  "where": "scripts/pr-check/lib/video.mjs:25-60",
   "ccn": 16,
   "length": 36
  },
@@ -5718,7 +4832,7 @@
   "files": [
    "scripts/pr-check/pr-check.mjs"
   ],
-  "where": "scripts/pr-check/pr-check.mjs:75-345",
+  "where": "scripts/pr-check/pr-check.mjs:77-347",
   "ccn": 132,
   "length": 271
  },
@@ -5729,7 +4843,7 @@
   "files": [
    "scripts/pr-check/pr-check.mjs"
   ],
-  "where": "scripts/pr-check/pr-check.mjs:538-652",
+  "where": "scripts/pr-check/pr-check.mjs:540-654",
   "ccn": 58,
   "length": 115
  },
@@ -5740,29 +4854,19 @@
   "files": [
    "scripts/pr-check/pr-check.mjs"
   ],
-  "where": "scripts/pr-check/pr-check.mjs:665-707",
+  "where": "scripts/pr-check/pr-check.mjs:667-709",
   "ccn": 22,
   "length": 43
  },
  {
-  "kind": "dead-export",
-  "key": "dead-export scripts/pr-check/lib/github.mjs repoSlug",
+  "kind": "repeat",
+  "key": "repeat scripts/pr-check/lib/github.mjs repeated-constant 600 repeats the constant TOOL_TIMEOUT_SEC, which scripts/pipeline/lib/analysis/config.mjs",
   "area": "PR check",
   "files": [
    "scripts/pr-check/lib/github.mjs"
   ],
-  "where": "scripts/pr-check/lib/github.mjs",
-  "name": "repoSlug"
- },
- {
-  "kind": "repeat",
-  "key": "repeat scripts/pr-check/lib/loop.mjs repeated-constant 'pr-checks.jsonl' repeats the constant PR_CHECKS_FILE, which scripts/implement/lib/decisions.mjs",
-  "area": "PR check",
-  "files": [
-   "scripts/pr-check/lib/loop.mjs"
-  ],
-  "where": "scripts/pr-check/lib/loop.mjs:39",
-  "message": "'pr-checks.jsonl' repeats the constant PR_CHECKS_FILE, which scripts/implement/lib/decisions.mjs:19 defines with this value: use the constant instead (CC-1)"
+  "where": "scripts/pr-check/lib/github.mjs:35",
+  "message": "600 repeats the constant TOOL_TIMEOUT_SEC, which scripts/pipeline/lib/analysis/config.mjs:45 defines with this value: use the constant instead (CC-1)"
  },
  {
   "kind": "repeat",
@@ -5771,8 +4875,8 @@
   "files": [
    "scripts/pr-check/lib/loop.mjs"
   ],
-  "where": "scripts/pr-check/lib/loop.mjs:1116",
-  "message": "1000 repeats the constant REASON_MAX, which scripts/pipeline/lib/decisions.mjs:14 defines with this value: use the constant instead (CC-1)"
+  "where": "scripts/pr-check/lib/loop.mjs:1185",
+  "message": "1000 repeats the constant REASON_MAX, which scripts/pipeline/lib/decisions.mjs:20 defines with this value: use the constant instead (CC-1)"
  },
  {
   "kind": "repeat",
@@ -5781,7 +4885,7 @@
   "files": [
    "scripts/pr-check/lib/video.mjs"
   ],
-  "where": "scripts/pr-check/lib/video.mjs:78",
+  "where": "scripts/pr-check/lib/video.mjs:79",
   "message": "2 repeats the constant EXTERNAL_RETRY_DELAY_SEC, which scripts/pipeline/lib/external.mjs:11 defines with this value: use the constant instead (CC-1)"
  },
  {
@@ -5791,8 +4895,8 @@
   "files": [
    "scripts/pr-check/lib/video.mjs"
   ],
-  "where": "scripts/pr-check/lib/video.mjs:77",
-  "message": "3600 repeats the constant COMMERCIAL_TIMEOUT_SEC, which scripts/pipeline/lib/analysis/config.mjs:41 defines with this value: use the constant instead (CC-1)"
+  "where": "scripts/pr-check/lib/video.mjs:78",
+  "message": "3600 repeats the constant COMMERCIAL_TIMEOUT_SEC, which scripts/pipeline/lib/analysis/config.mjs:46 defines with this value: use the constant instead (CC-1)"
  },
  {
   "kind": "repeat",
@@ -5801,34 +4905,8 @@
   "files": [
    "scripts/pr-check/lib/video.mjs"
   ],
-  "where": "scripts/pr-check/lib/video.mjs:77",
+  "where": "scripts/pr-check/lib/video.mjs:78",
   "message": "60 repeats the constant CUSTOM_CALL_TIMEOUT_SEC, which scripts/pipeline/lib/providers/custom.mjs:99 defines with this value: use the constant instead (CC-1)"
- },
- {
-  "kind": "clone",
-  "key": "clone scripts/pr-video/lib/api-evidence.mjs ~ scripts/pr-video/lib/api-evidence.mjs (17 lines)",
-  "area": "pr-video",
-  "files": [
-   "scripts/pr-video/lib/api-evidence.mjs",
-   "scripts/pr-video/lib/api-evidence.mjs"
-  ],
-  "where": "scripts/pr-video/lib/api-evidence.mjs:383-399 and scripts/pr-video/lib/api-evidence.mjs:501-515",
-  "lines": 17,
-  "tokens": 53,
-  "digest": "ce90de6a98e7"
- },
- {
-  "kind": "clone",
-  "key": "clone scripts/pr-video/lib/api-summary.mjs ~ scripts/pr-video/lib/pr-video.mjs (7 lines)",
-  "area": "pr-video",
-  "files": [
-   "scripts/pr-video/lib/api-summary.mjs",
-   "scripts/pr-video/lib/pr-video.mjs"
-  ],
-  "where": "scripts/pr-video/lib/api-summary.mjs:247-253 and scripts/pr-video/lib/pr-video.mjs:57-63",
-  "lines": 7,
-  "tokens": 91,
-  "digest": "86f14ccf3c56"
  },
  {
   "kind": "complexity",
@@ -5837,7 +4915,7 @@
   "files": [
    "scripts/pr-video/lib/api-evidence.mjs"
   ],
-  "where": "scripts/pr-video/lib/api-evidence.mjs:949-1032",
+  "where": "scripts/pr-video/lib/api-evidence.mjs:942-1025",
   "ccn": 28,
   "length": 84
  },
@@ -5848,7 +4926,7 @@
   "files": [
    "scripts/pr-video/lib/api-evidence.mjs"
   ],
-  "where": "scripts/pr-video/lib/api-evidence.mjs:740-817",
+  "where": "scripts/pr-video/lib/api-evidence.mjs:733-810",
   "ccn": 22,
   "length": 78
  },
@@ -5870,9 +4948,9 @@
   "files": [
    "scripts/pr-video/lib/api-evidence.mjs"
   ],
-  "where": "scripts/pr-video/lib/api-evidence.mjs:218-390",
-  "ccn": 40,
-  "length": 173
+  "where": "scripts/pr-video/lib/api-evidence.mjs:218-382",
+  "ccn": 37,
+  "length": 165
  },
  {
   "kind": "complexity",
@@ -5881,7 +4959,7 @@
   "files": [
    "scripts/pr-video/lib/api-evidence.mjs"
   ],
-  "where": "scripts/pr-video/lib/api-evidence.mjs:554-676",
+  "where": "scripts/pr-video/lib/api-evidence.mjs:547-669",
   "ccn": 79,
   "length": 123
  },
@@ -5892,7 +4970,7 @@
   "files": [
    "scripts/pr-video/lib/api-evidence.mjs"
   ],
-  "where": "scripts/pr-video/lib/api-evidence.mjs:1100-1121",
+  "where": "scripts/pr-video/lib/api-evidence.mjs:1093-1114",
   "ccn": 23,
   "length": 22
  },
@@ -5903,7 +4981,7 @@
   "files": [
    "scripts/pr-video/lib/api-evidence.mjs"
   ],
-  "where": "scripts/pr-video/lib/api-evidence.mjs:1057-1089",
+  "where": "scripts/pr-video/lib/api-evidence.mjs:1050-1082",
   "ccn": 17,
   "length": 33
  },
@@ -5914,7 +4992,7 @@
   "files": [
    "scripts/pr-video/lib/api-evidence.mjs"
   ],
-  "where": "scripts/pr-video/lib/api-evidence.mjs:1145-1182",
+  "where": "scripts/pr-video/lib/api-evidence.mjs:1138-1175",
   "ccn": 23,
   "length": 38
  },
@@ -5925,7 +5003,7 @@
   "files": [
    "scripts/pr-video/lib/api-summary.mjs"
   ],
-  "where": "scripts/pr-video/lib/api-summary.mjs:113-137",
+  "where": "scripts/pr-video/lib/api-summary.mjs:114-138",
   "ccn": 23,
   "length": 25
  },
@@ -5936,7 +5014,7 @@
   "files": [
    "scripts/pr-video/lib/api-summary.mjs"
   ],
-  "where": "scripts/pr-video/lib/api-summary.mjs:423-459",
+  "where": "scripts/pr-video/lib/api-summary.mjs:419-455",
   "ccn": 20,
   "length": 37
  },
@@ -5947,7 +5025,7 @@
   "files": [
    "scripts/pr-video/lib/api-summary.mjs"
   ],
-  "where": "scripts/pr-video/lib/api-summary.mjs:373-393",
+  "where": "scripts/pr-video/lib/api-summary.mjs:369-389",
   "ccn": 19,
   "length": 21
  },
@@ -5969,7 +5047,7 @@
   "files": [
    "scripts/pr-video/lib/local.mjs"
   ],
-  "where": "scripts/pr-video/lib/local.mjs:183-247",
+  "where": "scripts/pr-video/lib/local.mjs:177-241",
   "ccn": 28,
   "length": 65
  },
@@ -5980,7 +5058,7 @@
   "files": [
    "scripts/pr-video/lib/local.mjs"
   ],
-  "where": "scripts/pr-video/lib/local.mjs:250-360",
+  "where": "scripts/pr-video/lib/local.mjs:244-354",
   "ccn": 52,
   "length": 111
  },
@@ -5991,7 +5069,7 @@
   "files": [
    "scripts/pr-video/lib/local.mjs"
   ],
-  "where": "scripts/pr-video/lib/local.mjs:85-163",
+  "where": "scripts/pr-video/lib/local.mjs:79-157",
   "ccn": 65,
   "length": 79
  },
@@ -6002,7 +5080,7 @@
   "files": [
    "scripts/pr-video/lib/pr-video.mjs"
   ],
-  "where": "scripts/pr-video/lib/pr-video.mjs:70-124",
+  "where": "scripts/pr-video/lib/pr-video.mjs:71-125",
   "ccn": 24,
   "length": 55
  },
@@ -6101,7 +5179,7 @@
   "files": [
    "scripts/pr-video/lib/tools.mjs"
   ],
-  "where": "scripts/pr-video/lib/tools.mjs:86-125",
+  "where": "scripts/pr-video/lib/tools.mjs:90-129",
   "ccn": 22,
   "length": 40
  },
@@ -6117,23 +5195,13 @@
   "length": 177
  },
  {
-  "kind": "dead-export",
-  "key": "dead-export scripts/pr-video/lib/local.mjs DEFAULT_RECORD_CMD",
-  "area": "pr-video",
-  "files": [
-   "scripts/pr-video/lib/local.mjs"
-  ],
-  "where": "scripts/pr-video/lib/local.mjs",
-  "name": "DEFAULT_RECORD_CMD"
- },
- {
   "kind": "repeat",
   "key": "repeat scripts/pr-video/lib/api-evidence.mjs repeated-constant 32 repeats the constant KEY_BYTES, which packs/dotnet/stack/hash-password.mjs",
   "area": "pr-video",
   "files": [
    "scripts/pr-video/lib/api-evidence.mjs"
   ],
-  "where": "scripts/pr-video/lib/api-evidence.mjs:400",
+  "where": "scripts/pr-video/lib/api-evidence.mjs:392",
   "message": "32 repeats the constant KEY_BYTES, which packs/dotnet/stack/hash-password.mjs:14 defines with this value: use the constant instead (CC-1)"
  },
  {
@@ -6173,7 +5241,7 @@
   "files": [
    "scripts/retro/lib/lessons.mjs"
   ],
-  "where": "scripts/retro/lib/lessons.mjs:460-497",
+  "where": "scripts/retro/lib/lessons.mjs:459-496",
   "ccn": 17,
   "length": 38
  },
@@ -6184,9 +5252,9 @@
   "files": [
    "scripts/retro/lib/lessons.mjs"
   ],
-  "where": "scripts/retro/lib/lessons.mjs:614-818",
-  "ccn": 117,
-  "length": 205
+  "where": "scripts/retro/lib/lessons.mjs:641-842",
+  "ccn": 112,
+  "length": 202
  },
  {
   "kind": "complexity",
@@ -6195,29 +5263,19 @@
   "files": [
    "scripts/retro/retro.mjs"
   ],
-  "where": "scripts/retro/retro.mjs:47-124",
+  "where": "scripts/retro/retro.mjs:48-125",
   "ccn": 44,
   "length": 78
  },
  {
   "kind": "repeat",
-  "key": "repeat scripts/retro/lib/lessons.mjs repeated-constant '.factory/factory.json' repeats the constant PIN, which scripts/factory/lib/render.mjs",
+  "key": "repeat scripts/retro/lib/lessons.mjs repeated-constant 'lessons' repeats the constant LESSONS_STAGE, which scripts/pipeline/lib/decisions.mjs",
   "area": "retro",
   "files": [
    "scripts/retro/lib/lessons.mjs"
   ],
-  "where": "scripts/retro/lib/lessons.mjs:387",
-  "message": "'.factory/factory.json' repeats the constant PIN, which scripts/factory/lib/render.mjs:24 defines with this value: use the constant instead (CC-1)"
- },
- {
-  "kind": "repeat",
-  "key": "repeat scripts/retro/retro.mjs repeated-constant 'lessons' repeats the constant LESSONS_KEY, which scripts/retro/lib/lessons.mjs",
-  "area": "retro",
-  "files": [
-   "scripts/retro/retro.mjs"
-  ],
-  "where": "scripts/retro/retro.mjs:117",
-  "message": "'lessons' repeats the constant LESSONS_KEY, which scripts/retro/lib/lessons.mjs:520 defines with this value: use the constant instead (CC-1)"
+  "where": "scripts/retro/lib/lessons.mjs:519",
+  "message": "'lessons' repeats the constant LESSONS_STAGE, which scripts/pipeline/lib/decisions.mjs:15 defines with this value: use the constant instead (CC-1)"
  },
  {
   "kind": "complexity",
@@ -6226,8 +5284,8 @@
   "files": [
    "scripts/review/lib/review.mjs"
   ],
-  "where": "scripts/review/lib/review.mjs:144-229",
-  "ccn": 30,
+  "where": "scripts/review/lib/review.mjs:147-232",
+  "ccn": 28,
   "length": 86
  },
  {
@@ -6237,9 +5295,9 @@
   "files": [
    "scripts/review/lib/review.mjs"
   ],
-  "where": "scripts/review/lib/review.mjs:476-577",
-  "ccn": 30,
-  "length": 102
+  "where": "scripts/review/lib/review.mjs:510-587",
+  "ccn": 26,
+  "length": 78
  },
  {
   "kind": "complexity",
@@ -6248,7 +5306,7 @@
   "files": [
    "scripts/review/lib/review.mjs"
   ],
-  "where": "scripts/review/lib/review.mjs:333-400",
+  "where": "scripts/review/lib/review.mjs:336-403",
   "ccn": 32,
   "length": 68
  },
@@ -6270,7 +5328,7 @@
   "files": [
    "scripts/review-gate/lib/assessment.mjs"
   ],
-  "where": "scripts/review-gate/lib/assessment.mjs:163-192",
+  "where": "scripts/review-gate/lib/assessment.mjs:162-191",
   "ccn": 16,
   "length": 30
  },
@@ -6292,7 +5350,7 @@
   "files": [
    "scripts/review-gate/lib/gate.mjs"
   ],
-  "where": "scripts/review-gate/lib/gate.mjs:66-112",
+  "where": "scripts/review-gate/lib/gate.mjs:65-111",
   "ccn": 41,
   "length": 47
  },
@@ -6303,7 +5361,7 @@
   "files": [
    "scripts/review-gate/lib/gate.mjs"
   ],
-  "where": "scripts/review-gate/lib/gate.mjs:120-147",
+  "where": "scripts/review-gate/lib/gate.mjs:119-146",
   "ccn": 16,
   "length": 28
  },
@@ -6314,7 +5372,7 @@
   "files": [
    "scripts/review-gate/lib/gate.mjs"
   ],
-  "where": "scripts/review-gate/lib/gate.mjs:149-194",
+  "where": "scripts/review-gate/lib/gate.mjs:148-193",
   "ccn": 49,
   "length": 46
  },
@@ -6561,86 +5619,6 @@
   "length": 200
  },
  {
-  "kind": "dead-export",
-  "key": "dead-export scripts/review-gate/lib/gate.mjs labelReopened",
-  "area": "review-gate",
-  "files": [
-   "scripts/review-gate/lib/gate.mjs"
-  ],
-  "where": "scripts/review-gate/lib/gate.mjs",
-  "name": "labelReopened"
- },
- {
-  "kind": "repeat",
-  "key": "repeat scripts/review-gate/lib/assess.mjs repeated-constant 'bug-triage' repeats the constant TRIAGE_STAGE, which scripts/review-gate/lib/assessment.mjs",
-  "area": "review-gate",
-  "files": [
-   "scripts/review-gate/lib/assess.mjs"
-  ],
-  "where": "scripts/review-gate/lib/assess.mjs:9",
-  "message": "'bug-triage' repeats the constant TRIAGE_STAGE, which scripts/review-gate/lib/assessment.mjs:24 defines with this value: use the constant instead (CC-1)"
- },
- {
-  "kind": "repeat",
-  "key": "repeat scripts/review-gate/lib/assess.mjs repeated-constant 'bug-triage' repeats the constant TRIAGE_STAGE, which scripts/review-gate/lib/assessment.mjs",
-  "area": "review-gate",
-  "files": [
-   "scripts/review-gate/lib/assess.mjs"
-  ],
-  "where": "scripts/review-gate/lib/assess.mjs:70",
-  "message": "'bug-triage' repeats the constant TRIAGE_STAGE, which scripts/review-gate/lib/assessment.mjs:24 defines with this value: use the constant instead (CC-1)"
- },
- {
-  "kind": "repeat",
-  "key": "repeat scripts/review-gate/lib/assessment.mjs repeated-constant 'bug-triage' repeats the constant TRIAGE_AGENT, which scripts/review-gate/lib/assess.mjs",
-  "area": "review-gate",
-  "files": [
-   "scripts/review-gate/lib/assessment.mjs"
-  ],
-  "where": "scripts/review-gate/lib/assessment.mjs:24",
-  "message": "'bug-triage' repeats the constant TRIAGE_AGENT, which scripts/review-gate/lib/assess.mjs:9 defines with this value: use the constant instead (CC-1)"
- },
- {
-  "kind": "repeat",
-  "key": "repeat scripts/review-gate/lib/assessment.mjs repeated-constant 'bug-triage' repeats the constant TRIAGE_AGENT, which scripts/review-gate/lib/assess.mjs",
-  "area": "review-gate",
-  "files": [
-   "scripts/review-gate/lib/assessment.mjs"
-  ],
-  "where": "scripts/review-gate/lib/assessment.mjs:311",
-  "message": "'bug-triage' repeats the constant TRIAGE_AGENT, which scripts/review-gate/lib/assess.mjs:9 defines with this value: use the constant instead (CC-1)"
- },
- {
-  "kind": "repeat",
-  "key": "repeat scripts/review-gate/lib/assessment.mjs repeated-constant 'decision-outcomes.jsonl' repeats the constant OUTCOMES_FILE, which scripts/implement/lib/decisions.mjs",
-  "area": "review-gate",
-  "files": [
-   "scripts/review-gate/lib/assessment.mjs"
-  ],
-  "where": "scripts/review-gate/lib/assessment.mjs:159",
-  "message": "'decision-outcomes.jsonl' repeats the constant OUTCOMES_FILE, which scripts/implement/lib/decisions.mjs:16 defines with this value: use the constant instead (CC-1)"
- },
- {
-  "kind": "repeat",
-  "key": "repeat scripts/review-gate/lib/assessment.mjs repeated-constant 'pr-checks.jsonl' repeats the constant PR_CHECKS_FILE, which scripts/implement/lib/decisions.mjs",
-  "area": "review-gate",
-  "files": [
-   "scripts/review-gate/lib/assessment.mjs"
-  ],
-  "where": "scripts/review-gate/lib/assessment.mjs:159",
-  "message": "'pr-checks.jsonl' repeats the constant PR_CHECKS_FILE, which scripts/implement/lib/decisions.mjs:19 defines with this value: use the constant instead (CC-1)"
- },
- {
-  "kind": "repeat",
-  "key": "repeat scripts/review-gate/lib/assessment.mjs repeated-constant 'subtask-runs.jsonl' repeats the constant SUBTASK_RUNS_FILE, which scripts/implement/lib/decisions.mjs",
-  "area": "review-gate",
-  "files": [
-   "scripts/review-gate/lib/assessment.mjs"
-  ],
-  "where": "scripts/review-gate/lib/assessment.mjs:159",
-  "message": "'subtask-runs.jsonl' repeats the constant SUBTASK_RUNS_FILE, which scripts/implement/lib/decisions.mjs:15 defines with this value: use the constant instead (CC-1)"
- },
- {
   "kind": "repeat",
   "key": "repeat scripts/review-gate/lib/ci-origin.mjs repeated-constant 120_000 repeats the constant GIT_TIMEOUT_MS, which scripts/teststack/lib/images.mjs",
   "area": "review-gate",
@@ -6652,36 +5630,13 @@
  },
  {
   "kind": "repeat",
-  "key": "repeat scripts/review-gate/lib/github.mjs repeated-default the fallback 'REVIEW_GATE_APP_TOKEN' repeats the default of implement:autoMerge:appTokenEnv, which scripts/implement/config.json",
+  "key": "repeat scripts/review-gate/lib/systems.mjs repeated-constant 'Other' repeats the constant OTHER_ANSWER, which scripts/board/lib/escalation.mjs",
   "area": "review-gate",
   "files": [
-   "scripts/review-gate/lib/github.mjs"
+   "scripts/review-gate/lib/systems.mjs"
   ],
-  "where": "scripts/review-gate/lib/github.mjs:139",
-  "message": "the fallback 'REVIEW_GATE_APP_TOKEN' repeats the default of implement:autoMerge:appTokenEnv, which scripts/implement/config.json:139 already defines as REVIEW_GATE_APP_TOKEN: read the configured value instead (CC-1)"
- },
- {
-  "kind": "repeat",
-  "key": "repeat scripts/review-gate/lib/sync.mjs repeated-constant 'pr-checks.jsonl' repeats the constant PR_CHECKS_FILE, which scripts/implement/lib/decisions.mjs",
-  "area": "review-gate",
-  "files": [
-   "scripts/review-gate/lib/sync.mjs"
-  ],
-  "where": "scripts/review-gate/lib/sync.mjs:117",
-  "message": "'pr-checks.jsonl' repeats the constant PR_CHECKS_FILE, which scripts/implement/lib/decisions.mjs:19 defines with this value: use the constant instead (CC-1)"
- },
- {
-  "kind": "clone",
-  "key": "clone scripts/pipeline/lib/settings.mjs ~ scripts/pipeline/lib/settings.mjs (6 lines)",
-  "area": "settings",
-  "files": [
-   "scripts/pipeline/lib/settings.mjs",
-   "scripts/pipeline/lib/settings.mjs"
-  ],
-  "where": "scripts/pipeline/lib/settings.mjs:586-591 and scripts/pipeline/lib/settings.mjs:768-773",
-  "lines": 6,
-  "tokens": 81,
-  "digest": "34f17a27b5b9"
+  "where": "scripts/review-gate/lib/systems.mjs:14",
+  "message": "'Other' repeats the constant OTHER_ANSWER, which scripts/board/lib/escalation.mjs:20 defines with this value: use the constant instead (CC-1)"
  },
  {
   "kind": "complexity",
@@ -6690,7 +5645,7 @@
   "files": [
    "scripts/pipeline/lib/analysis/config.mjs"
   ],
-  "where": "scripts/pipeline/lib/analysis/config.mjs:292-306",
+  "where": "scripts/pipeline/lib/analysis/config.mjs:303-317",
   "ccn": 16,
   "length": 15
  },
@@ -6701,7 +5656,7 @@
   "files": [
    "scripts/pipeline/lib/analysis/config.mjs"
   ],
-  "where": "scripts/pipeline/lib/analysis/config.mjs:420-428",
+  "where": "scripts/pipeline/lib/analysis/config.mjs:431-439",
   "ccn": 19,
   "length": 9
  },
@@ -6712,7 +5667,7 @@
   "files": [
    "scripts/pipeline/lib/analysis/config.mjs"
   ],
-  "where": "scripts/pipeline/lib/analysis/config.mjs:499-516",
+  "where": "scripts/pipeline/lib/analysis/config.mjs:510-527",
   "ccn": 29,
   "length": 18
  },
@@ -6723,7 +5678,7 @@
   "files": [
    "scripts/pipeline/lib/analysis/config.mjs"
   ],
-  "where": "scripts/pipeline/lib/analysis/config.mjs:366-489",
+  "where": "scripts/pipeline/lib/analysis/config.mjs:377-500",
   "ccn": 141,
   "length": 124
  },
@@ -6734,7 +5689,7 @@
   "files": [
    "scripts/pipeline/lib/analysis/config.mjs"
   ],
-  "where": "scripts/pipeline/lib/analysis/config.mjs:520-533",
+  "where": "scripts/pipeline/lib/analysis/config.mjs:531-544",
   "ccn": 20,
   "length": 14
  },
@@ -6745,7 +5700,7 @@
   "files": [
    "scripts/pipeline/lib/analysis/config.mjs"
   ],
-  "where": "scripts/pipeline/lib/analysis/config.mjs:238-282",
+  "where": "scripts/pipeline/lib/analysis/config.mjs:249-293",
   "ccn": 41,
   "length": 45
  },
@@ -6756,7 +5711,7 @@
   "files": [
    "scripts/pipeline/lib/analysis/config.mjs"
   ],
-  "where": "scripts/pipeline/lib/analysis/config.mjs:54-75",
+  "where": "scripts/pipeline/lib/analysis/config.mjs:66-87",
   "ccn": 24,
   "length": 22
  },
@@ -6767,7 +5722,7 @@
   "files": [
    "scripts/pipeline/lib/analysis/config.mjs"
   ],
-  "where": "scripts/pipeline/lib/analysis/config.mjs:86-166",
+  "where": "scripts/pipeline/lib/analysis/config.mjs:98-178",
   "ccn": 55,
   "length": 81
  },
@@ -6789,7 +5744,7 @@
   "files": [
    "scripts/pipeline/lib/config.mjs"
   ],
-  "where": "scripts/pipeline/lib/config.mjs:265-309",
+  "where": "scripts/pipeline/lib/config.mjs:263-307",
   "ccn": 20,
   "length": 45
  },
@@ -6800,7 +5755,7 @@
   "files": [
    "scripts/pipeline/lib/settings.mjs"
   ],
-  "where": "scripts/pipeline/lib/settings.mjs:667-679",
+  "where": "scripts/pipeline/lib/settings.mjs:676-688",
   "ccn": 16,
   "length": 13
  },
@@ -6811,7 +5766,7 @@
   "files": [
    "scripts/pipeline/lib/settings.mjs"
   ],
-  "where": "scripts/pipeline/lib/settings.mjs:119-145",
+  "where": "scripts/pipeline/lib/settings.mjs:121-147",
   "ccn": 26,
   "length": 27
  },
@@ -6822,9 +5777,9 @@
   "files": [
    "scripts/pipeline/lib/settings.mjs"
   ],
-  "where": "scripts/pipeline/lib/settings.mjs:581-704",
-  "ccn": 54,
-  "length": 124
+  "where": "scripts/pipeline/lib/settings.mjs:593-713",
+  "ccn": 53,
+  "length": 121
  },
  {
   "kind": "complexity",
@@ -6833,9 +5788,9 @@
   "files": [
    "scripts/pipeline/lib/settings.mjs"
   ],
-  "where": "scripts/pipeline/lib/settings.mjs:750-851",
-  "ccn": 60,
-  "length": 102
+  "where": "scripts/pipeline/lib/settings.mjs:759-857",
+  "ccn": 59,
+  "length": 99
  },
  {
   "kind": "complexity",
@@ -6844,7 +5799,7 @@
   "files": [
    "scripts/pipeline/lib/settings.mjs"
   ],
-  "where": "scripts/pipeline/lib/settings.mjs:478-507",
+  "where": "scripts/pipeline/lib/settings.mjs:480-509",
   "ccn": 17,
   "length": 30
  },
@@ -6855,7 +5810,7 @@
   "files": [
    "scripts/pipeline/lib/settings.mjs"
   ],
-  "where": "scripts/pipeline/lib/settings.mjs:860-967",
+  "where": "scripts/pipeline/lib/settings.mjs:866-973",
   "ccn": 44,
   "length": 108
  },
@@ -6866,7 +5821,7 @@
   "files": [
    "scripts/pipeline/lib/settings.mjs"
   ],
-  "where": "scripts/pipeline/lib/settings.mjs:152-178",
+  "where": "scripts/pipeline/lib/settings.mjs:154-180",
   "ccn": 25,
   "length": 27
  },
@@ -6877,29 +5832,9 @@
   "files": [
    "scripts/pipeline/lib/settings.mjs"
   ],
-  "where": "scripts/pipeline/lib/settings.mjs:277-301",
+  "where": "scripts/pipeline/lib/settings.mjs:279-303",
   "ccn": 24,
   "length": 25
- },
- {
-  "kind": "dead-export",
-  "key": "dead-export scripts/pipeline/lib/config.mjs apiEvidenceProblems",
-  "area": "settings",
-  "files": [
-   "scripts/pipeline/lib/config.mjs"
-  ],
-  "where": "scripts/pipeline/lib/config.mjs",
-  "name": "apiEvidenceProblems"
- },
- {
-  "kind": "dead-export",
-  "key": "dead-export scripts/pipeline/lib/config.mjs PAYMENT_BODIES",
-  "area": "settings",
-  "files": [
-   "scripts/pipeline/lib/config.mjs"
-  ],
-  "where": "scripts/pipeline/lib/config.mjs",
-  "name": "PAYMENT_BODIES"
  },
  {
   "kind": "dead-export",
@@ -6913,23 +5848,26 @@
  },
  {
   "kind": "repeat",
-  "key": "repeat scripts/pipeline/lib/analysis/config.mjs repeated-constant 'factoryfake' repeats the constant PLACEHOLDER_MARKER, which scripts/pipeline/lib/redact.mjs",
-  "area": "settings",
-  "files": [
-   "scripts/pipeline/lib/analysis/config.mjs"
-  ],
-  "where": "scripts/pipeline/lib/analysis/config.mjs:170",
-  "message": "'factoryfake' repeats the constant PLACEHOLDER_MARKER, which scripts/pipeline/lib/redact.mjs:26 defines with this value: use the constant instead (CC-1)"
- },
- {
-  "kind": "repeat",
-  "key": "repeat scripts/pipeline/lib/settings.mjs repeated-constant 'lsp' repeats the constant LSP_SERVER, which scripts/pipeline/lib/agents.mjs",
+  "key": "repeat scripts/pipeline/lib/settings.mjs repeated-constant 'lsp' repeats the constant LSP_RECORD, which scripts/implement/lib/lsp.mjs",
   "area": "settings",
   "files": [
    "scripts/pipeline/lib/settings.mjs"
   ],
-  "where": "scripts/pipeline/lib/settings.mjs:24",
-  "message": "'lsp' repeats the constant LSP_SERVER, which scripts/pipeline/lib/agents.mjs:71 defines with this value: use the constant instead (CC-1)"
+  "where": "scripts/pipeline/lib/settings.mjs:26",
+  "message": "'lsp' repeats the constant LSP_RECORD, which scripts/implement/lib/lsp.mjs:31 defines with this value: use the constant instead (CC-1)"
+ },
+ {
+  "kind": "instruction-clone",
+  "key": "instruction-clone skills/clean-code/SKILL.md ~ skills/council/SKILL.md (6 lines)",
+  "area": "skills",
+  "files": [
+   "skills/clean-code/SKILL.md",
+   "skills/council/SKILL.md"
+  ],
+  "where": "skills/clean-code/SKILL.md:143-148 and skills/council/SKILL.md:88-94",
+  "lines": 6,
+  "tokens": 69,
+  "digest": "2104e68e385d"
  },
  {
   "kind": "instruction-clone",
@@ -7022,6 +5960,36 @@
   "where": "templates/analysis/ci.mjs:98-129",
   "ccn": 23,
   "length": 32
+ },
+ {
+  "kind": "repeat",
+  "key": "repeat templates/analysis/ci.mjs repeated-constant 600 repeats the constant TOOL_TIMEOUT_SEC, which scripts/pipeline/lib/analysis/config.mjs",
+  "area": "templates",
+  "files": [
+   "templates/analysis/ci.mjs"
+  ],
+  "where": "templates/analysis/ci.mjs:36",
+  "message": "600 repeats the constant TOOL_TIMEOUT_SEC, which scripts/pipeline/lib/analysis/config.mjs:45 defines with this value: use the constant instead (CC-1)"
+ },
+ {
+  "kind": "repeat",
+  "key": "repeat templates/analysis/ci.mjs repeated-constant 600 repeats the constant TOOL_TIMEOUT_SEC, which scripts/pipeline/lib/analysis/config.mjs",
+  "area": "templates",
+  "files": [
+   "templates/analysis/ci.mjs"
+  ],
+  "where": "templates/analysis/ci.mjs:106",
+  "message": "600 repeats the constant TOOL_TIMEOUT_SEC, which scripts/pipeline/lib/analysis/config.mjs:45 defines with this value: use the constant instead (CC-1)"
+ },
+ {
+  "kind": "repeat",
+  "key": "repeat templates/analysis/ci.mjs repeated-constant 600 repeats the constant TOOL_TIMEOUT_SEC, which scripts/pipeline/lib/analysis/config.mjs",
+  "area": "templates",
+  "files": [
+   "templates/analysis/ci.mjs"
+  ],
+  "where": "templates/analysis/ci.mjs:163",
+  "message": "600 repeats the constant TOOL_TIMEOUT_SEC, which scripts/pipeline/lib/analysis/config.mjs:45 defines with this value: use the constant instead (CC-1)"
  },
  {
   "kind": "clone",

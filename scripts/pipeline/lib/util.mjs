@@ -2,10 +2,15 @@ import { installOutputRedaction, redact, redactValue } from './redact.mjs';
 import crypto, { createHash } from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import os from 'node:os';
 import path from 'node:path';
 import { describeCall, externalKind, externalRetries, externalRetryPauseMs, externalTimeoutSec, noteExternal, retrySafe, transientFailure } from './external.mjs';
+
+// What every child process the factory starts needs of its environment to find and start programs, on any system: where
+// programs are, the user's home, the text encoding, and Windows' system folder and command shell. Each caller adds its
+// own (a sandboxed step, a custom adapter, the requeue schedule); nothing else of the parent's environment passes.
+export const CHILD_ENV = ['PATH', 'HOME', 'LANG', 'SYSTEMROOT', 'COMSPEC', 'PATHEXT'];
 
 // A string as a literal inside a regular expression (every special character escaped).
 export const escapeRe = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -26,6 +31,59 @@ export const isMain = (metaUrl) => {
 };
 
 export const nowIso = () => new Date().toISOString();
+// A path with a leading `~` in the home folder.
+export const expandHome = (p) => (p.startsWith('~') ? path.join(os.homedir(), p.slice(1)) : p);
+// A file's URI (file://...), as language servers name files.
+export const fileUri = (file) => pathToFileURL(file).href;
+
+// The file `command` names on `env.PATH` (with PATHEXT on Windows), as a spawn finds it, or null.
+export function onPath(command, env = process.env) {
+  const exts = process.platform === 'win32' ? ['', ...(env.PATHEXT ?? '.EXE;.CMD;.BAT').split(';')] : [''];
+  for (const dir of (env.PATH ?? '').split(path.delimiter).filter(Boolean)) {
+    for (const ext of exts) {
+      const file = path.join(dir, command + ext);
+      try {
+        if (fs.statSync(file).isFile()) return file;
+      } catch {
+        // not here
+      }
+    }
+  }
+  return null;
+}
+
+// Whether `child` is `parent` or inside it.
+export const isInside = (child, parent) => {
+  const rel = path.relative(parent, child);
+  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+};
+
+// A path's real path (through its links), else the path resolved (it does not exist).
+export const realPath = (p) => {
+  try {
+    return fs.realpathSync(p);
+  } catch {
+    return path.resolve(p);
+  }
+};
+
+// A file's path inside the checkout `root`, relative and with `/` separators (how the gate and git name it).
+export const checkoutPath = (root, file) => path.relative(root, file).split(path.sep).join('/');
+
+// The nodes `seeds` reach through `next(node)` (the nodes one step on), the seeds included: the one graph walk of the
+// projects and their references, either way (the dotnet pack's solution filter and the gate's build evaluation).
+export function reached(seeds, next) {
+  const found = new Set(seeds);
+  const queue = [...found];
+  while (queue.length) {
+    for (const n of next(queue.shift())) {
+      if (found.has(n)) continue;
+      found.add(n);
+      queue.push(n);
+    }
+  }
+  return found;
+}
 
 // Console output of every harness process passes the redaction boundary (redact.mjs).
 if (process.env.FACTORY_OUTPUT_REDACTION !== '0') installOutputRedaction();
@@ -124,8 +182,10 @@ function runOnce(cmd, args, { cwd, input, env, timeoutSec, shell, killSignal }) 
 
 // Async twin of run(): lets a caller run several processes at once. Same result shape.
 // Sends `sig` to a process and every descendant (children first found from one `ps` listing), so a timed-out
-// command cannot leave grandchildren running. Best effort: processes that already ended are skipped.
-export function killTree(pid, sig = 'SIGTERM', { list = listProcesses } = {}) {
+// command cannot leave grandchildren running. Best effort: processes that already ended are skipped. `self: false`
+// leaves the process itself alone (the test watchdog reports before it ends its own process). Returns the tree, the
+// process last.
+export function killTree(pid, sig = 'SIGTERM', { list = listProcesses, self = true } = {}) {
   if (!pid) return [];
   const children = new Map();
   for (const { pid: p, ppid } of list()) {
@@ -139,6 +199,7 @@ export function killTree(pid, sig = 'SIGTERM', { list = listProcesses } = {}) {
   };
   walk(pid);
   for (const p of tree.reverse()) {
+    if (p === pid && !self) continue;
     try {
       process.kill(p, sig);
     } catch {
@@ -403,15 +464,39 @@ const readLock = (file) => {
 };
 const lockText = () => `${process.pid}${bootId() ? ` ${bootId()}` : ''}`;
 
+// Takes the lock `file` when no live process holds it. The file is created with its holder already in it (a hard link
+// to a written temp file), never empty: a waiter that read a lock between its creation and its write found no holder
+// and took it too, so two `git worktree add` ran at once (the gitops "six at once" row). A lock that goes between the
+// failed create and the read is left to the next try. A dead holder's is removed, then created again, and that takeover
+// is not exclusive: a waiter that read the dead holder before another waiter's takeover removes the new lock and
+// creates its own, so both hold it. It needs a crashed holder and two waiters within microseconds of each other.
 export function acquireLock(file) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
+  if (createLock(file)) return true;
+  let holder;
   try {
-    fs.writeFileSync(file, lockText(), { flag: 'wx' });
-    return true;
+    holder = readLock(file);
   } catch {
-    if (lockHolder(file)) return false;
-    fs.writeFileSync(file, lockText());
+    return false;
+  }
+  if (isProcessAlive(holder.pid, holder.boot)) return false;
+  fs.rmSync(file, { force: true });
+  return createLock(file);
+}
+
+// Creates the lock `file` holding this process, unless it exists: whether it did. Any other error (a filesystem without
+// hard links: EPERM, ENOTSUP) is thrown, so a caller waiting in `while (!acquireLock(lock))` fails instead of spinning.
+function createLock(file) {
+  const written = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(written, lockText());
+  try {
+    fs.linkSync(written, file);
     return true;
+  } catch (error) {
+    if (error.code === 'EEXIST') return false;
+    throw error;
+  } finally {
+    fs.rmSync(written, { force: true });
   }
 }
 
@@ -459,3 +544,7 @@ export function withMarkedSection(body, section, [start, end]) {
   if (video >= 0) return `${text.slice(0, video).trimEnd()}\n\n${block}\n\n${text.slice(video)}`;
   return `${text.trimEnd()}\n\n${block}\n`;
 }
+
+// Text in a four-backtick fence (it may hold triple-backtick blocks of its own), its trailing blank lines trimmed: the
+// council's review task and the story review's draft (which draftOf reads back).
+export const fence = (text, lang = '') => `\`\`\`\`${lang}\n${String(text).trimEnd()}\n\`\`\`\``;

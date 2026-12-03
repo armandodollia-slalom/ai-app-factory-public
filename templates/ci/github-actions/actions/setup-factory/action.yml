@@ -16,8 +16,9 @@ runs:
     env:
       FACTORY_TOKEN: ${{ inputs.token }}
     run: |
-      version=$(node -p "require('./.factory/factory.json').version")
-      source=$(node -p "require('./.factory/factory.json').source || ''")
+      # This checkout's pin (the rule gate's job checks out the target branch: its pin).
+      pin_ref=""
+      # factory:pin
       if [ -z "$source" ]; then echo "::error::.factory/factory.json has no \"source\" (the factory's git URL)"; exit 1; fi
       dest="$RUNNER_TEMP/ai-app-factory"
       auth=()

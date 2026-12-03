@@ -1077,6 +1077,25 @@ the allowed values, and a name not listed here.
 | `retro.writerRules.minSamples` | The first-round council sittings on writers' work a window needs before the retro adds or removes a writer clean-code rule; with fewer it changes nothing and says the evidence is insufficient (the same minimum as `council.scorecard.minSeats`). | whole number | whole number of 1 or more sittings | `10` | none |
 | `retro.writerRules.maxChangesPerRetro` | The most writer clean-code rules one retro adds or removes, the largest net value first, so each change's effect can be measured before the next; the rest are listed as deferred. | whole number | whole number of 1 or more rules | `2` | none |
 
+### `rules`
+
+| Setting | What it does | Type | Allowed values | Default | Environment variable |
+| --- | --- | --- | --- | --- | --- |
+| `rules.enabled` | Turns the proven rules on: the rule store and its check, the formalising and proof steps, the rule items of a story review, the question round, `factory rules discover` and the rule gate in CI. Off, none of them runs and no rule file is needed. | on/off | `true`, `false` | `false` | none |
+| `rules.dir` | The folder of the rule store, from the repository root: one `RULE-<n>.md` file per rule, its formal files under `RULE-<n>/`, the approved hashes in `rules.lock`. | text | a folder path relative to the repository root | `rules` | none |
+| `rules.maxProofRounds` | How many rounds the proof stage gets to make the checker accept a rule's proof before the owner is asked (a ticket waits) or the story review shows it open. Not a council stage: the pass is the checker's, so no council sits and no clean-code seat is added. | whole number | whole number from 1 to 50 rounds | `5` | none |
+| `rules.orchestrator.model` | The `models.pool` entry the proof stage's orchestrator runs on (`null`: `orchestrator.model`). It proves a rule itself or sends it to the `rule-prover` agent. | text | a `models.pool` entry name, or `null` | `null` | none |
+| `rules.orchestrator.effort` | The proof stage orchestrator's reasoning effort (`null`: `orchestrator.effort`, else its entry's). | choice | `low`, `medium`, `high`, `xhigh`, `max`, or `null` | `null` | none |
+| `rules.toolchains.<kernel>` | The trusted folder, outside the checkout, of a proof kernel's toolchain (`lean`: elan's home with the pinned Lean toolchains; `verus`: the Verus release; `gobra`: the factory's Gobra wrapper and image pin; `nagini`: a Python virtual environment with Nagini; `openjml`: the OpenJML release; `typescript`: the typescript pack's rule tooling; `parsers`: where the records of the Go, JDK and Python the gate's parsers run with are kept and its Go helper is built, by default ~/.factory-parsers). `factory rules install-toolchains` installs each kernel the store uses there, and each pack's tooling. Read from the base branch's settings, never the change's. The rule gate refuses a folder inside the checkout or one that does not exist. | text | a folder path outside the repository (`~` is the home folder) | the kernel's own folder in the kernel registry (`KERNELS.<kernel>.home` in scripts/rules/lib/kernels.mjs); for a pack's rule tooling, the pack's `tooling.home` (`packs/<id>/rules.json`) | none |
+| `rules.questionRound.maxQuestions` | The most new rules the question round proposes for one ticket (it asks keep or change for every approved rule of the ticket's area as well). | whole number | whole number from 0 to 10 | `3` | none |
+| `rules.discover.maxRulesPerArea` | The most rules `factory rules discover` proposes for one important area. | whole number | whole number from 1 to 20 | `5` | none |
+| `rules.differentialTests.inputs` | How many random inputs a rule's differential test runs through the code and the model on each change to its area, besides its boundary cases. Read from the base branch's settings, never the change's. The default is 100,000, not the 10,000 GEN-26 first named: the spike's hardest planted bug showed once in 3,195 cases, so 10,000 inputs miss it 4.4% of the time (100,000 miss it with odds below one in 10^13). | whole number | whole number from 1000 to 10000000 inputs | `100000` | none |
+| `rules.differentialTests.timeoutSec` | How long each side of a rule's differential test (the model, the code's adapter) may take to answer all its cases. A side that has not finished is killed and the test fails: never a pass, and never a gate that waits for ever on a side that hangs. Read from the base branch's settings, never the change's. | whole number | whole number from 10 to 7200 seconds | `900` | none |
+| `rules.differentialTests.buildTimeoutSec` | How long building a rule's differential-test adapter (the code side, sandboxed) may take. A build still running is stopped and the test fails: never a pass. Read from the base branch's settings, never the change's. | whole number | whole number from 10 to 7200 seconds | `900` | none |
+| `rules.parseTimeoutSec` | How long the rule gate's own parse of a file set may take (Python's ast, Go's go/types, javac's tree: parsed.mjs), and building the Go helper. A parse still running is stopped and the check fails closed: never a pass. Read from the base branch's settings, never the change's. | whole number | whole number from 10 to 3600 seconds | `300` | none |
+| `rules.verifierTimeoutSec` | How long each step of a rule's proof check may take (a Lean build, rulecheck, the kernel replay, a native verifier's run: lean.mjs and native.mjs). Each step runs on its own, without blocking the gate; one still running is stopped and the rule fails at that step: never a pass. Read from the base branch's settings, never the change's. | whole number | whole number from 1 to 7200 seconds | `1800` | none |
+| `rules.approvals.trustedAuthors` | The accounts whose comment on an owner review's issue the rule gate trusts as the record of an approval (approval.mjs): the dedicated account `board resolve-check` posts the record as, the pipeline's PR bot (its login, `<app>[bot]` on GitHub) or an account set up for it. Empty by default, so no approval is admitted until it names one; the shared CI account (`github-actions[bot]`) is never trusted, even named here, since every workflow posts as it. A change that brings a rule's new version into `rules.lock` passes only with such a record of exactly that version. Read from the base branch's settings, never the change's. | list | list of account login | `[]` | none |
+
 ### `stack`
 
 | Setting | What it does | Type | Allowed values | Default | Environment variable |
@@ -1128,6 +1147,18 @@ the allowed values, and a name not listed here.
 | `storyGuard.denyRepos` | Repositories whose tickets no pipeline agent may read (added to `FACTORY_GUARD_DENY_REPOS`). | list | list of `owner/name` | `[]` | none |
 | `storyGuard.installReadable` | Lets pipeline agents read the factory's own install. | on/off | `true`, `false` | `false` | none |
 | `storyGuard.networkOpen` | Lets pipeline agents reach any network host the deny lists do not name. | on/off | `true`, `false` | `false` | none |
+
+### `storyWriting`
+
+| Setting | What it does | Type | Allowed values | Default | Environment variable |
+| --- | --- | --- | --- | --- | --- |
+| `storyWriting.councilMembers` | How many counted members sit on the story council, beside the fixed clean-code seat (`null`: `council.members`). | whole number | whole number from 1 to 10, or `null` | `null` | none |
+| `storyWriting.maxCouncilRounds` | How many rounds the story council gets before the review is posted anyway, with the blocking findings still standing (any council size). | whole number | whole number from 1 to 50 rounds | `3` | none |
+| `storyWriting.timeoutSec` | The normal time one story council member may take for one review. | whole number | whole number of 1 or more seconds | `1200` | none |
+| `storyWriting.councilPassScore` | The score every blocking member of the story council must give, with no blocking finding standing and the harness's format check clean, for it to pass (any council size). | number | number with at most 1 decimal place from 0 to 10 | `9` | none |
+| `storyWriting.councilIntercom` | The story council's own discussion settings, over `council.intercom` (a council of one holds no discussion). | object | the keys of `council.intercom` | none | none |
+| `storyWriting.orchestrator.model` | The `models.pool` entry the story-writing stage's orchestrator runs on (`null`: `orchestrator.model`). It writes the story itself or delegates it to the `story-writer` agent. | text | a `models.pool` entry name, or `null` | `null` | none |
+| `storyWriting.orchestrator.effort` | The story-writing stage orchestrator's reasoning effort (`null`: `orchestrator.effort`, else its entry's). | choice | `low`, `medium`, `high`, `xhigh`, `max`, or `null` | `null` | none |
 
 ### `testAutomation`
 

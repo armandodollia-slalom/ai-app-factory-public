@@ -26,7 +26,13 @@ const ROOT = INSTALL_ROOT;
 const DIRS = ['scripts', 'agents', 'skills', 'packs', 'templates', 'bin'];
 // Test code (fixloop.mjs's generic test paths), fixtures and dependencies are not the product measured.
 const notProduct = (f) => isGenericTestPath(f) || /(^|\/)(fixtures|node_modules)\//.test(f);
-const CODE = /\.(mjs|cjs|js|ts)$/;
+// The code measured for clones and functions: the factory's JavaScript and TypeScript, and the parsers and fixtures-free
+// helpers it ships in Python, Go and Java (the rule gate's py_facts.py, gofacts, JavaFacts.java). Repeats and dead code
+// are read in JavaScript and TypeScript only (repeats.mjs reads their literals; dead code, their imports).
+const CODE = /\.(mjs|cjs|js|ts|py|go|java)$/;
+const SCRIPT = /\.(mjs|cjs|js|ts)$/;
+// Whether a file of the tree is code the report measures.
+export const isCode = (f) => CODE.test(f) && !notProduct(f);
 const git = (cwd, args, input) => spawnSync('git', args, { cwd, input, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, timeout: 120_000 });
 
 // A tree to measure: its root, its tracked files in the measured folders and a reader.
@@ -91,7 +97,7 @@ function clones(tree, code, instructions, minTokens) {
 }
 
 // Every function lizard finds in `files` (the gate's complexity tool with both limits at 0 reports each), once each.
-function functionsOf(tree, files) {
+export function functionsOf(tree, files) {
   const all = gateTool(tree, 'complexity.mjs', ['--max-cyclomatic', '0', '--max-lines', '0', ...files]);
   return [...new Map(all.map((f) => [`${f.file}:${f.start}`, f])).values()].map(({ file, name, start, end, ccn, length }) => ({ file, name, start, end, ccn, length }));
 }
@@ -140,16 +146,17 @@ function deadCode(tree, code, everything) {
 
 // The items of a tree, and its functions (for the function table).
 function measureTree(tree) {
-  const everything = tree.files.filter((f) => /\.(mjs|cjs|js|ts|json|md|sh|yml|yaml|toml)$/.test(f));
-  const code = tree.files.filter((f) => CODE.test(f) && !notProduct(f));
+  const everything = tree.files.filter((f) => /\.(mjs|cjs|js|ts|py|go|java|json|md|sh|yml|yaml|toml)$/.test(f));
+  const code = tree.files.filter(isCode);
+  const scripts = code.filter((f) => SCRIPT.test(f));
   const instructions = tree.files.filter((f) => /^(agents|skills)\/.*\.md$/.test(f));
   const limits = defaultSettings().analysis;
   const functions = functionsOf(tree, code);
   const items = [
     ...clones(tree, code, instructions, limits.duplication.minTokens),
     ...complexity(functions, limits.complexity),
-    ...repeats(tree, code),
-    ...deadCode(tree, code, everything),
+    ...repeats(tree, scripts),
+    ...deadCode(tree, scripts, everything),
   ].sort((a, b) => a.area.localeCompare(b.area) || a.kind.localeCompare(b.kind) || a.key.localeCompare(b.key));
   return { items, functions };
 }
@@ -195,7 +202,7 @@ export function functionTable(base) {
   if (!base) throw new Error("--functions needs --at <base>");
   // Every file of the measured folders the branch changed (the closing check reads it), and the code among them.
   const all = git(ROOT, ['diff', '--name-only', base, 'HEAD', '--', ...DIRS]).stdout.split('\n').filter(Boolean).sort();
-  const changed = new Set(all.filter((f) => CODE.test(f) && !notProduct(f)));
+  const changed = new Set(all.filter(isCode));
   const limits = defaultSettings().analysis.complexity;
   const files = [...changed];
   const of = (tree) => functionsOf(tree, files.filter((f) => fs.existsSync(path.join(tree.root, f)))).map((f) => ({ ...f, line: tree.read(f.file).split('\n')[f.start - 1]?.trim() }));

@@ -1,0 +1,13 @@
+Rule2AsStated.dfy(9,19): Error: a postcondition could not be proved on this return path
+  |
+9 |     if |calls| > 0 { Rule2(calls[1..]); }
+  |                    ^
+
+Rule2AsStated.dfy(7,37): Related location: this is the postcondition that could not be proved
+  |
+7 |     ensures Total(AddAll([], calls)) >= 0
+  |                                      ^^
+
+
+Dafny program verifier finished with 2 verified, 1 error
+../tools/dafny.sh verify $f.dfy  0.69s user 0.16s system 78% cpu 1.088 total

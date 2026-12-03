@@ -260,6 +260,55 @@ test('a pid recorded before a reboot is never alive, and locks from older versio
   fs.rmSync(path.dirname(file), { recursive: true, force: true });
 });
 
+// The gitops "six at once" row: a waiter read a lock its holder had created but not yet written, found no holder and
+// took it too. A lock is now created holding its process; a dead holder's lock is taken over by one waiter.
+test('a lock is created holding its process and a dead holder\'s lock is taken over, with no other file left', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lock-'));
+  const file = path.join(dir, 'run.lock');
+  assert.equal(acquireLock(file), true);
+  assert.equal(lockHolder(file), process.pid);
+  assert.deepEqual(fs.readdirSync(dir), ['run.lock'], 'the written file the lock was linked from is gone');
+  fs.writeFileSync(file, '999999999');
+  assert.equal(acquireLock(file), true, 'a dead process\'s lock is taken over');
+  assert.equal(lockHolder(file), process.pid);
+  assert.deepEqual(fs.readdirSync(dir), ['run.lock']);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('a lock file is never written in place, and one released while a waiter reads it is left to its next try', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lock-'));
+  const file = path.join(dir, 'run.lock');
+  const write = fs.writeFileSync;
+  const written = [];
+  t.mock.method(fs, 'writeFileSync', (target, ...rest) => (written.push(String(target)), write(target, ...rest)));
+  assert.equal(acquireLock(file), true);
+  write(file, '999999999');
+  assert.equal(acquireLock(file), true, 'taken over from a dead process');
+  assert.ok(!written.includes(file), 'created whole, so a waiter never reads it empty');
+  fs.rmSync(file);
+  write(file, String(process.ppid));
+  const read = fs.readFileSync;
+  t.mock.method(fs, 'readFileSync', (target, ...rest) => (String(target) === file && fs.rmSync(file, { force: true }), read(target, ...rest)));
+  assert.equal(acquireLock(file), false, 'its holder released it between the create and the read');
+  t.mock.restoreAll();
+  assert.ok(!fs.existsSync(file));
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+// Council round 19 (test value, K4): a link error other than "file exists" is no busy lock. Read as one, a filesystem
+// without hard links would leave `while (!acquireLock(lock))` waiting forever.
+test('a lock that cannot be linked throws, never reads as busy, and leaves no other file', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lock-'));
+  const file = path.join(dir, 'run.lock');
+  t.mock.method(fs, 'linkSync', () => {
+    throw Object.assign(new Error('operation not permitted'), { code: 'EPERM' });
+  });
+  assert.throws(() => acquireLock(file), { code: 'EPERM' });
+  t.mock.restoreAll();
+  assert.deepEqual(fs.readdirSync(dir), []);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
 test("lintFiles runs the commit hook's linters on the agent's files and skips linters that are not installed", () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fv-lint-'));
   fs.mkdirSync(path.join(root, 'bin'));

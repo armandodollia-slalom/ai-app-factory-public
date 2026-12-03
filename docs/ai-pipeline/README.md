@@ -17,6 +17,7 @@ same ids, for any configuration you set, and walks the outcomes you pick.
 
 ```mermaid
 flowchart TD
+  storyWriting{"storyWriting: Story council and owner review"}:::agent
   run["run: Start the run"]:::harness
   resume{"resume: implement resume / requeue"}:::harness
   claim{"claim: Sync the board, claim the card"}:::harness
@@ -30,6 +31,7 @@ flowchart TD
   pairs["pairs: Implementer"]:::agent
   harnessChecks{"harnessChecks: Harness checks"}:::harness
   verifier{"verifier: Pair verifier"}:::agent
+  proofs{"proofs: Proof stage"}:::harness
   policy{"policy: Policy engine"}:::harness
   review{"review: Architecture review"}:::agent
   testPlan{"testPlan: Test plan"}:::agent
@@ -85,7 +87,7 @@ flowchart TD
   pairs --> harnessChecks
   harnessChecks -->|"clean"| verifier
   harnessChecks -.->|"blocking finding"| pairs
-  verifier -->|"merged into the story branch"| policy
+  verifier -->|"merged into the story branch"| proofs
   verifier -.->|"verifier requests changes"| pairs
   policy -->|"pass"| review
   policy -.->|"block"| pairs
@@ -136,8 +138,11 @@ flowchart TD
   approval -->|"approves and merges"| merged
   approval -->|"reviewer sends it back"| sentBack
   sentBack -->|"requeue or run again, PR still open"| requeue
+  proofs -->|"proved, or no rule in the area"| policy
+  storyWriting -->|"card to Ready; implement run claims it"| claim
+  storyWriting -->|"the next round (story write KEY, or…"| storyWriting
   verifier & review & testPlan & fv & unitPrCheck & prCheck -.->|"uses"| discussion
-  reopenHold & claim & epicPlan & foundation & plan & verifier & review & testPlan & fv & journeys & prCheck & parity & analysisGate & push & ownerQ & branchCi & ciFixRound & triage & uiPair & apiEvidence & open & checks & hold & holdFix & ready & discussion -.-> failed
+  reopenHold & claim & epicPlan & foundation & plan & verifier & review & testPlan & fv & journeys & prCheck & parity & analysisGate & push & ownerQ & branchCi & ciFixRound & triage & uiPair & apiEvidence & open & checks & hold & holdFix & ready & discussion & proofs -.-> failed
   classDef agent fill:#dbe8fb,stroke:#2f5fb3,color:#111
   classDef harness fill:#eeeeee,stroke:#666,stroke-dasharray:5 3,color:#111
   classDef rec fill:#dff2df,stroke:#2e7d32,color:#111
@@ -157,6 +162,7 @@ no card moves, and `factory implement resume` continues the unfinished batch onc
 
 | Id | Step | Agent or harness | Settings | Page |
 | --- | --- | --- | --- | --- |
+| `storyWriting` | Story council and owner review: approved, changed, rejected | `stage-orchestrator`, `story-writer`, `story-verifier` | `storyWriting.councilMembers`, `rules.enabled` | [story-writing.md](story-writing.md) |
 | `run` | Start the run | harness | `--pr`, `implement.delivery` | [implement.md](implement.md#what-happens) |
 | `resume` | implement resume / requeue: implementing, approved, refused, gate-failed, adopted, ci-wait, held, resolved, reopened | harness | none | [implement.md](implement.md#resume-and-interrupted-runs) |
 | `claim` | Sync the board, claim the card: claimed, skipped | harness | `tracker.type` | [board.md](board.md#the-state-machine) |
@@ -170,6 +176,7 @@ no card moves, and `factory implement resume` continues the unfinished batch onc
 | `pairs` | Implementer | `pair-implementer`, `implementer` | none | [implement.md](implement.md#what-happens) |
 | `harnessChecks` | Harness checks: clean, finding | harness | `analysis`, `analysis.maxFixRounds` | [implement.md](implement.md#static-analysis-in-the-pair-rounds) |
 | `verifier` | Pair verifier: approved, changes, exhausted, owner | `pair-verifier`, `pair-ui-verifier` | `implement.councilMembers`, `implement.maxCouncilRounds`, `council.intercom.enabled` | [implement.md](implement.md#ui-verification) |
+| `proofs` | Proof stage: proved, unproved | `stage-orchestrator`, `rule-prover` | `rules.enabled`, `rules.maxProofRounds` | [proven-rules.md](proven-rules.md#the-proof-stage) |
 | `policy` | Policy engine: pass, block | harness | none | [review.md](review.md#the-policy-step-engine-and-policy) |
 | `review` | Architecture review: approved, changes, escalated, owner | `architecture-reviewer` | `architectureReview.councilMembers`, `architectureReview.maxCouncilRounds`, `council.intercom.enabled` | [review.md](review.md#the-policy-step-engine-and-policy) |
 | `testPlan` | Test plan: verified, failed, owner | `test-planner`, `test-plan-verifier` | `testPlan.councilMembers`, `council.intercom.enabled` | [feature-verification.md](feature-verification.md#workflow-1-story-to-test-plan) |
@@ -205,7 +212,7 @@ no card moves, and `factory implement resume` continues the unfinished batch onc
 | `merged` | Merged: card to Done | harness | none | [board.md](board.md#board-sync) |
 | `sentBack` | Sent back: reopen recorded | harness | none | [review-gate.md](review-gate.md#human-reopens) |
 | `prRefused` | pr-refused | exit | `host.type` | [implement-reference.md](implement-reference.md#a-host-that-refuses-the-prs-text) |
-| `failed` | Failed: no PR, or the PR held; card to Failed with up to three questions: `skipped` (`skipped`); `epicFailed` (`plan-rejected`, `foundation-failed`); `implFailed` (`plan-rejected`, `pair-exhausted`, `blocked`, `no-changes`, `merge-conflict`, `limit-agent-runs`, `limit-wall-clock`); `reviewFailed` (`review-escalated`, `unresolved`); `fvFailed` (`fv-product-bug`, `fv-escalated`, `fv-blocked-on-plan`, `fv-crashed`, `fv-timed-out`); `unitFailed` (`stories-failed`, `epic-fv-<status>`, `fv-reverify-failed`); `unresolved` (`unresolved`); `notDelivered` (`not-delivered`); `blocked` (`blocked`); `needsDecision` (`needs-decision`); `prcIncomplete` (`pr-check-incomplete`, `pr-check-escalated`); `ciRed` (`ci-red`, `ci-flaky`, `ci-unverified`, `ci-conflict`, `ci-escalated`); `gateAssessFailed` (`gate-assessment-failed`); `videoBlocked` (`demo-video-blocked`); `heldFailed` (`ci-red`, `ci-flaky`, `ci-unverified`, `ci-conflict`, `ci-escalated`); `holdFailed` (`hold-failed`); `releaseUnconf` (`release-unconfirmed`) | harness, `escalation-questions` | none | [escalations.md](escalations.md) |
+| `failed` | Failed: no PR, or the PR held; card to Failed with up to three questions: `skipped` (`skipped`); `epicFailed` (`plan-rejected`, `foundation-failed`); `implFailed` (`plan-rejected`, `pair-exhausted`, `blocked`, `no-changes`, `merge-conflict`, `limit-agent-runs`, `limit-wall-clock`); `rulesFailed` (`rule-unproved`); `reviewFailed` (`review-escalated`, `unresolved`); `fvFailed` (`fv-product-bug`, `fv-escalated`, `fv-blocked-on-plan`, `fv-crashed`, `fv-timed-out`); `unitFailed` (`stories-failed`, `epic-fv-<status>`, `fv-reverify-failed`); `unresolved` (`unresolved`); `notDelivered` (`not-delivered`); `blocked` (`blocked`); `needsDecision` (`needs-decision`); `prcIncomplete` (`pr-check-incomplete`, `pr-check-escalated`); `ciRed` (`ci-red`, `ci-flaky`, `ci-unverified`, `ci-conflict`, `ci-escalated`); `gateAssessFailed` (`gate-assessment-failed`); `videoBlocked` (`demo-video-blocked`); `heldFailed` (`ci-red`, `ci-flaky`, `ci-unverified`, `ci-conflict`, `ci-escalated`); `holdFailed` (`hold-failed`); `releaseUnconf` (`release-unconfirmed`) | harness, `escalation-questions` | none | [escalations.md](escalations.md) |
 
 Two smaller diagrams sit on their own pages: the verifier-pair loop ([implement.md](implement.md#what-happens))
 and the PR check's debate ([pr-check.md](pr-check.md)). The board lanes are in [board.md](board.md).
@@ -292,13 +299,14 @@ Behaviour that falls short of the design, stated once; each is described where i
 | Page | For |
 | --- | --- |
 | [setup.md](setup.md) | B: install, add to a repository, the PR bot, CI |
-| [writing-stories.md](writing-stories.md) | B: the ticket format the agents rely on |
+| [writing-stories.md](writing-stories.md), [story-writing.md](story-writing.md) | B: the ticket format the agents rely on; a council that drafts it from a request |
 | [board.md](board.md) | B, C: lanes, tickets, the board commands |
 | [implement.md](implement.md), [implement-reference.md](implement-reference.md) | C: the implement stage and delivery; its settings and records |
 | [review.md](review.md), [feature-verification.md](feature-verification.md), [pr-check.md](pr-check.md) | C: the verification stages |
 | [review-gate.md](review-gate.md) | C, reviewers: how bug fixes are rated and merged |
 | [pr-demo-video.md](pr-demo-video.md) | B, C: demo videos, bug evidence, API changes |
 | [escalations.md](escalations.md) | C: every outcome and what to do next |
+| [proven-rules.md](proven-rules.md) | B, C: the rules that must always hold, their formal statements, proofs and differential tests (off by default) |
 | [council.md](council.md), [council-intercom.md](council-intercom.md), [orchestrators.md](orchestrators.md), [analysis.md](analysis.md), [models.md](models.md) | B, C: every stage's council and its discussion, the orchestrator that leads each stage, static analysis, the model pool |
 | [agents.md](agents.md), [costs.md](costs.md), [disk.md](disk.md), [ci-parity.md](ci-parity.md) | C: the agents, token costs, disk use, CI parity |
 | [retro.md](retro.md), [experiments.md](experiments.md) | C, D: lessons and factory proposals; comparing delivery modes |

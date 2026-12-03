@@ -81,6 +81,8 @@ calls[agent] = n + 1;
 fs.writeFileSync(counterFile, JSON.stringify(calls));
 fs.rmSync(lock, { force: true });
 fs.appendFileSync(`${process.env.PIPELINE_FAKE_SCRIPT}.prompts.log`, `\n=== ${agent} #${n + 1} (child=${process.env.PIPELINE_CHILD}) ===\n${prompt}\n`);
+// Where each call ran (the checkout an agent reads or writes).
+fs.appendFileSync(`${process.env.PIPELINE_FAKE_SCRIPT}.cwd.jsonl`, `${JSON.stringify({ agent, n: n + 1, cwd: fs.realpathSync(process.cwd()) })}\n`);
 
 // PIPELINE_FAKE_SLEEP_MS: each call takes that long, like a real agent's work (the slow-delivery test).
 if (Number(process.env.PIPELINE_FAKE_SLEEP_MS) > 0) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Number(process.env.PIPELINE_FAKE_SLEEP_MS));
