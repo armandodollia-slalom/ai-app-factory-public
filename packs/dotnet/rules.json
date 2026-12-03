@@ -85,6 +85,11 @@
       ],
       "timeoutSec": 600
     },
+    "programs": {
+      "$comment": "File-based programs (.NET 10, `dotnet run app.cs`: dogfood c48, an eShop fix added `e2e/teststack/catalog-api-constant.cs`, which names `#:project ../../src/Catalog.API/Catalog.API.csproj`): a C# file with a `#:` directive line is a program of its own, built from that file and the projects its `#:project` lines name (a project file, or a folder holding one). No project compiles it and the language server loads none, so it read as a loose file and failed every dotnet rule; one whose projects cannot name the rule's code is judged like a project the server does not load (scripts/rules/lib/projects.mjs programsApart).",
+      "directive": "^[ \\t]*#:",
+      "project": "^[ \\t]*#:project[ \\t]+(.+?)[ \\t]*$"
+    },
     "parts": {
       "generic": "(?:<[^<>()]*>)?",
       "named": "(?:\"(?:{member})\"|nameof\\s*\\(\\s*(?:[\\w.]*\\.)?(?:{member})\\s*\\))",

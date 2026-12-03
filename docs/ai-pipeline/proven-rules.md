@@ -891,7 +891,12 @@ items name one, the projects that reference those through any number of referenc
 The prepare step restores that filter and the server loads it. The evaluation still evaluates every project, and a
 project it finds compiling or referencing the rule's files, or referenced by one that does, that the filter left out
 fails. A project outside the filter cannot name the rule's types, so its files need not be loaded, and a write there
-that is judged by its receiver's type passes; every other denied write fails there as anywhere. The evaluation of every
+that is judged by its receiver's type passes; every other denied write fails there as anywhere. A .NET file-based
+program (a `.cs` file no project compiles, whose `#:` directives `dotnet run` reads) counts as such a file when every
+`#:project` it names resolves to one project the evaluation holds and none of those is the rule's (since 0.2.114, dogfood
+c48: eShop's `e2e/teststack/catalog-api-constant.cs`, which names `Catalog.API`, failed a rule on `Order` as a loose file);
+one naming a rule's project, or a project the gate cannot resolve or did not evaluate, is still a loose file and fails
+(`surface.programs` in `packs/dotnet/rules.json`, `scripts/rules/lib/projects.mjs` `programsApart`). The evaluation of every
 project runs offline, so the prepare step, the one with the network, also fetches every MSBuild SDK the app's
 MSBuild files name from NuGet into the step's package folder (the files the evaluation reads, which the surface check
 lists for it, so an ignored build output names none: round 17; `packs/dotnet/lsp/prepare.mjs` `fetchSdks`:

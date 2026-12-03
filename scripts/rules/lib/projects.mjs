@@ -45,12 +45,13 @@ const withExtensions = (files, extensions) => files.filter((f) => (extensions ??
 // read (checkout paths; the rule store's adapters, the gate's own projects, are none); `ruleFiles` the rule's own (its
 // area and state: checkout paths), or null for every project; `loaded` the projects the language server loads (absolute),
 // or null for the whole solution; `unread` the app's files of a language the pack lists and no check reads (checkout
-// paths: approach.mjs uncheckedLanguages).
-export function compileSetProblems(root, evaluation, checked, ruleFiles = null, loaded = null, unread = []) {
+// paths: approach.mjs uncheckedLanguages); `apart` the file-based programs that cannot name the rule's code
+// (programsApart), which no project compiles and none needs to.
+export function compileSetProblems(root, evaluation, checked, ruleFiles = null, loaded = null, unread = [], apart = new Set()) {
   if (evaluation.error) return [`${evaluation.error}: what the app compiles cannot be read, so the check fails closed`];
   if (!evaluation.solution) return ['the repository has no single .slnx or .sln at its root, so the language server loads no project and what the app compiles cannot be read: the check fails closed'];
   const rel = (abs) => checkoutPath(root, abs);
-  const ctx = { rel, inRepo: (abs) => isInside(abs, root), said: (e) => `${rel(e.project)} (${e.configuration}${e.targetFramework ? `, ${e.targetFramework}` : ''})`, wanted: new Set(checked), inSolution: new Set(evaluation.solutionProjects), compiledBy: new Map() };
+  const ctx = { rel, inRepo: (abs) => isInside(abs, root), said: (e) => `${rel(e.project)} (${e.configuration}${e.targetFramework ? `, ${e.targetFramework}` : ''})`, wanted: new Set(checked.filter((f) => !apart.has(f))), inSolution: new Set(evaluation.solutionProjects), compiledBy: new Map() };
   ctx.tracked = new Set((evaluation.tracked ?? []).map((f) => f.file));
   const evaluations = evaluation.evaluations ?? [];
   const owned = ruleFiles && new Set(ruleFiles);
@@ -69,6 +70,22 @@ function rulesProjects(evaluations, ruleFiles, rel) {
   for (const e of evaluated) for (const r of e.references) referrers.set(r.path, [...(referrers.get(r.path) ?? []), e.project]);
   const own = reached(compilers(evaluated, ruleFiles, rel), (p) => referrers.get(p) ?? []);
   return (project) => own.has(project);
+}
+
+// The file-based programs (the pack's `surface.programs`: surface.mjs filePrograms, [{ file, projects }], `file` a checkout
+// path, `projects` the projects its directives name, absolute, null for one that resolves to none) that cannot name the
+// rule's code (dogfood c48: an eShop fix added a .NET 10 program naming Catalog.API, and every dotnet rule failed on it
+// as a loose file): no project compiles the file, and each project it names is evaluated and is none of the rule's (it
+// neither compiles a file of the rule's, `ruleFiles` checkout paths, nor references one that does), like a project the
+// language server does not load (surface.mjs outsideFiles). A program naming one of the rule's projects, or one the
+// evaluation does not hold, stays a loose file and fails closed; without the rule's files every project is the rule's.
+export function programsApart(root, evaluation, programs, ruleFiles = null) {
+  const rel = (abs) => checkoutPath(root, abs);
+  const evaluations = evaluation.evaluations ?? [];
+  const evaluated = new Set(evaluations.filter((e) => !e.error).map((e) => e.project));
+  const compiled = new Set(evaluations.flatMap((e) => e.compile ?? []).map(rel));
+  const rules = rulesProjects(evaluations, ruleFiles && new Set(ruleFiles), rel);
+  return new Set(programs.filter((p) => !compiled.has(p.file) && p.projects.every((x) => x && evaluated.has(x) && !rules(x))).map((p) => p.file));
 }
 
 // The projects that compile one of the rule's files (checkout paths) in some evaluation.

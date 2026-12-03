@@ -10,7 +10,8 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { compileInputs, declared, preprocessedFiles } from '../evaluate.mjs';
-import { compileSetProblems, evaluationArgs } from '../../../../scripts/rules/lib/projects.mjs';
+import { compileSetProblems, evaluationArgs, programsApart } from '../../../../scripts/rules/lib/projects.mjs';
+import { filePrograms } from '../../../../scripts/rules/lib/surface.mjs';
 import { scope } from '../scope.mjs';
 
 const SCRIPT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'evaluate.mjs');
@@ -242,6 +243,52 @@ test('SOL-26, C14-MAUI: Razor fails a dotnet rule only where the rule\'s project
   // views failed RULE-1 though Identity.API can name none of the rule's code.
   assert.deepEqual(named(['src/Identity/Views/Login.cshtml', 'tests/Api.Tests/Page.cshtml']), ['tests/Api.Tests/Page.cshtml'], 'a project only a referrer references passes; the referrer\'s own view fails');
   assert.deepEqual(named(['src/Identity/Views/Login.cshtml'], null), ['src/Identity/Views/Login.cshtml'], 'without the rule\'s files it fails too');
+});
+
+// Dogfood c48 (an eShop fix): a .NET 10 file-based program (`#:project ../../src/Catalog.API/Catalog.API.csproj`) is
+// compiled by no project and loaded by no language server, so it read as a loose file and failed every dotnet rule. One
+// whose projects cannot name the rule's code is apart; one naming a rule's project (it compiles the rule's files or
+// references one that does), a project the evaluation does not hold, or one that resolves to none, stays a loose file;
+// a file a project compiles is no program; without the rule's files every project is the rule's.
+test('file-based programs: one naming no project of the rule\'s is apart, every other one is still a loose file', (t) => {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'programs-')));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const write = (rel, text) => (fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true }), fs.writeFileSync(path.join(root, rel), text));
+  const at = (rel) => path.join(root, rel);
+  for (const p of ['src/Domain/Domain.csproj', 'src/Api/Api.csproj', 'src/Catalog/Catalog.csproj']) write(p, '<Project Sdk="Microsoft.NET.Sdk" />\n');
+  write('src/Two/A.csproj', '<Project />\n');
+  write('src/Two/B.csproj', '<Project />\n');
+  const programs = {
+    'e2e/catalog-constant.cs': '#:project ../src/Catalog/Catalog.csproj\nConsole.Write(1);\n',
+    'e2e/by-folder.cs': '#!/usr/bin/env dotnet\n  #:project ../src/Catalog\n#:package Humanizer@2.14.1\n',
+    'e2e/no-project.cs': '#:property LangVersion=preview\nConsole.Write(1);\n',
+    'e2e/orders.cs': '#:project ../src/Api/Api.csproj\n',
+    'e2e/two.cs': '#:project ../src/Two\n',
+    'e2e/missing.cs': '#:project ../src/Gone/Gone.csproj\n',
+    'src/Api/Compiled.cs': '#:project ../Catalog/Catalog.csproj\n',
+  };
+  for (const [rel, text] of Object.entries(programs)) write(rel, text);
+  write('src/Domain/Order.cs', '// #:project ../Catalog/Catalog.csproj, in a comment\nnamespace Shop;\n');
+  assert.equal(spawnSync('git', ['init', '-q'], { cwd: root }).status, 0);
+  const pack = { rules: JSON.parse(fs.readFileSync(path.resolve(path.dirname(SCRIPT), '../rules.json'), 'utf8')) };
+  const found = Object.fromEntries(filePrograms({ root, settings: {} }, pack, { extensions: ['.cs'] }).map((p) => [p.file, p.projects]));
+  assert.deepEqual(found, { 'e2e/by-folder.cs': [at('src/Catalog/Catalog.csproj')], 'e2e/catalog-constant.cs': [at('src/Catalog/Catalog.csproj')], 'e2e/missing.cs': [null], 'e2e/no-project.cs': [], 'e2e/orders.cs': [at('src/Api/Api.csproj')], 'e2e/two.cs': [null], 'src/Api/Compiled.cs': [at('src/Catalog/Catalog.csproj')] });
+  assert.deepEqual(filePrograms({ root, settings: {} }, { rules: {} }, { extensions: ['.cs'] }), [], 'a pack that names no programs has none');
+  const project = (rel, compile, references = []) => ({ project: at(rel), configuration: 'Release', targetFramework: null, compile: compile.map(at), items: [], analyzers: [], references: references.map((r) => ({ path: at(r), outputItemType: '' })), files: [] });
+  const evaluation = {
+    solution: at('Shop.slnx'),
+    solutionProjects: ['src/Domain/Domain.csproj', 'src/Api/Api.csproj', 'src/Catalog/Catalog.csproj'].map(at),
+    tracked: [],
+    evaluations: [project('src/Domain/Domain.csproj', ['src/Domain/Order.cs']), project('src/Api/Api.csproj', ['src/Api/Compiled.cs'], ['src/Domain/Domain.csproj']), project('src/Catalog/Catalog.csproj', [])],
+  };
+  const list = Object.entries(found).map(([file, projects]) => ({ file, projects }));
+  const apart = programsApart(root, evaluation, list, ['src/Domain/Order.cs']);
+  assert.deepEqual([...apart].sort(), ['e2e/by-folder.cs', 'e2e/catalog-constant.cs', 'e2e/no-project.cs']);
+  const checked = ['src/Domain/Order.cs', ...Object.keys(programs)];
+  const loose = (set) => compileSetProblems(root, evaluation, checked, ['src/Domain/Order.cs'], null, [], set).map((p) => p.split(': compiled by')[0]);
+  assert.deepEqual(loose(apart), ['e2e/orders.cs, e2e/two.cs, e2e/missing.cs'], 'a program that can name the rule\'s code, or names no single evaluated project, is still a loose file');
+  assert.deepEqual(loose(new Set()), ['e2e/catalog-constant.cs, e2e/by-folder.cs, e2e/no-project.cs, e2e/orders.cs, e2e/two.cs, and 1 more'], 'before: every program was a loose file');
+  assert.deepEqual([...programsApart(root, evaluation, list, null)], ['e2e/no-project.cs'], 'without the rule\'s files only a program naming no project is apart');
 });
 
 // C14-MAUI on eShop's own project layout (fixtures/eshop-layout.json: its 40 MSBuild files, solution, global.json and

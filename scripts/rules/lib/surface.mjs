@@ -30,7 +30,7 @@ import { readCode, respelled, toolingTs, tsLoads } from './loads.mjs';
 import { gateSandbox, stepRoot } from './sandbox.mjs';
 import { tsCompilerOptions } from './ts-options.mjs';
 import { parseOptions, pythonFacts } from './parsed.mjs';
-import { compileSetProblems, evaluationArgs, msbuildFiles } from './projects.mjs';
+import { compileSetProblems, evaluationArgs, msbuildFiles, programsApart } from './projects.mjs';
 import { uncheckedLanguages } from './approach.mjs';
 import { lockedPackages, packageOf } from './npm-lock.mjs';
 import { FUNCTION_KINDS, HIGHLIGHT_KIND, STATE_KINDS, bareName, flatSymbols, innermost, offsets } from './lsp-symbols.mjs';
@@ -470,6 +470,30 @@ function outsideFiles(config, evaluation, loaded) {
   return new Set(evaluations.filter((e) => !loaded.has(e.project)).flatMap((e) => e.compile ?? []).map(rel).filter((f) => !inLoaded.has(f)));
 }
 
+// The app's file-based programs (the pack's `surface.programs`, dogfood c48: .NET 10's `dotnet run app.cs`): each file
+// the check reads with a line `directive` matches, and the projects its `project` lines name (the first group), resolved
+// from the file's folder, a folder to the one project file in it (`surface.evaluate.projects` extensions): absolute real
+// paths, null for one that resolves to no single project file. [{ file, projects }]; none for a pack that names none.
+export function filePrograms(config, p, server) {
+  const spec = p?.rules?.surface?.programs;
+  if (!spec) return [];
+  const extensions = p.rules.surface.evaluate?.projects ?? [];
+  const isProject = (f) => extensions.includes(path.extname(f).toLowerCase());
+  const resolve = (target) => {
+    try {
+      const found = fs.statSync(target).isDirectory() ? fs.readdirSync(target).filter(isProject).map((f) => path.join(target, f)) : [target];
+      return found.length === 1 && isProject(found[0]) ? realPath(found[0]) : null;
+    } catch {
+      return null;
+    }
+  };
+  return checkedFiles(config, server).flatMap((file) => {
+    const text = fs.readFileSync(path.join(config.root, file), 'utf8');
+    if (!new RegExp(spec.directive, 'm').test(text)) return [];
+    return [{ file, projects: [...text.matchAll(new RegExp(spec.project, 'gm'))].map((m) => resolve(path.resolve(config.root, path.dirname(file), m[1].replace(/\\/g, '/')))) }];
+  });
+}
+
 // The app's files (tracked, and untracked but not ignored: detect.mjs repoFiles; a CI checkout holds no untracked one),
 // the rule store's aside (its adapters are the rule's approved check, hash-locked, built by the gate itself).
 const appFiles = (config) => {
@@ -518,8 +542,9 @@ async function evaluateBuild(config, p, server, box, ruleFiles, loaded) {
   if (!r.ok || !fs.existsSync(out)) return failed(`the ${p.id} pack's build evaluation failed (${r.what ?? 'it wrote no evaluation'}: ${fs.readFileSync(log, 'utf8').trim().split('\n').slice(-3).join(' | ').slice(-600)}); what the app compiles cannot be read, so the surface check fails closed`);
   try {
     const evaluation = JSON.parse(fs.readFileSync(out, 'utf8'));
-    const problems = compileSetProblems(config.root, evaluation, checkedFiles(config, server), ruleFiles, loaded, uncheckedLanguages(p, appFiles(config)));
-    return { problems, outside: loaded ? outsideFiles(config, evaluation, loaded) : new Set() };
+    const apart = programsApart(config.root, evaluation, filePrograms(config, p, server), ruleFiles);
+    const problems = compileSetProblems(config.root, evaluation, checkedFiles(config, server), ruleFiles, loaded, uncheckedLanguages(p, appFiles(config)), apart);
+    return { problems, outside: new Set([...(loaded ? outsideFiles(config, evaluation, loaded) : []), ...apart]) };
   } catch (error) {
     return failed(`the ${p.id} pack's build evaluation cannot be read (${error.message}); the surface check fails closed`);
   }
