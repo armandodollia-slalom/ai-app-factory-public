@@ -184,7 +184,8 @@ function withScanners(result, target, pr, info) {
 // The checks the host shows for the PR's head (host.pr.checks, normalised), as one state: 'success' | 'pending' |
 // 'failure' | 'none' | 'unknown', with the failing and pending names. The gate's own approval check (`review-quorum`)
 // is not CI: it fails until people approve (dogfood C5, #69). Green needs a check that ran and passed: only skipped
-// checks means the head's pipelines have not run yet (council C12).
+// checks means the head's pipelines have not run yet (council C12). `failingWorkflows`: the workflows of the red checks,
+// where the host names them (GitHub does).
 export function checksSummary(host, pr, { ignore = ['review-quorum'] } = {}) {
   let checks;
   try {
@@ -199,5 +200,5 @@ export function checksSummary(host, pr, { ignore = ['review-quorum'] } = {}) {
   const pending = checks.filter((c) => c.status !== 'completed');
   const passed = checks.filter((c) => c.status === 'completed' && c.conclusion === 'success');
   const state = failing.length ? 'failure' : pending.length ? 'pending' : passed.length ? 'success' : 'none';
-  return { state, failing: failing.map((c) => c.name), links: failing.map((c) => c.url).filter(Boolean), pending: pending.map((c) => c.name), names: checks.map((c) => c.name).sort() };
+  return { state, failing: failing.map((c) => c.name), failingWorkflows: [...new Set(failing.map((c) => c.workflow).filter(Boolean))], links: failing.map((c) => c.url).filter(Boolean), pending: pending.map((c) => c.name), names: checks.map((c) => c.name).sort() };
 }

@@ -19,6 +19,22 @@ test('the approval check is not CI; red, pending and green are read from the oth
   assert.equal(ciState(() => ({ status: 1, stdout: '', stderr: 'no pull requests found' }), 'a/b', 1, W).state, 'unknown');
 });
 
+// Dogfood c48: #391's red `proven-rules` check failed its workflow "AI app factory rule gate" with it, and the CI gate
+// listed both, so every passed council got two CI misses for one failure. A failed workflow is named only when none of
+// its own checks is red (one that never started a job), and GitHub's checks carry their workflow for that.
+test("a red check's own workflow is not a second failure; a workflow with no red check still is", async () => {
+  const { normalizeCheck } = await import('../../pipeline/lib/hosts/github.mjs');
+  assert.equal(normalizeCheck({ name: 'proven-rules', bucket: 'fail', workflow: 'AI app factory rule gate' }).workflow, 'AI app factory rule gate');
+  const red = (failing) => ({ workflows: () => ({ state: 'failure', expected: [], missing: [], running: [], failing }) });
+  const list = [{ name: 'proven-rules', bucket: 'fail', workflow: 'AI app factory rule gate' }, { name: 'lint', bucket: 'pass', workflow: 'pipeline' }, { name: 'review-quorum', bucket: 'fail', workflow: 'review-quorum' }];
+  let asked = null;
+  const gh = (args) => ((asked = args), checks(list));
+  assert.deepEqual(ciState(gh, 'a/b', 391, red(['AI app factory rule gate'])).failing, ['proven-rules']);
+  assert.ok(asked.includes('name,state,bucket,link,workflow'), 'the checks are asked for their workflow');
+  assert.deepEqual(ciState(gh, 'a/b', 391, red(['AI app factory rule gate', 'Analysis'])).failing, ['proven-rules', 'workflow Analysis'], 'a workflow that failed with no red check (a startup failure) is still named');
+  assert.deepEqual(ciState(() => checks([{ name: 'proven-rules', bucket: 'fail' }]), 'a/b', 391, red(['AI app factory rule gate'])).failing, ['proven-rules', 'workflow AI app factory rule gate'], 'a host that names no workflow keeps both');
+});
+
 // Council C12 (PRB-9 live): a push's workflows started 2 minutes late. Meanwhile the head had only a skipped check and
 // review-quorum, and the wait called that green: the run said "CI green", done, on a head whose pipeline then failed.
 test("only skipped checks are not green: the wait waits for the head's workflows, and a late one is not missed", async () => {

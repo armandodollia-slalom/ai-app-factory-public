@@ -37,10 +37,14 @@ export function ciState(target, repo, pr, { ignore = ['review-quorum'], workflow
   // No check ran yet stays "none" (the wait then checks whether GitHub can merge the PR at all), unless a workflow failed.
   const state = checks.state === 'none' && w.state !== 'failure' ? 'none' : combine(checks.state, w);
   const waiting = [w.missing?.length ? `not started: ${w.missing.join(', ')}` : null, w.running?.length ? `running: ${w.running.join(', ')}` : null].filter(Boolean);
+  // A failed workflow is named only when none of its own checks is red (one that never started a job): a red check's
+  // workflow fails with it, and naming both counted one failure twice (dogfood c48: a red `proven-rules` gave every
+  // passed council two CI misses, and the fix round two findings).
+  const told = new Set([...checks.failing, ...(checks.failingWorkflows ?? [])]);
   return {
     ...checks,
     state: state === 'none' ? 'none' : state,
-    failing: [...checks.failing, ...(w.failing ?? []).filter((n) => !checks.failing.includes(n)).map((n) => `workflow ${n}`)],
+    failing: [...checks.failing, ...(w.failing ?? []).filter((n) => !told.has(n)).map((n) => `workflow ${n}`)],
     pending: [...checks.pending, ...waiting],
     workflows: { expected: (w.expected ?? []).map((x) => x.name), missing: w.missing ?? [], running: w.running ?? [], failing: w.failing ?? [] },
     ...(state === 'unknown' ? { error: w.error ?? 'the head\'s expected workflows could not be read' } : {}),

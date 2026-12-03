@@ -357,7 +357,8 @@ Every member is an agent run:
   its seat's entry and model (the scorecard charges that model, whoever holds the seat later): a PR check upheld
   finding by its own lens, once per check run, against the councils of the tickets it names (every ticket of the check
   when it names none), a red CI check, once per ticket, check and head (a failing test counts as `test-value`, a build or static
-  analysis failure as `correctness`), and with `lowWeight` a person's "changes requested" review or a later bug ticket
+  analysis failure as `correctness`; a failed workflow counts on its own only when none of its checks is red, since
+  0.2.115), and with `lowWeight` a person's "changes requested" review or a later bug ticket
   that names the ticket, against every member. Every problem but the PR check's own findings counts against the PR
   check's council too. No evidence text and no absolute path is recorded. A member's own usage
   rows (`token-usage.jsonl`) carry its `seat`, `entry`, `family` and `lens`, so its tokens, cost and seconds sum per

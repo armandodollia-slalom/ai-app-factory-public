@@ -68,7 +68,7 @@ const BUCKET = { pass: ['completed', 'success'], fail: ['completed', 'failure'],
 export function normalizeCheck(c) {
   const b = lower(c.bucket ?? c.state) ?? '';
   const [status, conclusion] = BUCKET[b] ?? (['failure', 'error', 'cancelled', 'timed_out', 'action_required'].includes(b) ? ['completed', b === 'cancelled' ? 'cancelled' : 'failure'] : ['success', 'neutral', 'skipped'].includes(b) ? ['completed', b] : ['pending', null]);
-  return { name: c.name ?? c.context ?? null, status, conclusion, url: c.link ?? c.detailsUrl ?? null };
+  return { name: c.name ?? c.context ?? null, status, conclusion, url: c.link ?? c.detailsUrl ?? null, ...(c.workflow ? { workflow: c.workflow } : {}) };
 }
 
 const REVIEW_STATE = { APPROVED: 'approved', CHANGES_REQUESTED: 'changes_requested', COMMENTED: 'commented', DISMISSED: 'dismissed', PENDING: 'pending' };
@@ -300,7 +300,7 @@ export function createGithubHost(settings, deps = {}) {
       diff: (pr) => ok(['pr', 'diff', String(pr), ...R]),
       checks(pr) {
         // gh exits 8 while checks are pending, with the JSON on stdout.
-        const r = gh(['pr', 'checks', String(pr), ...R, '--json', 'name,state,bucket,link']);
+        const r = gh(['pr', 'checks', String(pr), ...R, '--json', 'name,state,bucket,link,workflow']);
         const out = String(r.stdout ?? '').trim();
         if (!out) {
           if (r.status === 0 || /no checks reported/i.test(String(r.stderr ?? ''))) return [];
