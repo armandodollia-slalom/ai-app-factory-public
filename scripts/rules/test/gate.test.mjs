@@ -49,10 +49,8 @@ const gate = async (r, files) => rulesGate(r.config, { base: 'main', files, seed
 
 // Dogfood of v0.2.108 on eShop: the adapter's build is offline (no network in its sandbox), and NuGet's audit of the
 // packages it restores fetches nuget.org's vulnerability data, so every eShop adapter failed to build with NU1900, made
-// an error by the app's TreatWarningsAsErrors. The gate's build audits nothing. A package the NuGet cache already holds
-// is needed (the build cannot fetch one).
-const CACHED = path.join(process.env.NUGET_PACKAGES || path.join(os.homedir(), '.nuget/packages'), 'newtonsoft.json/13.0.3');
-test('NU1900: the adapter\'s offline build of an app with packages and warnings as errors audits no package, so it builds', { skip: !DOTNET ? 'needs the .NET SDK' : fs.existsSync(CACHED) ? false : `needs Newtonsoft.Json 13.0.3 in the NuGet cache (${CACHED})`, timeout: 300_000 }, async (t) => {
+// an error by the app's TreatWarningsAsErrors. The gate's restore and build audit nothing.
+test('NU1900: the adapter\'s offline build of an app with packages and warnings as errors audits no package, so it builds', { skip: DOTNET ? false : 'needs the .NET SDK', timeout: 300_000 }, async (t) => {
   const r = repo(t);
   const csproj = path.join(r.dir, 'rules/RULE-1/adapter/code/Adapter.csproj');
   fs.writeFileSync(csproj, fs.readFileSync(csproj, 'utf8').replace('</PropertyGroup>', '  <TreatWarningsAsErrors>true</TreatWarningsAsErrors>\n  </PropertyGroup>\n  <ItemGroup>\n    <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />\n  </ItemGroup>'));
@@ -60,6 +58,28 @@ test('NU1900: the adapter\'s offline build of an app with packages and warnings 
   t.after(() => fs.rmSync(work, { recursive: true, force: true }));
   const code = await adapterRunner(r.config, findRule(r.config, 'RULE-1'), { work, adapter: path.join(r.dir, 'rules/RULE-1/adapter') });
   assert.equal(code.error, undefined, code.error);
+});
+
+// Dogfood of v0.2.110 on eShop (#399): the adapter's build was offline and read only the user's NuGet cache, which on a
+// fresh CI runner holds none of the app's packages, so RULE-1's adapter did not build (NU1301). The pack's restore
+// fetches them, in a sandbox step of its own with the network, into the gate's scratch cache; the user's is not written.
+test('on a fresh runner the adapter restores its code\'s packages in a step of its own, then builds offline', { skip: DOTNET ? false : 'needs the .NET SDK', timeout: 300_000 }, async (t) => {
+  const r = repo(t);
+  const csproj = path.join(r.dir, 'rules/RULE-1/adapter/code/Adapter.csproj');
+  fs.writeFileSync(csproj, fs.readFileSync(csproj, 'utf8').replace('</PropertyGroup>', '</PropertyGroup>\n  <ItemGroup>\n    <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />\n  </ItemGroup>'));
+  const cache = fs.mkdtempSync(path.join(os.tmpdir(), 'gate-fresh-nuget-'));
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'gate-work-'));
+  const before = process.env.NUGET_PACKAGES;
+  process.env.NUGET_PACKAGES = cache;
+  t.after(() => {
+    if (before === undefined) delete process.env.NUGET_PACKAGES;
+    else process.env.NUGET_PACKAGES = before;
+    for (const d of [cache, work]) fs.rmSync(d, { recursive: true, force: true });
+  });
+  const code = await adapterRunner(r.config, findRule(r.config, 'RULE-1'), { work, adapter: path.join(r.dir, 'rules/RULE-1/adapter') });
+  assert.equal(code.error, undefined, code.error);
+  assert.ok(fs.existsSync(path.join(work, 'code-restore/packages/newtonsoft.json/13.0.3')), 'the restore fetched into the gate\'s scratch cache');
+  assert.deepEqual(fs.readdirSync(cache), [], 'the user\'s cache is not written');
 });
 
 test('AC1, AC2: the gate proves the rule and compares the code with the model on rules.differentialTests.inputs inputs; a disagreement fails naming the rule and a failing input', { skip: SKIP, timeout: 900_000 }, async (t) => {

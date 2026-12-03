@@ -4,7 +4,23 @@
   "comments": "c",
   "why": "No maintained C# verifier passed the spike's gate; the Lean model with differential tests did (spike GEN-20, approach.md).",
   "adapter": {
-    "$comment": "The rule's adapter (rules/RULE-<n>/adapter/code/Adapter.csproj, from the template in packs/dotnet/rules/adapter) built and run from the gate's work folder, outside the checkout, so the repository's global.json, nuget.config and Directory.Build files do not apply. {adapter}: the trusted copy of the rule's adapter; {work}: the gate's work folder; {root}: the checkout.",
+    "$comment": "The rule's adapter (rules/RULE-<n>/adapter/code/Adapter.csproj, from the template in packs/dotnet/rules/adapter) restored, built and run from the gate's work folder, outside the checkout, so the repository's global.json, nuget.config and Directory.Build files do not apply. {adapter}: the trusted copy of the rule's adapter; {work}: the gate's work folder; {root}: the checkout; {pack}: this pack. `restore` is the one step with the network: it fetches the packages of the adapter and the app's code it compiles, from nuget.org only, into its scratch cache (`env`: {restored}, the user's cache {packages} a read-only fallback; on a fresh CI runner that cache holds none of them, dogfood c48 NU1301), in MSBuild's own process (-m:1, as the surface check's restore). The build is offline and restores nothing.",
+    "restore": [
+      "dotnet",
+      "restore",
+      "{adapter}/code/Adapter.csproj",
+      "-v",
+      "q",
+      "--configfile",
+      "{pack}/lsp/nuget-org.config",
+      "-p:RepoRoot={root}",
+      "-p:NuGetAudit=false",
+      "-m:1"
+    ],
+    "env": {
+      "NUGET_PACKAGES": "{restored}",
+      "RestoreAdditionalProjectFallbackFolders": "{packages}"
+    },
     "build": [
       "dotnet",
       "build",
@@ -17,7 +33,8 @@
       "-o",
       "{work}/code-build",
       "-p:RepoRoot={root}",
-      "-p:NuGetAudit=false"
+      "-p:NuGetAudit=false",
+      "--no-restore"
     ],
     "run": [
       "dotnet",

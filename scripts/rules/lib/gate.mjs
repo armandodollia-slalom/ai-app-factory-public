@@ -43,7 +43,11 @@ const packOf = (config, rule) => packById(config.installRoot, rulePack(config, r
 // The pack's adapter runner for a rule: build (once) and the command that runs its cases. The code side runs the change's
 // code, so it never shares a trust domain with the gate (council round 3, SOL-15): its build and its run are sandboxed
 // (sandbox.mjs gateSandbox: no network, no secret in its environment, the home hidden but for the toolchains), with a copy
-// of the trusted adapter in a folder of its own as the only place it writes; the gate reads its answers as data.
+// of the trusted adapter in a folder of its own as the only place it writes; the gate reads its answers as data. A pack
+// that names a `restore` fetches the code's packages first, the one step of the code side with the network, in a
+// sandbox of its own that writes its scratch package cache (`{restored}`, the user's cache a read-only fallback) and the
+// restore's outputs in the code side's folder; the offline build and run read that cache and cannot change it. Without
+// it a fresh CI runner, whose cache holds none of the app's packages, could not build the adapter (dogfood c48, NU1301).
 export async function adapterRunner(config, rule, { work, adapter }) {
   const p = packOf(config, rule);
   const pack = p?.id ?? rulePack(config, rule);
@@ -60,26 +64,34 @@ export async function adapterRunner(config, rule, { work, adapter }) {
   fs.mkdirSync(side, { recursive: true });
   const copy = path.join(side, ADAPTER);
   fs.cpSync(adapter, copy, { recursive: true });
-  const vars = { adapter: copy, work: side, root: config.root, tooling: tooling ?? '' };
-  const boxed = (list) => {
+  const vars = { adapter: copy, work: side, root: config.root, tooling: tooling ?? '', pack: p?.dir ?? '' };
+  const fetching = path.join(work, 'code-restore');
+  const restored = path.join(fetching, 'packages');
+  // Made before the steps are wrapped: the offline steps' sandbox reads only folders that exist.
+  fs.mkdirSync(restored, { recursive: true });
+  const boxed = (list, { network = false } = {}) => {
     const [cmd, ...args] = fill(list, vars);
     // The gate's work folder (the model binary, the trusted adapter) is not the code side's to read (R3-5).
-    return gateSandbox(config, cmd, args, { dir: side, tooling, pack: p, hide: [work] });
+    const step = network ? { dir: fetching, shared: side, writable: [side], network } : { dir: side, readable: [restored] };
+    return gateSandbox(config, cmd, args, { ...step, stepEnv: spec.env, restored, tooling, pack: p, hide: [work] });
   };
+  let restore;
   let build;
   let run;
   try {
+    restore = spec.restore ? boxed(spec.restore, { network: true }) : null;
     build = spec.build ? boxed(spec.build) : null;
     run = boxed(spec.run);
   } catch (error) {
     if (!(error instanceof SandboxError)) throw error;
     return { error: error.message };
   }
-  if (build) {
-    const limitSec = setting(config, 'rules.differentialTests.buildTimeoutSec');
-    const b = await runTool(build.cmd, build.args, { cwd: side, env: build.env, timeoutSec: limitSec });
-    if (b.error?.code === 'ETIMEDOUT') return { error: `the ${pack} adapter's build ran past rules.differentialTests.buildTimeoutSec (${limitSec} s)` };
-    if (b.status !== 0) return { error: `the ${pack} adapter does not build: ${`${b.stdout}${b.stderr}`.trim().split('\n').slice(-5).join(' ')}` };
+  const limitSec = setting(config, 'rules.differentialTests.buildTimeoutSec');
+  for (const [what, step] of [['restore', restore], ['build', build]]) {
+    if (!step) continue;
+    const b = await runTool(step.cmd, step.args, { cwd: side, env: step.env, timeoutSec: limitSec });
+    if (b.error?.code === 'ETIMEDOUT') return { error: `the ${pack} adapter's ${what} ran past rules.differentialTests.buildTimeoutSec (${limitSec} s)` };
+    if (b.status !== 0) return { error: `the ${pack} adapter does not ${what}: ${`${b.stdout}${b.stderr}`.trim().split('\n').slice(-5).join(' ')}` };
   }
   return { cmd: run.cmd, args: run.args, cwd: side, env: run.env };
 }

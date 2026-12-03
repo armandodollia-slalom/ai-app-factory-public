@@ -390,7 +390,7 @@ Both sides, the model binary and the application's adapter, follow one contract,
 
 The case generator (seeded, from the adapter's `cases.json`: the operations and their argument ranges, limits included),
 the runner that holds both sides to the contract, and the comparison that names the first differing input are the
-harness's, shared by every pack. A pack provides only how its adapter is built and run (`packs/<id>/rules.json`
+harness's, shared by every pack. A pack provides only how its adapter is restored, built and run (`packs/<id>/rules.json`
 `adapter`), always from the gate's work folder outside the checkout, so the repository's own build files
 (`global.json`, `nuget.config`, `Directory.Build.props`) do not apply. The code side runs the change's code, so its
 build and its run are sandboxed ([what the gate runs, and where](#what-the-gate-runs-and-where)); the model side, the
@@ -957,8 +957,8 @@ Change-controlled code never shares a trust domain with the gate. The gate's own
 that runs the change's code runs in the gate's sandbox (`scripts/rules/lib/sandbox.mjs`: macOS `sandbox-exec`, Linux
 bubblewrap; without one the step does not run and the gate fails closed):
 
-- the code side of a differential test (the adapter's build and its run on the cases), with a copy of the trusted
-  adapter in a folder of its own;
+- the code side of a differential test (the adapter's restore, its build and its run on the cases), with a copy of the
+  trusted adapter in a folder of its own;
 - the surface check's language server and its prepare step (a restore), since loading the change's project runs the
   change's build logic;
 - every verifier run: Lean's trusted and prover builds, `rulecheck` and `leanchecker`, and each native verifier (a
@@ -1028,9 +1028,12 @@ A sandboxed step has:
   inside the sandbox, which lets it write only the step's own folder, removed afterwards).
 
 The gate reads a step's output only as data: answers checked against the adapter contract, a language server's answers.
-One step reaches the network: the dotnet pack's prepare step, whose `dotnet restore` fetches the project's packages from
-NuGet, with the MSBuild SDKs the app's MSBuild files name (`surface.sandbox.restored`, the folder the later
-steps read as their fallback). It runs in a sandbox of its own that writes only a scratch package cache (the real cache is a read-only
+Two steps reach the network, both `dotnet restore` of the dotnet pack. The adapter's restore (`adapter.restore`) fetches
+the packages of the adapter and the app's code it compiles from nuget.org into a scratch cache of its own (the user's
+cache a read-only fallback: on a fresh CI runner it holds none of them), and writes the restore's outputs in the code
+side's folder; the adapter's build and run, offline, read that cache and cannot change it. The surface check's prepare
+step fetches the project's packages from NuGet, with the MSBuild SDKs the app's MSBuild files name
+(`surface.sandbox.restored`, the folder the later steps read as their fallback). It runs in a sandbox of its own that writes only a scratch package cache (the real cache is a read-only
 fallback), the tool resolver's cache and the restore's outputs (`project.assets.json`), and it still sees no secret of
 the gate's and reads nothing of the home but the package caches. The language server then runs in another sandbox,
 offline, that reads those and writes only its build outputs: it cannot change the packages the restore fetched
@@ -1210,7 +1213,7 @@ A Lean-model pack has the four checks the spike found necessary:
 | `rules.discover.maxRulesPerArea` | `5` | whole number from 1 to 20 | The most rules the codebase pass proposes for one area |
 | `rules.differentialTests.inputs` | `100000` | whole number from 1000 to 10000000 inputs | The random cases of a rule's differential test, besides its boundary cases (10,000 would miss the spike's hardest planted bug 4.4% of the time) |
 | `rules.differentialTests.timeoutSec` | `900` | whole number from 10 to 7200 seconds | How long each side of a rule's differential test may take to answer all its cases; a side still running is killed and the test fails |
-| `rules.differentialTests.buildTimeoutSec` | `900` | whole number from 10 to 7200 seconds | How long building a rule's differential-test adapter may take; a build still running is stopped and the test fails |
+| `rules.differentialTests.buildTimeoutSec` | `900` | whole number from 10 to 7200 seconds | How long building a rule's differential-test adapter may take, and its restore, each on its own; a restore or build still running is stopped and the test fails |
 | `rules.verifierTimeoutSec` | `1800` | whole number from 1 to 7200 seconds | How long each step of a rule's proof check may take (a Lean build, rulecheck, the kernel replay, a native verifier); each runs without blocking the gate, and one still running is stopped and fails its rule at that step |
 | `rules.approvals.trustedAuthors` | `[]` | account logins | The dedicated accounts whose comment on a review issue the rule gate trusts as the record of an owner's approval (the pipeline's PR bot); never the shared CI account |
 
