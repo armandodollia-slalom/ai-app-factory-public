@@ -378,6 +378,44 @@ test('round 4 ruling: install-toolchains checks a toolchain folder already there
   assert.ok(fs.existsSync(marker));
 });
 
+// Dogfood of v0.2.107 on eShop: once a C# rule was locked, every change outside its area failed the gate on "roslyn-
+// language-server/<pin> has no content record": install-toolchains installed the server for the rule's surface check but
+// recorded only the toolchains of the rules the change touches, while the gate verifies every gated rule's.
+test('install-toolchains records the language server of a rule the change does not touch, which the gate then trusts', async (t) => {
+  const packages = fs.mkdtempSync(path.join(os.tmpdir(), 'nuget-packages-'));
+  const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'fake-bash-'));
+  t.after(() => [packages, bin].forEach((d) => fs.rmSync(d, { recursive: true, force: true })));
+  const r = tempRepo(t, ON);
+  r.write('src/Order.cs', 'class Order {}\n');
+  r.write('src/Other.cs', 'class Other {}\n');
+  writeRuleFile(r, 'RULE-1', { area: ['src/Order.cs'], formal: { tool: 'lean', spec: 'Rule/Spec.lean' } });
+  writeLeanFormal(r, 'RULE-1');
+  writeLock(r.config(), { 'RULE-1': { version: 1, ...currentHash(r.config(), findRule(r.config(), 'RULE-1')) } });
+  r.commit('a locked C# rule');
+  r.sh('checkout', '-q', '-b', 'change');
+  r.write('src/Other.cs', 'class Other { int x; }\n');
+  r.commit('a change outside its area');
+  const version = JSON.parse(fs.readFileSync(path.join(ROOT, 'packs/dotnet/lsp.json'), 'utf8')).pins.csharp.version;
+  const server = path.join(packages, 'roslyn-language-server', version);
+  // The install line of the server lays the package into the cache; no other line installs anything.
+  fs.writeFileSync(path.join(bin, 'bash'), `#!/bin/sh\ncase "$*" in *roslyn-language-server*) mkdir -p ${JSON.stringify(server)} && echo server > ${JSON.stringify(path.join(server, 'server.dll'))};; esac\nexit 0\n`, { mode: 0o755 });
+  const env = { ...process.env, NUGET_PACKAGES: packages };
+  const out = spawnSync(process.execPath, [path.join(ROOT, 'bin/factory.mjs'), 'rules', 'install-toolchains', '--base', 'main'], { cwd: r.dir, encoding: 'utf8', env: { ...env, PATH: `${bin}${path.delimiter}${process.env.PATH}` } });
+  assert.equal(out.status, 0, out.stderr);
+  assert.match(out.stdout, /roslyn-language-server --version/, 'the untouched rule\'s surface check needs the server');
+  assert.ok(fs.existsSync(path.join(server, '.factory-content.json')), out.stdout);
+  assert.doesNotMatch(out.stdout, /elan/, 'the untouched rule\'s kernel is not installed');
+  const saved = process.env.NUGET_PACKAGES;
+  process.env.NUGET_PACKAGES = packages;
+  try {
+    const gated = await rulesGate(r.config(), { base: 'main', seed: 1, count: 1, surface: async () => [] });
+    assert.doesNotMatch(gateReport(gated), /not the one recorded/, gateReport(gated));
+  } finally {
+    if (saved === undefined) delete process.env.NUGET_PACKAGES;
+    else process.env.NUGET_PACKAGES = saved;
+  }
+});
+
 // Ruling 4 (council round 3): what installs the gate's toolchains never runs in the change's checkout, so no install
 // reads the change's own settings (.npmrc, rust-toolchain.toml, global.json) or builds the change, even by accident. A
 // `bash` first on PATH records where each install line runs.

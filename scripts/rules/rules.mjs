@@ -172,7 +172,10 @@ function installCommand(config, flags) {
   // Every version the base branch pins, never the change's pin files (round 4 rulings).
   const pinOf = basePins(trusted, base, rules);
   const packOf = (r) => packs.find((p) => p.id === rulePack(trusted, r)) ?? null;
-  const dirs = rulesToolchains(trusted, rules, packOf, pinOf);
+  // The folders the gate verifies (gate.mjs toolchainProblems): every gated rule's pack tooling and language server, a
+  // rule the change does not touch included (its surface check runs them), and the kernel only of a touched rule.
+  const toolchains = () => rulesToolchains(trusted, gated, packOf, (r) => (r.surfaceOnly ? null : pinOf(r)));
+  const dirs = toolchains();
   // Nothing runs from a toolchain folder already there unless it is the one recorded.
   const tampered = installedProblems(trusted, dirs);
   if (tampered.length) return console.error(tampered.join('\n')), 1;
@@ -189,7 +192,7 @@ function installCommand(config, flags) {
   }
   // Each toolchain recorded as installed (content.mjs): the gate trusts it by this record, never by its version text.
   if (flags['dry-run']) return 0;
-  const installed = rulesToolchains(trusted, rules, packOf, pinOf);
+  const installed = toolchains();
   for (const d of installed) {
     recordContent(d.dir, { pin: d.pin });
     console.log(`recorded ${d.dir}${d.pin ? ` (${d.pin})` : ''}`);
