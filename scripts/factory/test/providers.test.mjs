@@ -59,7 +59,8 @@ test('GitHub Actions: render writes the same workflow and action files, byte for
   // (scripts/pipeline/lib/action-pins.mjs) and the rule gate's engine reaches its gate step through that step's env. Since
   // 0.2.105 the escalation resolve workflow's header says a rules review is resolved on the owner's machine when CI has no
   // PR bot (the eShop dogfood of v0.2.103). Since 0.2.112 the rule gate merges the target branch into a change behind it
-  // before it gates it (dogfood c48).
+  // before it gates it (dogfood c48), and since 0.2.113 the rule gate and review-quorum check out the target branch as it
+  // is now (base.ref), not the event's base.sha, which a reopen keeps from when the pull request was opened.
   for (const [name, features] of [['all', ALL], ['default', {}]]) {
     const root = repo({}, { remote: 'https://github.com/acme/shop.git', pin: { version: '0.0.0', tools: ['claude'], features, owners: ['@acme'] } });
     render(root, INSTALL);

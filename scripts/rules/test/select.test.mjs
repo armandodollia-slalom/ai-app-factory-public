@@ -670,7 +670,10 @@ test('GitHub: the rule gate runs from the base branch\'s workflow, and never run
   assert.deepEqual([checkout.with.ref, checkout.with.path, checkout.with['persist-credentials']], ['${{ github.event.pull_request.head.sha }}', '.factory-change', false]);
   const before = gate.steps.slice(0, at);
   assert.ok(before.some((s) => s.uses === './.github/actions/factory-toolchain'), 'the toolchain runs before the change is on disk');
-  assert.ok(before.every((s) => !head(s)) && before.filter((s) => s.uses === 'actions/checkout@v4').every((s) => s.with.ref === '${{ github.event.pull_request.base.sha }}'));
+  // The target branch as it is now, not the event's base.sha (the base when the pull request was opened or last pushed,
+  // which a reopen keeps): the engine and the toolchain are the ones of the branch whose lock the gate reads.
+  const trusted = [...factory.steps, ...before].filter((s) => s.uses === 'actions/checkout@v4');
+  assert.ok(before.every((s) => !head(s)) && trusted.length === 2 && trusted.every((s) => s.with.ref === '${{ github.event.pull_request.base.ref }}'));
   assert.match(JSON.stringify(before), /factory-engine/, 'the engine is the one the base-pinned job built');
   const after = gate.steps.slice(at + 1);
   // The gate's two commands are the shared snippet (templates/ci/shared/rule-gate.sh), filled at render.

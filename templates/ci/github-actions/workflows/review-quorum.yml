@@ -26,10 +26,11 @@ jobs:
     name: review-quorum
     runs-on: ubuntu-latest
     steps:
-    # The check's code comes from the base branch, so a PR cannot change how its own approvals are counted.
+    # The check's code comes from the base branch, so a PR cannot change how its own approvals are counted: the branch as
+    # it is now (base.ref), not the event's base.sha, the base when the PR was opened or last pushed.
     - uses: actions/checkout@v4
       with:
-        ref: ${{ github.event.pull_request.base.sha }}
+        ref: ${{ github.event.pull_request.base.ref }}
         # The factory's pin and settings, and the action that installs the pinned engine.
         sparse-checkout: |
           .factory

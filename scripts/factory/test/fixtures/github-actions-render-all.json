@@ -37,10 +37,10 @@
   },
   ".github/workflows/factory-review-quorum.yml": {
     "kind": "file",
-    "sha": "636cef62af265fe0"
+    "sha": "41e8d89cdc6439c7"
   },
   ".github/workflows/factory-rule-gate.yml": {
     "kind": "file",
-    "sha": "dc0bedf2ec483700"
+    "sha": "1c8fe0b8aa2a928f"
   }
 }

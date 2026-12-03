@@ -17,12 +17,15 @@ permissions:
 jobs:
   factory:
     # The engine the target branch pins, fetched (with FACTORY_TOKEN, for a private factory) in a job that never sees the
-    # pull request's code, and handed to the gate as an artifact.
+    # pull request's code, and handed to the gate as an artifact. The target branch as it is now (base.ref), as the gate
+    # reads its lock and merges it (`gate_base`): the event's base.sha is the base when the pull request was opened or
+    # last pushed, which a reopen or a rerun keeps, so a pull request opened before a pin moved was judged by the old
+    # engine (dogfood of v0.2.112, eShop: a fix already on the target branch missing from the gate).
     runs-on: ubuntu-latest
     steps:
     - uses: actions/checkout@v4
       with:
-        ref: ${{ github.event.pull_request.base.sha }}
+        ref: ${{ github.event.pull_request.base.ref }}
         persist-credentials: false
     - uses: actions/setup-node@v4
       with:
@@ -45,7 +48,7 @@ jobs:
     # The target branch at the workspace root: its toolchain action.
     - uses: actions/checkout@v4
       with:
-        ref: ${{ github.event.pull_request.base.sha }}
+        ref: ${{ github.event.pull_request.base.ref }}
         persist-credentials: false
     - uses: actions/setup-node@v4
       with:

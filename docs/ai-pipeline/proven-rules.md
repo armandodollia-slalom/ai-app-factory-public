@@ -1061,6 +1061,9 @@ In CI, no action or script the change controls runs in the rule gate's job, and 
   The snippet, on every CI system, first merges the target branch into a change behind it, on the runner only, so the gate judges the
   change as it would merge (as pull-request CI tests it), and a rule version locked after the branch forked is the one
   its files carry; a change that conflicts with the target branch fails there, before the gate starts.
+  Both jobs check out the target branch as it is now (`base.ref`), not the event's `base.sha`: that is the base when
+  the pull request was opened or last pushed, which a reopen or a rerun keeps, so a pull request opened before the pin
+  moved would be judged by the old engine against the new lock.
   In a public repository GitHub blocks `pull_request_target` unless an Actions policy allows it (since 2 December
   2026); `factory review-gate enforce` adds one that allows that event for `factory-rule-gate.yml` only, and
   `factory doctor` warns while none does.
