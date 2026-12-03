@@ -71,7 +71,7 @@ test('the rules review\'s pull request is a caller of the shared delivery, after
   const resolve = board.slice(board.indexOf("case 'resolve-check':"), board.indexOf("case 'clear-reopened':"));
   assert.match(resolve, /deliveryDeps: await reviewDelivery\(config\) \}\);[\s\S]*return reportDelivery\(r,/);
   const helper = board.slice(board.indexOf('async function reviewDelivery('), board.indexOf('\n}\n', board.indexOf('async function reviewDelivery(')));
-  assert.match(helper, /return \{ publisher: await \(await import\('\.\.\/pipeline\/lib\/bot\.mjs'\)\)\.prPublisher\(config\) \};/);
+  assert.match(helper, /const publisher = await \(await import\('\.\.\/pipeline\/lib\/bot\.mjs'\)\)\.prPublisher\(config\);\n\s*return \{ publisher: \{ \.\.\.publisher, shared: !publisher\.bot && process\.env\.GITHUB_ACTIONS === 'true' \} \};/, 'the PR publisher, marked shared in a CI job without the PR bot (it applies no rules review: approval.test.mjs FU9)');
 });
 
 test('the delivery opens only after the branch CI proof and the gate rating, and never pushes to an open PR outside it', () => {

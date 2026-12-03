@@ -78,6 +78,28 @@ export function autoMergeSetting(target, gh = null) {
   return [false, `${repo} has "Allow auto-merge" off: the review gate merges a cleared PR only when its checks are already green and otherwise waits for the next \`board sync\`. Turn it on in ${typeof hints.autoMerge === 'function' ? hints.autoMerge(repo) : hints.autoMerge}`];
 }
 
+// Whether the proven rules' gate can start: [ok, note], or null when there is nothing to ask (no rule gate workflow in
+// the checkout at `root`, a host without the setting) or it cannot be asked. GitHub blocks pull_request_target in a
+// public repository unless an Actions policy allows it (hosts/github.mjs desiredRuleGatePolicy); the gate then never
+// starts and every PR waits on it.
+export function ruleGateTrigger(target, root, gh = null) {
+  if (!target || !root) return null;
+  let host;
+  let state;
+  try {
+    host = hostOf(target, { gh: typeof gh === 'function' ? gh : null });
+    state = host.repo.ruleGateTrigger?.(root);
+  } catch {
+    return null;
+  }
+  if (!state) return null;
+  const repo = String(host.repo);
+  const workflow = state.workflow;
+  if (!state.needed) return [true, `${repo} is not public: GitHub runs ${workflow} on pull_request_target`];
+  if (state.allowed) return [true, `the Actions policy "${state.policy.name}" lets ${workflow} run on pull_request_target`];
+  return [false, `GitHub blocks pull_request_target in the public ${repo} unless an Actions policy allows it, so the rule gate (${workflow}) never starts and every PR waits on it. Run 'factory review-gate enforce' (it adds a policy that allows that event for the gate's workflow only)`];
+}
+
 // The code host of a checkout (null when it cannot be built: no origin, an unknown host).
 export function checkoutHost(root, config = {}) {
   try {

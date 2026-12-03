@@ -67,6 +67,13 @@ describe('pricing', () => {
     assert.equal(costOf(pricing, big, '2026-07-01').usd, (150000 * 0.5 + 1000 * 2.5) / 1e6);
     assert.equal(costOf(pricing, { ...big, requests: 3 }, '2026-07-01').pricing.tier, 'standard');
   });
+
+  // The eShop dogfood of v0.2.103: the default pool's sol entry ran the verifiers, and every run was recorded unpriced.
+  it('prices every model of the default pool', () => {
+    const shipped = JSON.parse(fs.readFileSync(path.join(ROOT, 'scripts/pipeline/pricing.json'), 'utf8'));
+    const pool = JSON.parse(fs.readFileSync(path.join(ROOT, 'scripts/models/config.json'), 'utf8')).pool;
+    assert.deepEqual(pool.filter((e) => !priceFor(shipped, e.model, '2026-12-03T00:00:00Z')).map((e) => e.model), []);
+  });
 });
 
 describe('cost reports', () => {

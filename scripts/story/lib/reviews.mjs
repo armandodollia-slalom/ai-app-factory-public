@@ -9,7 +9,14 @@ import { applyRulesReview, RULES_REVIEW } from '../../rules/lib/review.mjs';
 import { applyStoryReview, STORY_REVIEW } from './review.mjs';
 
 // The store a review changes is the base branch's worktree (`store`, a config rooted there); everything else (the
-// tracker, the board, the metrics) stays the job's own.
-const onBase = (apply) => (config, args) => (rulesOn(config) && args.marker.rules?.length ? applyOnBase(config, { marker: args.marker, issue: args.issue, ids: args.marker.rules.map((r) => r.id), publisher: args.publisher }, (store) => apply(config, { ...args, store })) : apply(config, args));
+// tracker, the board, the metrics) stays the job's own. A publisher that is a CI job's shared account (`shared`: CI
+// without the pipeline's PR bot) applies nothing: the approval record it would post is one the rule gate never trusts
+// (approval.mjs SHARED_ACCOUNTS), and the host may refuse its pull request, so the review stays open for a run that can.
+const SHARED = 'this job would post the approval record as the CI job\'s shared account, which the rule gate never trusts, and GitHub may refuse its pull request: set up the pipeline\'s PR bot (`factory bot setup`, then its secrets), or run `factory board resolve-check <issue>` on a machine logged in as an account `rules.approvals.trustedAuthors` names';
+const onBase = (apply) => (config, args) => {
+  if (!rulesOn(config) || !args.marker.rules?.length) return apply(config, args);
+  if (args.publisher?.shared) return { outcome: 'not-applied', note: SHARED };
+  return applyOnBase(config, { marker: args.marker, issue: args.issue, ids: args.marker.rules.map((r) => r.id), publisher: args.publisher }, (store) => apply(config, { ...args, store }));
+};
 
 export const REVIEW_KINDS = { [STORY_REVIEW]: onBase(applyStoryReview), [RULES_REVIEW]: onBase(applyRulesReview) };

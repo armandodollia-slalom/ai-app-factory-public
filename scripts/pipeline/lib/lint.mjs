@@ -8,7 +8,7 @@ import path from 'node:path';
 import { INSTALL_ROOT, repoOverlay } from './config.mjs';
 
 import { matchesAny } from '../../implement/lib/plan.mjs';
-import { git } from './git.mjs';
+import { forkPoint, git } from './git.mjs';
 import { run, tail } from './util.mjs';
 import { setting } from './settings.mjs';
 
@@ -31,10 +31,11 @@ export const lintable = (config, files) => files.filter((f) => !matchesAny(f, se
 
 // The new-side line numbers a diff adds or changes in `file`, or null when the file is new (all of it counts).
 export function changedLines(root, file, { staged = false, base = null } = {}) {
+  const from = base && since(root, base);
   const tracked = git(root, ['ls-files', '--error-unmatch', '--', file]).status === 0;
-  const range = staged ? ['--cached'] : base ? [base] : [];
-  if (!staged && !base && !tracked) return null;
-  const inBase = base ? git(root, ['cat-file', '-e', `${base}:${file}`]).status === 0 : staged ? git(root, ['cat-file', '-e', `HEAD:${file}`]).status === 0 : true;
+  const range = staged ? ['--cached'] : from ? [from] : [];
+  if (!staged && !from && !tracked) return null;
+  const inBase = from ? git(root, ['cat-file', '-e', `${from}:${file}`]).status === 0 : staged ? git(root, ['cat-file', '-e', `HEAD:${file}`]).status === 0 : true;
   if (!inBase) return null;
   const diff = git(root, ['diff', '-U0', '--no-ext-diff', ...range, '--', file]).stdout;
   const lines = new Set();
@@ -128,8 +129,15 @@ export function lintChanged(config, files, { staged = false, base = null, runner
   return errors;
 }
 
-// Files a change touches: staged (pre-commit) or between `base` and the working tree (CI, precheck).
+// What a change against `base` is measured from: where HEAD forked from it, so a branch behind its base is not blamed for
+// the lines the base gained since (the eShop dogfood of v0.2.103: the pre-PR lint of a ticket branched before another
+// change merged named that change's lines), or `base` itself when git finds no fork point. On CI's merge checkout the
+// fork point is the base.
+const since = (root, base) => forkPoint(root, base) ?? base;
+
+// Files a change touches: staged (pre-commit) or between `base` (its fork point: since) and the working tree (CI,
+// precheck).
 export function changedFiles(root, { staged = false, base = null } = {}) {
-  const args = staged ? ['diff', '--cached', '--name-only', '--diff-filter=ACMR'] : ['diff', '--name-only', '--diff-filter=ACMR', base ?? 'HEAD'];
+  const args = staged ? ['diff', '--cached', '--name-only', '--diff-filter=ACMR'] : ['diff', '--name-only', '--diff-filter=ACMR', base ? since(root, base) : 'HEAD'];
   return git(root, args).stdout.split('\n').filter(Boolean);
 }

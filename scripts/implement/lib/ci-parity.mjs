@@ -32,7 +32,7 @@ export const CI_PARITY = {
   },
   'rule-gate.yml': {
     factory: { prePr: null, why: 'fetches the engine the target branch pins, for the rule gate\'s job', run: null },
-    'proven-rules': { prePr: 'the proof stage of the implement run (the rule gate on the ticket\'s change), and the parity run: factory rules gate --base <base>', run: (base) => [['rules', 'gate', '--base', base]] },
+    'proven-rules': { prePr: 'the proof stage of the implement run (the rule gate on the ticket\'s change), and the parity run as CI runs it (rule-gate.sh): factory rules approvals --base <base> --out <file>, then factory rules gate --base <base> --approvals <file> with no credential in its environment', run: (base, root) => ruleGateSteps(base, root) },
   },
   'feature-verification-check.yml': { check: { prePr: 'the parity run: factory fv check --changed-from <base> (this workflow is what gate.yml calls)', run: (base) => [['fv', 'check', '--changed-from', base]] } },
   'pr-check.yml': { check: { prePr: 'the PR check stage before the PR opens (fix mode)', run: null } },
@@ -43,6 +43,28 @@ export const CI_PARITY = {
   'retro.yml': { lessons: { prePr: null, why: 'not a pull request check (manual)', run: null } },
   'tracker-sweep.yml': { sweep: { prePr: null, why: 'not a pull request check (scheduled tracker sweep)', run: null } },
 };
+
+// The rule gate as templates/ci/shared/rule-gate.sh runs it: the owner's approval records read first, then the gate with
+// every credential `factory rules credentials` names dropped from its environment. The gate refuses to run while it holds
+// one, so the plain `factory rules gate` in a shell that has a token, an SSH agent or git's credential config failed
+// where CI passed (the eShop dogfood of v0.2.103). A step with `dropCredentials` runs only when the step before it passed.
+function ruleGateSteps(base, root) {
+  const approvals = path.join(root, '.factory', 'state', 'ci-parity', 'approvals.json');
+  return [
+    ['rules', 'approvals', '--base', base, '--out', approvals],
+    { args: ['rules', 'gate', '--base', base, '--approvals', approvals], dropCredentials: ['rules', 'credentials', '--base', base] },
+  ];
+}
+
+// The environment `step` runs with: the run's own, without the credentials its `dropCredentials` command names (as
+// `env $(factory rules credentials) ...`). null when that command fails.
+function stepEnv(step, env, factory) {
+  if (!step.dropCredentials) return env;
+  const r = factory(step.dropCredentials, env);
+  if (r.status !== 0) return null;
+  const dropped = new Set([...String(r.stdout ?? '').matchAll(/-u\s+(\S+)/g)].map((m) => m[1]));
+  return Object.fromEntries(Object.entries(env).filter(([k]) => !dropped.has(k)));
+}
 
 // CI's `factory lint --base <base>` on a checkout: problems on the lines the change added or changed, in every
 // changed file (implementation and tests). [] when clean.
@@ -63,12 +85,22 @@ export function parityChecks(root, base, { run = defaultRun } = {}) {
         out.push({ check: `${workflow} ${job}`, ok: !errors.length, output: errors.join('\n') });
         continue;
       }
-      for (const args of p.run(base, root)) {
-        const key = args.join(' ');
+      const factory = (args, env) => run(process.execPath, [FACTORY, ...args], { cwd: root, env, timeoutSec: 900 });
+      let previousOk = true;
+      for (const entry of p.run(base, root)) {
+        const step = Array.isArray(entry) ? { args: entry } : entry;
+        const key = step.args.join(' ');
         if (seen.has(key)) continue;
         seen.add(key);
-        const r = run(process.execPath, [FACTORY, ...args], { cwd: root, env: { ...process.env, PIPELINE_ROOT: root }, timeoutSec: 900 });
-        out.push({ check: `${workflow} ${job}: factory ${key}`, ok: r.status === 0, output: r.status === 0 ? '' : tail(`${r.stdout ?? ''}\n${r.stderr ?? ''}`.trim(), 2000) });
+        const check = `${workflow} ${job}: factory ${key}`;
+        if (step.dropCredentials && !previousOk) {
+          out.push({ check, ok: false, output: 'not run: the step before it failed' });
+          continue;
+        }
+        const env = stepEnv(step, { ...process.env, PIPELINE_ROOT: root }, factory);
+        const r = env ? factory(step.args, env) : { status: 1, stderr: `factory ${step.dropCredentials.join(' ')} failed` };
+        previousOk = r.status === 0;
+        out.push({ check, ok: previousOk, output: previousOk ? '' : tail(`${r.stdout ?? ''}\n${r.stderr ?? ''}`.trim(), 2000) });
       }
     }
   }

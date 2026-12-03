@@ -90,10 +90,13 @@ The pipeline is started by hand (\`pipeline implement run <KEY>\` or \`--epic <E
 (\`board pick\`) was removed and will be reworked later.`;
 
 // The delivery of a review's store change (resolve-check): with the rules on, one publisher (the pipeline's PR bot where
-// it is set up) pushes its branch and opens its pull request, through the shared delivery (owner requirement C16).
+// it is set up) pushes its branch and opens its pull request, through the shared delivery (owner requirement C16). In a
+// GitHub Actions job without the bot, the publisher is the job's github.token, the shared account (`shared`), which
+// applies no review that carries rules (story/lib/reviews.mjs).
 async function reviewDelivery(config) {
   if (!(await import('../rules/lib/enabled.mjs')).rulesOn(config)) return undefined;
-  return { publisher: await (await import('../pipeline/lib/bot.mjs')).prPublisher(config) };
+  const publisher = await (await import('../pipeline/lib/bot.mjs')).prPublisher(config);
+  return { publisher: { ...publisher, shared: !publisher.bot && process.env.GITHUB_ACTIONS === 'true' } };
 }
 
 // A review's store change: its pull request through the factory's delivery (resolve-check), said once it is open.

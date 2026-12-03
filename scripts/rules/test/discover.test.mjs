@@ -151,13 +151,20 @@ test('C16: the review\'s branch is pushed as the delivery\'s publisher, and its 
   fs.cpSync(path.join(s.repo.dir, '.factory/config.json'), path.join(ci, '.factory/config.json'));
   const ciConfig = { ...s.config, root: ci };
   const pushed = [];
-  const publisher = { bot: 'dev-bot-shop', push: (cwd, branch) => (pushed.push(branch), spawnSync('git', ['-C', cwd, 'push', '-q', s.origin, `refs/heads/${branch}:refs/heads/${branch}`], { encoding: 'utf8' })) };
+  // As prPublisher pushes: a plain push, forced only on the lease it is given. A run that pushed the branch and stopped
+  // before its pull request left it on the origin; resolving again replaces it.
+  const marker = parseEscalationMarker(c.body);
+  const stale = `rules/review/${String(marker.key ?? out.issue).replace(/^#/, '')}-r${marker.round ?? 1}`;
+  const left = spawnSync('git', ['-C', ci, '-c', 'user.name=ci', '-c', 'user.email=ci@example.com', 'commit-tree', 'HEAD^{tree}', '-p', 'HEAD', '-m', 'an earlier run'], { encoding: 'utf8' }).stdout.trim();
+  spawnSync('git', ['-C', ci, 'push', '-q', s.origin, `${left}:refs/heads/${stale}`]);
+  const publisher = { bot: 'dev-bot-shop', push: (cwd, branch, { lease } = {}) => (pushed.push(branch), spawnSync('git', ['-C', cwd, 'push', '-q', ...(lease ? [`--force-with-lease=refs/heads/${branch}:${lease}`] : []), s.origin, `refs/heads/${branch}:refs/heads/${branch}`], { encoding: 'utf8' })) };
   const red = fakeDelivery(s);
   const checks = [];
   red.io.gate = async (opts) => (checks.push(opts.fixRounds), { state: 'failure', names: ['CI'], failing: ['CI'], pending: [], rounds: 0 });
   const r = resolveCheck(ciConfig, out.issue, { actor: 'shop-owner', comment: String(c.id), now: '2026-11-25T10:00:00Z', reviews: REVIEW_KINDS, deliveryDeps: { ...red, publisher } });
   assert.equal(r.status, 'resolved');
   assert.deepEqual(pushed, [r.branch], 'the review\'s branch is pushed by the delivery\'s publisher');
+  assert.equal(r.branch, stale, 'over the branch an earlier run left');
   assert.match(spawnSync('git', ['--git-dir', s.origin, 'show', `${r.branch}:rules/RULE-1.md`], { encoding: 'utf8' }).stdout, /status: approved/);
   const failed = await r.delivery;
   assert.equal(failed.status, 'not-delivered', JSON.stringify(failed));

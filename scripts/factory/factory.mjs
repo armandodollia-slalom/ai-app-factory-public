@@ -16,7 +16,7 @@ import { workflowProblems } from './lib/workflow-safety.mjs';
 import { detect, draftProject, loadPacks } from './lib/detect.mjs';
 import { draftConfig, scaffold, unfilledPlaceholders } from './lib/init.mjs';
 import { policyPython, setupPythonVenv } from '../pipeline/lib/python.mjs';
-import { autoMergeSetting, checkoutHost, reviewEnforcement, unprovidedRequired, unprovidedText } from './lib/code-host.mjs';
+import { autoMergeSetting, checkoutHost, reviewEnforcement, ruleGateTrigger, unprovidedRequired, unprovidedText } from './lib/code-host.mjs';
 import { resolveToken } from '../pipeline/lib/hosts/index.mjs';
 import { ciFor } from '../pipeline/lib/ci/index.mjs';
 import { trackerFor } from '../board/lib/trackers/index.mjs';
@@ -291,6 +291,9 @@ async function doctor(root, { load = (kind) => loadAdapter(kind, INSTALL_ROOT) }
     const auto = reachable ? autoMergeSetting(host) : null;
     if (auto && !auto[0]) warnings.push([`${name} allows auto-merge (the review gate's merges of Low bug fixes)`, auto[1]]);
     else if (auto) rows.push([`${name} allows auto-merge (the review gate's merges of Low bug fixes)`, true, auto[1]]);
+    const trigger = reachable ? ruleGateTrigger(host, root) : null;
+    if (trigger && !trigger[0]) warnings.push([`${name} lets the rule gate start`, trigger[1]]);
+    else if (trigger) rows.push([`${name} lets the rule gate start`, true, trigger[1]]);
   }
   // Free disk space (a run refuses to start below prune.minFreeGb, after pruning what it may).
   try {

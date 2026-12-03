@@ -12,9 +12,9 @@ name: Board escalation resolve
 # rule store's changes to a review branch, pushes it and opens its pull request through the factory's shared delivery,
 # once the branch's CI passes (hence `contents: write` and `pull-requests: write`). Its reply on the issue names the
 # branch and records the versions the owner approved, which the rule gate of that pull request checks. The push and the
-# pull request are made as the pipeline's PR bot (PIPELINE_BOT_APP_ID and PIPELINE_BOT_PRIVATE_KEY): a push or pull
-# request made with github.token starts no workflow, so without the bot the branch's CI never runs and the pull request
-# stays a draft. See docs/ai-pipeline/proven-rules.md.
+# pull request are made as the pipeline's PR bot (PIPELINE_BOT_APP_ID and PIPELINE_BOT_PRIVATE_KEY). Without the bot,
+# github.token is the shared github-actions[bot] account, whose approval record the rule gate never trusts, so the job
+# applies no review that carries rules and replies where to run it instead. See docs/ai-pipeline/proven-rules.md.
 on:
   issue_comment:
     types: [edited]

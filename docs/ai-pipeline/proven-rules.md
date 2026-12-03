@@ -308,9 +308,12 @@ record is posted by the tracker's own configured account: name that account, and
 
 - **GitHub Actions** (`board-escalation-resolve.yml`): `contents: write` for the push and `pull-requests: write` for
   the pull request, and the pipeline's PR bot from the repository secrets `PIPELINE_BOT_APP_ID` and
-  `PIPELINE_BOT_PRIVATE_KEY` ([setup](setup.md)). A push or a pull request made with `github.token` starts no workflow,
-  so without the bot the branch's CI never runs: the pull request opens as a draft and is never marked ready. The bot
-  also posts the approval record: name its login (`<app>[bot]`) in `rules.approvals.trustedAuthors`.
+  `PIPELINE_BOT_PRIVATE_KEY` ([setup](setup.md)). The bot also posts the approval record: name its login (`<app>[bot]`)
+  in `rules.approvals.trustedAuthors`. Without the bot the job would push and post as `github.token`, the shared
+  `github-actions[bot]` account: the gate never trusts its record, its push starts no workflow, and GitHub refuses its
+  pull request unless the repository lets Actions create them. So the job applies no review that carries rules: it
+  replies "Review not applied here" and the review stays open. Then run `factory board resolve-check <issue>` on a
+  machine logged in as an account `rules.approvals.trustedAuthors` names.
 - **GitLab and Azure DevOps** (the scheduled tracker job, `factory automations`): the host's bot token
   (`host.bot.token`, a CI/CD variable or pipeline secret), which pushes the branch and opens the merge or pull request
   as the bot. It needs the rights to push a branch, open a merge or pull request and read its pipelines: on GitLab a
@@ -681,8 +684,14 @@ Round 6 leans on what each language enforces, not on lists of bad names (the own
   `javax.naming`, `java.net`). A file javac cannot attribute fails closed, which a third-party package does (javac reads
   the app's files alone).
 - *Every language a pack lists has a check.* The java pack lists Kotlin, Scala and Groovy and the dotnet pack F#, VB,
-  Razor and cshtml, which no check of theirs reads: a rule on the pack fails at the `languages` step while the app
-  holds such a file.
+  Razor and cshtml, which no check of theirs reads: a rule on the java pack fails at the `languages` step while the app
+  holds such a file. The dotnet pack evaluates its build, so it scopes this as it scopes its build rules (round 14,
+  C14-MAUI): its surface check fails such a file when one of the rule's projects, or a project they reference, builds
+  it in (as any item: `Compile`, `Content`, `None`, `AdditionalFiles`, `EmbeddedResource`, `RazorComponent`,
+  `RazorGenerate`) or holds it in its folder; without the rule's files, every project counts. eShop's web front ends
+  are Razor and reach no rule on its `Order`, so they no longer fail it (the dogfood of v0.2.103). A model rule whose
+  adapter is still to come runs no surface check, so nothing reads this then; it claims nothing of the app's code
+  yet, and any change to its area fails until the adapter is approved.
 - *No test root: test code is checked like shipped code.* No pack exempts a test folder (round 10, R10-CC-3, C10-1
   and SOL-42 for Java; round 11, SOL-45 for every other pack). Whether a test folder ships is the build's to say, and
   the build files are the change's: a `<sourceDirectory>` on a line with a URL, a parent POM, Kotlin's `sourceDirs`,
@@ -1038,6 +1047,9 @@ In CI, no action or script the change controls runs in the rule gate's job, and 
   the gate with no credential in its environment). The engine runs the change's code only inside its sandbox. A test reads the workflow and
   fails on any other step after that checkout. `factory check` refuses a `pull_request_target` job that both holds a
   secret and checks out the pull request's code, or that checks it out with credentials or into the workspace itself.
+  In a public repository GitHub blocks `pull_request_target` unless an Actions policy allows it (since 2 December
+  2026); `factory review-gate enforce` adds one that allows that event for `factory-rule-gate.yml` only, and
+  `factory doctor` warns while none does.
 - **GitLab CI and Azure Pipelines** have no equivalent: the pipeline definition (`.gitlab-ci.yml` and its includes,
   the `.azure-pipelines` files) is read from the merge or pull request. Protect it with their own mechanisms: on GitLab,
   keep the CI/CD configuration in a protected location (a CI/CD configuration file in another project, or a pipeline

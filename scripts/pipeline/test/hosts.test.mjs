@@ -147,6 +147,55 @@ test('github: every method maps onto the gh command it used before, normalised',
   assert.equal(host.sync.pr.get(5).number, 5, 'the synchronous form');
 });
 
+// GitHub blocks pull_request_target in a public repository unless an Actions policy allows it (from 2 December 2026):
+// the eShop test repository's rule gate never started (startup_failure) until such a policy existed.
+test('github: the rule gate\'s trigger: a public repository gets one Actions policy for the gate workflow, a private one none', async () => {
+  const { ruleGateTrigger } = await import('../../factory/lib/code-host.mjs');
+  const { policyAllowsRuleGate, RULE_GATE_WORKFLOW } = await import('../lib/hosts/github.mjs');
+  const policies = [];
+  let visibility = 'public';
+  const out = (v) => ({ status: 0, stdout: JSON.stringify(v), stderr: '' });
+  const gh = (args, o = {}) => {
+    if (args[1] === 'repos/acme/shop') return out({ private: visibility !== 'public', visibility });
+    // The list leaves out conditions and rules, as GitHub's does.
+    if (args[1] === 'repos/acme/shop/actions/policies?per_page=100') return out({ total_count: policies.length, policies: policies.map(({ conditions: _c, rules: _r, ...p }) => p) });
+    if (args[2] === 'POST') return out(policies[policies.push({ id: 7, ...JSON.parse(o.input) }) - 1]);
+    if (args[2] === 'PUT') return out(Object.assign(policies.find((p) => `repos/acme/shop/actions/policies/${p.id}` === args[3]), JSON.parse(o.input)));
+    const one = /^repos\/acme\/shop\/actions\/policies\/(\d+)$/.exec(args[1]);
+    if (one) return out(policies.find((p) => p.id === Number(one[1])));
+    return { status: 1, stdout: '', stderr: `HTTP 404: ${args.join(' ')}` };
+  };
+  const host = hostFor({ host: { type: 'github', repo: 'acme/shop' } }, { gh, remote: '' }).sync;
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'rule-gate-'));
+  assert.equal(host.repo.allowRuleGateTrigger({ root }), null, 'no rule gate workflow: nothing to allow');
+  assert.equal(ruleGateTrigger(host, root), null);
+  fs.mkdirSync(path.join(root, '.github/workflows'), { recursive: true });
+  fs.writeFileSync(path.join(root, RULE_GATE_WORKFLOW), 'on: pull_request_target\n');
+  const doctor = ruleGateTrigger(host, root);
+  assert.equal(doctor[0], false);
+  assert.match(doctor[1], /never starts.*factory review-gate enforce/);
+  assert.equal(host.repo.allowRuleGateTrigger({ root, dryRun: true }).action, 'would-create');
+  assert.equal(policies.length, 0, 'a dry run changes nothing');
+  assert.equal(host.repo.allowRuleGateTrigger({ root }).action, 'created');
+  assert.deepEqual(policies[0].conditions, { workflow_path: { include: [RULE_GATE_WORKFLOW], exclude: [] } }, 'the gate\'s workflow only');
+  assert.deepEqual(policies[0].rules, [{ type: 'restrict_action_events', parameters: { allowed_events: ['pull_request_target'] } }]);
+  assert.equal(host.repo.allowRuleGateTrigger({ root }).action, 'unchanged');
+  assert.equal(ruleGateTrigger(host, root)[0], true);
+  policies[0].enforcement = 'disabled';
+  assert.equal(host.repo.allowRuleGateTrigger({ root }).action, 'updated', 'the factory\'s own policy, turned off, is turned back on');
+  assert.deepEqual([policies.length, policies[0].enforcement], [1, 'active']);
+  visibility = 'private';
+  assert.equal(host.repo.allowRuleGateTrigger({ root }).action, 'not-needed');
+  fs.rmSync(root, { recursive: true, force: true });
+  // Another policy counts when it targets the workflow (a glob, or every workflow) and allows the event.
+  const allows = (workflow_path, events = ['pull_request_target']) => policyAllowsRuleGate({ enforcement: 'active', ...(workflow_path ? { conditions: { workflow_path } } : {}), rules: [{ type: 'restrict_action_events', parameters: { allowed_events: events } }] });
+  assert.equal(allows(null), true);
+  assert.equal(allows({ include: ['.github/workflows/factory-*.yml'], exclude: [] }), true);
+  assert.equal(allows({ include: ['~ALL'], exclude: [RULE_GATE_WORKFLOW] }), false);
+  assert.equal(allows({ include: ['.github/workflows/ci.yml'], exclude: [] }), false);
+  assert.equal(allows(null, ['pull_request', 'push']), false);
+});
+
 test('github: an identity token becomes GH_TOKEN; GitHub Enterprise sets GH_HOST and -R host/owner/name', () => {
   const f = fakeGhCli();
   hostFor({ host: { repo: 'acme/shop' } }, { gh: f.gh, token: 'ghs_x', remote: '' }).sync.pr.merge(5);

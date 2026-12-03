@@ -31,6 +31,27 @@ test('changedLines: the lines a commit or a branch adds or changes; null for a n
   assert.equal(changedLines(root, 'b.txt', { base: 'HEAD~1' }), null, 'not in the base: a new file counts whole');
 });
 
+test('changedFiles and changedLines: a branch behind its base is measured from where it forked, not blamed for the base\'s changes', async () => {
+  const { changedFiles } = await import('../lib/lint.mjs');
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'lint-fork-')));
+  const git = (...args) => spawnSync('git', ['-c', 'user.email=t@example.com', '-c', 'user.name=t', '-c', 'core.hooksPath=/dev/null', ...args], { cwd: root, encoding: 'utf8' });
+  git('init', '-q', '-b', 'main');
+  fs.writeFileSync(path.join(root, 'a.txt'), '1\n2\n3\n4\n');
+  fs.writeFileSync(path.join(root, 'order.cs'), 'a\nb\nc\n');
+  git('add', '-A');
+  git('commit', '-qm', 'base');
+  git('checkout', '-qb', 'ticket');
+  fs.writeFileSync(path.join(root, 'a.txt'), '1\ntwo\n3\n4\n');
+  git('commit', '-qam', 'ticket');
+  git('checkout', '-q', 'main');
+  fs.writeFileSync(path.join(root, 'order.cs'), 'a\nB\nc\nd\n');
+  git('commit', '-qam', 'another change merged first');
+  git('checkout', '-q', 'ticket');
+  assert.deepEqual(changedFiles(root, { base: 'main' }), ['a.txt'], 'order.cs changed on main only');
+  assert.deepEqual([...changedLines(root, 'order.cs', { base: 'main' })], []);
+  assert.deepEqual([...changedLines(root, 'a.txt', { base: 'main' })], [2]);
+});
+
 test('util.run hands stdin over so the child always sees end-of-file (spawnSync input races on macOS)', async () => {
   const { run } = await import('../lib/util.mjs');
   const child = "import fs from 'node:fs'; const s = fs.readFileSync(0, 'utf8'); await new Promise((r) => setTimeout(r, 2)); process.stdout.write(String(s.length));";

@@ -358,6 +358,27 @@ test('FU9: with no account trusted but the shared CI account, no approval is adm
   assert.deepEqual(defaultSettings().rules.approvals.trustedAuthors, [], 'no account is trusted by default');
 });
 
+// FU9 in a CI job without the PR bot: the job's token is the shared account, so the review's answers are not applied
+// there (no branch, no record the gate would never trust); the review stays open and says where to run it.
+test('FU9: a CI job without the PR bot applies no rules review: no branch, no record, and the reply says where to run it', async (t) => {
+  const s = storyRepo(t, { settings: { rules: { enabled: true } } });
+  writeRuleFile(s.repo, 'RULE-1', { status: 'proposed', area: [CODE], approvedBy: undefined, approvedAt: undefined }, WORDS);
+  const config = s.repo.config();
+  const tr = trackerFor(config);
+  const issue = tr.tickets.create({ title: 'Rules review', body: 'review', labels: [] }).id;
+  tr.tickets.comment(issue, rulesReviewComment({ ref: `#${issue}`, areas: [], items: [{ id: 'RULE-1', action: 'new', title: 'rule RULE-1', text: WORDS, proof: { status: 'proved' } }], proposals: [] }));
+  const c = s.gh().issues[issue].comments.find((x) => parseEscalationMarker(x.body));
+  s.setGh((st) => (st.issues[issue].comments.find((x) => x.id === c.id).body = tick(c.body, 'Q1-A')));
+  const pushed = [];
+  const publisher = { bot: null, shared: true, push: (dir, branch) => pushed.push(branch) };
+  const r = resolveCheck(config, issue, { actor: 'shop-owner', comment: String(c.id), reviews: REVIEW_KINDS, deliveryDeps: { ...fakeDelivery(s), publisher } });
+  assert.equal(r.status, 'not-applied');
+  assert.deepEqual(pushed, []);
+  const comments = s.gh().issues[issue].comments;
+  assert.equal(comments.some((x) => x.body.includes('rules-approved')), false, 'no record');
+  assert.match(comments.at(-1).body, /Review not applied here: .*shared account, which the rule gate never trusts.*factory bot setup.*factory board resolve-check/);
+});
+
 test('FU9: every adapter write breaks an approval marker; only the record the factory posts on purpose passes', () => {
   const seen = [];
   const host = guardAdapter({ pr: { comment: (n, body) => seen.push(body), create: (o) => seen.push(o.body) } }, 'host', ['pr.comment', 'pr.create']);

@@ -137,7 +137,8 @@ const failedRule = (rule, step, detail, extra = {}) => ({ rule: rule.id, title: 
 
 // A rule the gate cannot check at all (no formal statement, a proof tool no kernel has, a native kernel not named by
 // exactly one pack), whose area holds code of another language than its pack's (SOL-20), whose pack's languages the
-// app holds in a form no check reads (SOL-26), while the app holds a symbolic link (round 9, C9-1) or a file a git
+// app holds in a form no check reads (SOL-26; for a pack that evaluates its build, only where the rule's projects build
+// it, judged by the surface check), while the app holds a symbolic link (round 9, C9-1) or a file a git
 // attribute ships as other bytes than the gate reads (round 11, C11-1), or a native rule
 // while the app holds compiled code (SOL-31) or a file that could be built or loaded in place of its verified code
 // (round 8, the owner's ruling: on every change): a failure, never a skip.
@@ -150,7 +151,8 @@ function unchecked(config, rule) {
   const foreign = foreignAreaFiles(config, rule, pack);
   if (foreign) return failedRule(rule, 'area', foreign);
   const files = repoFiles(config.root);
-  const unread = uncheckedLanguageFiles(config, pack, files);
+  // A pack that evaluates its build judges these per project, in its surface check (projects.mjs unreadProblems).
+  const unread = !packById(config.installRoot, pack)?.rules?.surface?.evaluate && uncheckedLanguageFiles(config, pack, files);
   if (unread) return failedRule(rule, 'languages', unread);
   const links = linkedFiles(config, files);
   if (links) return failedRule(rule, 'links', links);

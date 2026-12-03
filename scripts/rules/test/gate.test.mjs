@@ -102,6 +102,22 @@ test('SOL-57: the real dotnet gate fails Pay reading a feature flag through a me
   assert.match(gateReport(out), /^RULE-1 FAILED: surface: [\s\S]*reopen \(a static field\) \[reached by Pay -> IsOn\] \(src\/Flags\.cs:7\): the input rule: /, gateReport(out));
 });
 
+// SOL-26 scoped (the eShop dogfood of v0.2.103): a dotnet rule failed at its languages step while any Razor sat anywhere
+// in the app, so every rule on eShop (whose web front ends are Razor) failed. The dotnet pack evaluates its build, so its
+// surface check judges such a file instead: Razor the rule's project holds still fails the real gate, naming the project;
+// Razor beside the app that no project of the rule's builds or holds passes.
+test('SOL-26: the real dotnet gate fails Razor the rule\'s project holds and passes Razor no project of the rule\'s builds', { skip: SKIP || (REAL_SURFACE ? false : `needs roslyn-language-server in the NuGet cache`), timeout: 1_200_000 }, async (t) => {
+  const r = repo(t);
+  r.write('web/Pages/Index.razor', '<p>shop</p>\n');
+  const ok = await gate(r, ['src/Order.cs']);
+  assert.equal(ok.status, 'passed', gateReport(ok));
+  r.write('app/Pages/Pay.razor', '<p>pay</p>\n');
+  const out = await gate(r, ['src/Order.cs']);
+  assert.equal(out.status, 'failed', gateReport(out));
+  assert.match(gateReport(out), /^RULE-1 FAILED: surface: [\s\S]*app\/Pages\/Pay\.razor is \.razor code, which no check reads, and app\/Shop\.csproj, one of the rule's projects/, gateReport(out));
+  assert.doesNotMatch(gateReport(out), /web\/Pages/, gateReport(out));
+});
+
 // SOL-46 (council round 12): the gate's export sat under macOS's temp folder, a link, and the language server, which
 // knows a project's files by their real paths, read every file of the export as a loose one: a writer in another file
 // went unseen and the real gate said proved. With the temp folder behind a link, the gate still names the writer.
@@ -234,6 +250,28 @@ test('R5-1: an export rewritten by a planted smudge filter is not the commit; a 
   } finally {
     fresh.remove();
   }
+});
+
+// A temporary checkout the system will not let go (a folder it may not empty) is left behind with a warning: its removal
+// never throws over what its caller already did (a review's branch, pushed before the cleanup).
+test('an export whose folder cannot be removed is left behind with a warning, never thrown', { skip: process.platform === 'win32' || process.getuid?.() === 0 ? 'needs a folder its user may not empty' : false }, (t) => {
+  const r = tempRepo(t, {});
+  r.write('src/a.txt', 'one\n');
+  r.commit('one');
+  const fresh = exportOf(r.config(), 'HEAD');
+  const locked = path.join(fresh.dir, 'cache');
+  fs.mkdirSync(locked);
+  fs.writeFileSync(path.join(locked, 'entry.json'), '{}');
+  fs.chmodSync(locked, 0o555);
+  t.after(() => {
+    fs.chmodSync(locked, 0o755);
+    fs.rmSync(fresh.dir, { recursive: true, force: true });
+  });
+  const warned = [];
+  t.mock.method(process.stderr, 'write', (s) => warned.push(String(s)));
+  assert.doesNotThrow(() => fresh.remove());
+  t.mock.restoreAll();
+  assert.match(warned.join(''), /could not remove the temporary checkout .*EACCES/);
 });
 
 // SOL-26 (council round 6): every language a pack lists has a check. The dotnet pack lists F#, VB, Razor and cshtml and

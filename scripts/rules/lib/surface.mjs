@@ -31,6 +31,7 @@ import { gateSandbox, stepRoot } from './sandbox.mjs';
 import { tsCompilerOptions } from './ts-options.mjs';
 import { parseOptions, pythonFacts } from './parsed.mjs';
 import { compileSetProblems, evaluationArgs, msbuildFiles } from './projects.mjs';
+import { uncheckedLanguages } from './approach.mjs';
 import { lockedPackages, packageOf } from './npm-lock.mjs';
 import { FUNCTION_KINDS, HIGHLIGHT_KIND, STATE_KINDS, bareName, flatSymbols, innermost, offsets } from './lsp-symbols.mjs';
 
@@ -517,7 +518,7 @@ async function evaluateBuild(config, p, server, box, ruleFiles, loaded) {
   if (!r.ok || !fs.existsSync(out)) return failed(`the ${p.id} pack's build evaluation failed (${r.what ?? 'it wrote no evaluation'}: ${fs.readFileSync(log, 'utf8').trim().split('\n').slice(-3).join(' | ').slice(-600)}); what the app compiles cannot be read, so the surface check fails closed`);
   try {
     const evaluation = JSON.parse(fs.readFileSync(out, 'utf8'));
-    const problems = compileSetProblems(config.root, evaluation, checkedFiles(config, server), ruleFiles, loaded);
+    const problems = compileSetProblems(config.root, evaluation, checkedFiles(config, server), ruleFiles, loaded, uncheckedLanguages(p, appFiles(config)));
     return { problems, outside: loaded ? outsideFiles(config, evaluation, loaded) : new Set() };
   } catch (error) {
     return failed(`the ${p.id} pack's build evaluation cannot be read (${error.message}); the surface check fails closed`);

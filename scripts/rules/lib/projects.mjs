@@ -44,8 +44,9 @@ const withExtensions = (files, extensions) => files.filter((f) => (extensions ??
 // The problems of `evaluation` (the pack script's JSON) for the checkout `root`: `checked` the app's files the checks
 // read (checkout paths; the rule store's adapters, the gate's own projects, are none); `ruleFiles` the rule's own (its
 // area and state: checkout paths), or null for every project; `loaded` the projects the language server loads (absolute),
-// or null for the whole solution.
-export function compileSetProblems(root, evaluation, checked, ruleFiles = null, loaded = null) {
+// or null for the whole solution; `unread` the app's files of a language the pack lists and no check reads (checkout
+// paths: approach.mjs uncheckedLanguages).
+export function compileSetProblems(root, evaluation, checked, ruleFiles = null, loaded = null, unread = []) {
   if (evaluation.error) return [`${evaluation.error}: what the app compiles cannot be read, so the check fails closed`];
   if (!evaluation.solution) return ['the repository has no single .slnx or .sln at its root, so the language server loads no project and what the app compiles cannot be read: the check fails closed'];
   const rel = (abs) => checkoutPath(root, abs);
@@ -54,7 +55,7 @@ export function compileSetProblems(root, evaluation, checked, ruleFiles = null, 
   const evaluations = evaluation.evaluations ?? [];
   const rules = rulesProjects(evaluations, ruleFiles && new Set(ruleFiles), rel);
   const judged = judgedFiles(evaluations, rules);
-  const problems = [...(evaluation.tracked ?? []).filter((f) => judged(f.file)).flatMap((f) => fileProblems(rel(f.file), f, 'an MSBuild file of the app')), ...evaluations.flatMap((e) => (e.error ? [`${rel(e.project)}: ${e.error}; what it compiles cannot be read (failing closed)`] : [...compiledProblems(ctx, e), ...(rules(e.project) ? buildTimeProblems(ctx, e) : [])])), ...unloaded(ctx, evaluations, rules, loaded)];
+  const problems = [...(evaluation.tracked ?? []).filter((f) => judged(f.file)).flatMap((f) => fileProblems(rel(f.file), f, 'an MSBuild file of the app')), ...evaluations.flatMap((e) => (e.error ? [`${rel(e.project)}: ${e.error}; what it compiles cannot be read (failing closed)`] : [...compiledProblems(ctx, e), ...(rules(e.project) ? buildTimeProblems(ctx, e) : [])])), ...unloaded(ctx, evaluations, rules, loaded), ...unreadProblems(ctx, evaluations, rules, unread)];
   return [...new Set([...problems, ...uncompiled(ctx, problems.length)])];
 }
 
@@ -73,9 +74,31 @@ function rulesProjects(evaluations, ruleFiles, rel) {
 // out: the rule's projects and every project they reference, through any number of references, as evaluated.
 function unloaded(ctx, evaluations, rules, loaded) {
   if (!loaded) return [];
+  return [...neededProjects(evaluations, rules)].filter((p) => ctx.inSolution.has(p) && !loaded.has(p)).map((p) => `${ctx.rel(p)} is one of the rule's projects (it compiles a file of the rule's or references a project that does) or one they reference, as evaluated, but the project files as written left it out of the projects the language server loads, so no check reads its files (failing closed)`);
+}
+
+// The rule's projects and every project they reference, through any number of references, as evaluated.
+function neededProjects(evaluations, rules) {
   const references = (p) => evaluations.filter((e) => e.project === p && !e.error).flatMap((e) => e.references.map((r) => r.path));
-  const needed = reached(evaluations.filter((e) => rules(e.project)).map((e) => e.project), references);
-  return [...needed].filter((p) => ctx.inSolution.has(p) && !loaded.has(p)).map((p) => `${ctx.rel(p)} is one of the rule's projects (it compiles a file of the rule's or references a project that does) or one they reference, as evaluated, but the project files as written left it out of the projects the language server loads, so no check reads its files (failing closed)`);
+  return reached(evaluations.filter((e) => rules(e.project)).map((e) => e.project), references);
+}
+
+// The files of a language no check reads (`unread`, checkout paths: council round 6, SOL-26) that the rule's code is
+// built or run with, scoped as the build rules are (council round 14, C14-MAUI): each one a project of the rule's, or one
+// they reference through any number of references, takes in (an item of any kind the evaluation lists: evaluate.mjs
+// `items`) or holds in its folder. A web front end's Razor, in a project that neither references the rule's code nor is
+// referenced by it, never runs beside it and is no problem; the same file in the rule's project, or in a project it
+// references, is.
+function unreadProblems(ctx, evaluations, rules, unread) {
+  if (!unread.length) return [];
+  const needed = neededProjects(evaluations, rules);
+  const taken = new Map();
+  for (const e of evaluations) if (needed.has(e.project)) for (const f of [...(e.compile ?? []), ...(e.items ?? [])]) if (!taken.has(ctx.rel(f))) taken.set(ctx.rel(f), e.project);
+  const folder = (p) => path.posix.dirname(ctx.rel(p));
+  return unread.flatMap((f) => {
+    const by = taken.get(f) ?? [...needed].find((p) => folder(p) === '.' || f.startsWith(`${folder(p)}/`));
+    return by ? [`${f} is ${path.extname(f).toLowerCase()} code, which no check reads, and ${ctx.rel(by)}, one of the rule's projects or one they reference, builds it in or holds it in its folder (failing closed)`] : [];
+  });
 }
 
 // Whether a tracked MSBuild file (absolute) is judged as written: a project file of the rule's, a file a rule's project

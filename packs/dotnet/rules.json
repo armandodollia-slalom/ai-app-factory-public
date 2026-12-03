@@ -52,7 +52,7 @@
       ]
     },
     "evaluate": {
-      "$comment": "What the app's build compiles (council round 12, SOL-46 and SOL-47; scripts/rules/lib/projects.mjs): lsp/evaluate.mjs evaluates the solution's projects and every tracked project file named by `projects` in Debug and Release (dotnet msbuild -getItem, -pp: no target runs), in the sandbox step `evaluate`, after the restore; and every tracked project file and file of an extension `imports` names, as written, imported by the build or not (council round 13, SOL-50). The build rules apply to the rule's projects only (council round 14, C14-MAUI).",
+      "$comment": "What the app's build compiles (council round 12, SOL-46 and SOL-47; scripts/rules/lib/projects.mjs): lsp/evaluate.mjs evaluates the solution's projects and every tracked project file named by `projects` in Debug and Release (dotnet msbuild -getItem, -pp: no target runs), in the sandbox step `evaluate`, after the restore; and every tracked project file and file of an extension `imports` names, as written, imported by the build or not (council round 13, SOL-50). The build rules apply to the rule's projects only (council round 14, C14-MAUI), and so does SOL-26: a file of a language no check reads (Razor, cshtml, F#, VB) fails only when one of the rule's projects, or one they reference, builds it in (evaluate.mjs INPUT_ITEMS) or holds it in its folder.",
       "script": "lsp/evaluate.mjs",
       "projects": [
         ".csproj",

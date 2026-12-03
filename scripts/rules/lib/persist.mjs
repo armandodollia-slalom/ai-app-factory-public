@@ -104,9 +104,15 @@ export function exportOf(config, rev, prefix = 'rules-export-') {
   // No hook of the repository runs for the gate's own checkout (an escaped process could have planted one).
   addWorktree(config.root, ['-q', '--detach', dir, rev], { env: { ...process.env, GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'core.hooksPath', GIT_CONFIG_VALUE_0: '/dev/null' } });
   const commit = git(dir, ['rev-parse', 'HEAD']).stdout.trim();
+  // A temp folder: a folder the system will not let go (a sandbox, a file still held) is left behind with a warning,
+  // never thrown over what its caller already did (a review's pushed branch).
   const remove = () => {
     git(config.root, ['worktree', 'remove', '--force', dir]);
-    fs.rmSync(dir, { recursive: true, force: true });
+    try {
+      fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+    } catch (error) {
+      process.stderr.write(`[rules] WARNING: could not remove the temporary checkout ${dir} (${error.code ?? error.message}); delete it by hand\n`);
+    }
   };
   return { dir, remove, drift: () => exportDrift(dir, commit, (rel) => renderedLauncher(config.installRoot, dir, rel)) };
 }
@@ -207,11 +213,13 @@ export function applyOnBase(config, { marker, issue, ids, publisher = null }, ap
 }
 
 // Pushes the review's branch: as the delivery's publisher (its push starts the branch's CI, which the delivery waits
-// for), else to this checkout's remote. Throws when the push fails.
+// for), else to this checkout's remote. The branch is the factory's own: a review resolved again (a run that pushed it,
+// then stopped before its pull request) replaces it, leased on the commit the remote holds. Throws when the push fails.
 function pushReview(config, dir, branch, publisher) {
   if (publisher) {
     must(git(dir, ['branch', '-f', branch, 'HEAD']), `git branch ${branch}`);
-    must(publisher.push(dir, branch, { upstream: false }), `git push ${branch} (as ${publisher.bot ?? 'this checkout\'s login'})`);
+    const lease = git(dir, ['ls-remote', pushRemote(config) ?? 'origin', `refs/heads/${branch}`]).stdout.split(/\s/)[0] || null;
+    must(publisher.push(dir, branch, { upstream: false, lease }), `git push ${branch} (as ${publisher.bot ?? 'this checkout\'s login'})`);
     return;
   }
   const remote = pushRemote(config);

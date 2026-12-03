@@ -56,7 +56,9 @@ test('GitHub Actions: render writes the same workflow and action files, byte for
   // runs from the target branch's definition (rule-gate.yml, pull_request_target; the owner's ruling in round 3), and since council round 7 it reads
   // the owner's approvals with the token, then runs the gate with every credential removed from its environment (since round 9, FU-R9-3, the
   // credentials of the base it gates too: `rules credentials --base`). Since 0.2.104 every action they use is pinned by commit
-  // (scripts/pipeline/lib/action-pins.mjs) and the rule gate's engine reaches its gate step through that step's env.
+  // (scripts/pipeline/lib/action-pins.mjs) and the rule gate's engine reaches its gate step through that step's env. Since
+  // 0.2.105 the escalation resolve workflow's header says a rules review is resolved on the owner's machine when CI has no
+  // PR bot (the eShop dogfood of v0.2.103).
   for (const [name, features] of [['all', ALL], ['default', {}]]) {
     const root = repo({}, { remote: 'https://github.com/acme/shop.git', pin: { version: '0.0.0', tools: ['claude'], features, owners: ['@acme'] } });
     render(root, INSTALL);

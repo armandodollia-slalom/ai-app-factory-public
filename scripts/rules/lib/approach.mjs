@@ -59,13 +59,18 @@ export const listed = (found) => `${found.slice(0, 5).join(', ')}${found.length 
 
 // Why the app holds code of `pack`'s languages that no check of the pack reads (council round 6, SOL-26: a Kotlin file
 // beside the Java the rule's checks read could write its state), or null. Each extension the pack lists that its
-// language servers do not read fails while a rule is on the pack, wherever it is (tests included: round 11, SOL-45).
+// language servers do not read fails while a rule is on the pack, wherever it is (tests included: round 11, SOL-45). A
+// pack that evaluates its build (`surface.evaluate`) judges them per project instead (projects.mjs unreadProblems).
 export function uncheckedLanguageFiles(config, pack, files) {
-  const p = packById(config.installRoot, pack);
+  const found = uncheckedLanguages(packById(config.installRoot, pack), files);
+  return found.length ? `${listed(found)}: the ${pack} pack lists ${[...new Set(found.map((f) => path.extname(f).toLowerCase()))].join(', ')} but no check of it reads that language, so a rule on the pack fails while the app holds such a file` : null;
+}
+
+// The files among `files` of a language pack `p` lists and no check of it reads.
+export function uncheckedLanguages(p, files) {
   const checked = checkedExtensions(p);
   const unchecked = new Set((p?.extensions ?? []).map((e) => e.toLowerCase()).filter((e) => !checked.has(e)));
-  const found = files.filter((f) => unchecked.has(path.extname(f).toLowerCase()));
-  return found.length ? `${listed(found)}: the ${pack} pack lists ${[...new Set(found.map((f) => path.extname(f).toLowerCase()))].join(', ')} but no check of it reads that language, so a rule on the pack fails while the app holds such a file` : null;
+  return files.filter((f) => unchecked.has(path.extname(f).toLowerCase()));
 }
 
 // Why the app holds compiled code while a native rule exists (council round 7, SOL-31: a sourceless .pyc an own module

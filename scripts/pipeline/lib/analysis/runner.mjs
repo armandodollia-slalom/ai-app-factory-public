@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { INSTALL_ROOT } from '../config.mjs';
-import { git } from '../git.mjs';
+import { forkPoint, git } from '../git.mjs';
 import { changedLines, lintable } from '../lint.mjs';
 import { runAsync, tail } from '../util.mjs';
 import { redact, rememberSecret } from '../redact.mjs';
@@ -287,11 +287,6 @@ export function uncommittedInScope(config, cwd) {
 
 const spot = (f) => `${f.rule}|${f.file}|${f.line}`;
 
-export function mergeBaseOf(cwd, base) {
-  const r = git(cwd, ['merge-base', 'HEAD', base]);
-  return r.status === 0 ? r.stdout.trim() : null;
-}
-
 // The merge-base's findings of a tool (same settings, same files where they exist there), cached per commit.
 // A checkout's folder with whatever a tool or hook left read-only in it made writable first.
 function removeTree(dir) {
@@ -353,7 +348,7 @@ export async function runSlot(config, slot, { cwd = config.root, base, ids = nul
   const licenceBlocked = requested.filter((id) => resolved.blocked?.[id]).map((id) => ({ id, status: 'licence', wallMs: 0, error: `${id} not run: ${resolved.blocked[id]}`, introduced: 0, preexisting: 0 }));
   // Everything is measured from the merge-base, as the CI script does (decide.mjs): a base that moved on since the
   // branch started does not make its own new lines this change's.
-  const mergeBase = mergeBaseOf(cwd, base) ?? base;
+  const mergeBase = forkPoint(cwd, base) ?? base;
   const touched = files ?? touchedFiles(cwd, mergeBase);
   // What is not committed yet in the scan's scope: a tool that reads commits does not see it unless its worktreeRun reads
   // it; the report then describes this working tree, not the HEAD commit (report.tree).

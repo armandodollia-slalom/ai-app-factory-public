@@ -6,9 +6,10 @@
 //   node evaluate.mjs <out.json> <project>... [--read <MSBuild file>...]
 // For the solution's projects (the only .slnx or .sln at the root, as roslyn-proxy.mjs opens it) and each project named,
 // in Debug and in Release and for each of a project's target frameworks, `dotnet msbuild -getItem` (an evaluation: no
-// target runs) gives its Compile, Analyzer and ProjectReference items, and its preprocessed form (`-pp`) every file it
-// imports, each with the targets and tasks it declares. Writes { solution, solutionProjects, evaluations: [{ project,
-// configuration, targetFramework, compile, analyzers, references: [{ path, outputItemType }], files: [{ file, targets,
+// target runs) gives its Compile, Analyzer and ProjectReference items and the files of its other input items
+// (INPUT_ITEMS), and its preprocessed form (`-pp`) every file it imports, each with the targets and tasks it declares.
+// Writes { solution, solutionProjects, evaluations: [{ project, configuration, targetFramework, compile, analyzers,
+// items, references: [{ path, outputItemType }], files: [{ file, targets,
 // tasks, inputs }], error }], tracked: [{ file, targets, tasks, inputs }] } to <out.json>, `tracked` each file after
 // `--read` (every tracked MSBuild file of the app) as written; the gate judges it (scripts/rules/lib/projects.mjs). Paths are absolute, through
 // links.
@@ -107,13 +108,18 @@ const unfixed = (value, own) => [...String(value).matchAll(/([$@%])\(([^)]*)\)/g
 // The functions a condition calls (Exists, HasTrailingSlash), quoted text and references aside: [name].
 const calls = (condition) => [...String(condition).replace(/'[^']*'/g, "''").replace(/[$@%]\([^)]*\)/g, '').matchAll(/([A-Za-z_][\w.]*)\s*\(/g)].map((x) => x[1]).filter((n) => !/^(?:and|or|not)$/i.test(n));
 
+// The items besides Compile that name a file the build takes in: the SDK's Razor compiler reads .razor and .cshtml
+// from these (its RazorComponent and RazorGenerate items, made from Content), and AdditionalFiles feed any source
+// generator. Their files, as `items`, tell which project builds a file of a language no check reads (projects.mjs).
+export const INPUT_ITEMS = ['Content', 'None', 'AdditionalFiles', 'EmbeddedResource', 'RazorComponent', 'RazorGenerate'];
+
 // One evaluation of `project` (absolute) in `configuration` (and `targetFramework`, when named), in `work`.
 function evaluate(project, configuration, targetFramework, work) {
   const pp = path.join(work, `pp-${Math.random().toString(36).slice(2)}.xml`);
   const props = [`-p:Configuration=${configuration}`, ...(targetFramework ? [`-p:TargetFramework=${targetFramework}`] : [])];
   const msbuild = (args) => spawnSync('dotnet', ['msbuild', project, '-nologo', ...args, ...props], { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, windowsHide: true });
   // Two runs: msbuild writes an empty preprocessed project when -getItem asks for items too.
-  const r = msbuild(['-getItem:Compile', '-getItem:Analyzer', '-getItem:ProjectReference', '-getProperty:TargetFrameworks']);
+  const r = msbuild(['-getItem:Compile', '-getItem:Analyzer', '-getItem:ProjectReference', ...INPUT_ITEMS.map((i) => `-getItem:${i}`), '-getProperty:TargetFrameworks']);
   msbuild([`-pp:${pp}`]);
   const base = { project, configuration, targetFramework: targetFramework ?? null };
   let json;
@@ -131,6 +137,7 @@ function evaluate(project, configuration, targetFramework, work) {
     frameworks: String(json.Properties?.TargetFrameworks ?? '').split(';').map((f) => f.trim()).filter(Boolean),
     compile: full(items.Compile),
     analyzers: full(items.Analyzer),
+    items: full(INPUT_ITEMS.flatMap((i) => items[i] ?? [])),
     references: (items.ProjectReference ?? []).map((i) => ({ path: realPath(i.FullPath ?? i.Identity), outputItemType: i.OutputItemType ?? '' })),
     files: files ?? [],
     ...(files ? {} : { error: 'dotnet msbuild wrote no preprocessed project' }),

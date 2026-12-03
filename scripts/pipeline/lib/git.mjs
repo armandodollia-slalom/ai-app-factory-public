@@ -101,6 +101,12 @@ export function revExists(root, rev) {
   return git(root, ['rev-parse', '--verify', '--quiet', `${rev}^{commit}`]).status === 0;
 }
 
+// Where HEAD forked from `base`, or null when git finds no fork point (a shallow checkout, unrelated histories).
+export function forkPoint(root, base) {
+  const r = git(root, ['merge-base', 'HEAD', base]);
+  return r.status === 0 ? r.stdout.trim() : null;
+}
+
 export function mergeBase(root, baseRef) {
   for (const ref of [baseRef, 'main', 'origin/main']) {
     if (!ref || !revExists(root, ref)) continue;

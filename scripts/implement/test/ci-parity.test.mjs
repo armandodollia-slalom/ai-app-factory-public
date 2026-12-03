@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { CI_PARITY, parityFindings, parityGate, paritySection } from '../lib/ci-parity.mjs';
+import { CI_PARITY, parityChecks, parityFindings, parityGate, paritySection } from '../lib/ci-parity.mjs';
 import { afterFixChecks } from '../../pr-check/lib/loop.mjs';
 import { ciFixBudget } from '../lib/ci-wait.mjs';
 
@@ -79,4 +79,37 @@ test('afterFixChecks: the fix\'s formatting-only hunks and CI lint problems beco
   const out = afterFixChecks(ctx, 'before', { hunks: () => [{ file: 'src/A.cs', lines: '3-4' }], lint: () => ['src/A.cs(9,1): error WHITESPACE'] });
   assert.deepEqual(out.map((f) => [f.id, f.evidence]), [['HYG-1', 'src/A.cs: lines 3-4'], ['LINT-1', 'src/A.cs(9,1): error WHITESPACE']]);
   assert.deepEqual(afterFixChecks(ctx, 'before', { hunks: () => [], lint: () => [] }), []);
+});
+
+// The eShop dogfood of v0.2.103: the parity run's `factory rules gate` inherited the shell's SSH agent and git credential
+// config, and the gate refuses to run while it holds a credential, so the check failed where CI passed. It runs as
+// rule-gate.sh does: the approvals read with the environment, the gate without what `factory rules credentials` names.
+test('parityChecks: the rule gate runs approvals-first and without a credential in its environment, as CI does', () => {
+  const calls = [];
+  const run = (cmd, args, opts) => {
+    if (cmd !== process.execPath) return { status: 0, stdout: '', stderr: '' };
+    const sub = args.slice(1);
+    calls.push({ sub, env: opts.env });
+    if (sub[0] === 'rules' && sub[1] === 'credentials') return { status: 0, stdout: '-u GH_TOKEN -u SSH_AUTH_SOCK\n', stderr: '' };
+    if (sub[0] === 'rules' && sub[1] === 'gate') return { status: 'GH_TOKEN' in opts.env || 'SSH_AUTH_SOCK' in opts.env ? 2 : 0, stdout: '', stderr: 'holds a credential' };
+    return { status: 0, stdout: '', stderr: '' };
+  };
+  const saved = { GH_TOKEN: process.env.GH_TOKEN, SSH_AUTH_SOCK: process.env.SSH_AUTH_SOCK };
+  Object.assign(process.env, { GH_TOKEN: 'x', SSH_AUTH_SOCK: '/tmp/agent.sock' });
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'parity-'));
+  try {
+    const results = parityChecks(dir, 'origin/main', { run });
+    const gate = results.find((r) => / rules gate /.test(r.check));
+    assert.ok(gate, 'the rule gate is a parity check');
+    assert.equal(gate.ok, true, gate.output);
+    const order = calls.map((c) => c.sub.slice(0, 2).join(' ')).filter((c) => c.startsWith('rules'));
+    assert.deepEqual(order, ['rules approvals', 'rules credentials', 'rules gate']);
+    const approvals = calls.find((c) => c.sub[1] === 'approvals');
+    assert.equal(approvals.env.GH_TOKEN, 'x', 'the approvals read keeps the tracker token');
+    const out = approvals.sub[approvals.sub.indexOf('--out') + 1];
+    assert.deepEqual(calls.find((c) => c.sub[1] === 'gate').sub.slice(-2), ['--approvals', out]);
+  } finally {
+    for (const [k, v] of Object.entries(saved)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

@@ -18,7 +18,7 @@ Each row shows the runs, input tokens (uncached), output tokens, cache reads, ca
 
 The notes under a report list the runs that reported no usage (timed out, crashed, or a custom agent command that wrote none), the tokens on models that have no price, and a reconciliation against the cost the agent CLI itself reported for the same runs (Claude Code reports one).
 
-**Unpriced models.** A model with no entry in `pricing.json` (Sol, served through Codex or Copilot, has none) is recorded with its tokens and `cost_usd: null`. Reports never count those tokens as zero dollars: a cost cell reads `$12.30 + 1.2M tok unpriced`, or `unpriced (1.2M tok)` when nothing in it is priced, and the notes give the total of unpriced tokens. So a report's dollar figure is the cost of the priced models only, not the cost of the run.
+**Unpriced models.** A model with no entry in `pricing.json` (every model of the default pool has one; a model added to the pool may not) is recorded with its tokens and `cost_usd: null`. Reports never count those tokens as zero dollars: a cost cell reads `$12.30 + 1.2M tok unpriced`, or `unpriced (1.2M tok)` when nothing in it is priced, and the notes give the total of unpriced tokens. So a report's dollar figure is the cost of the priced models only, not the cost of the run.
 
 ## Where the data lives
 

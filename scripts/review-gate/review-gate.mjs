@@ -51,6 +51,8 @@ const USAGE = `Usage: node scripts/review-gate/review-gate.mjs <command> [option
                                 that requires the review-quorum check (and code-owner review when CODEOWNERS
                                 exists), admins may bypass; GitLab, "Pipelines must succeed" and code owner
                                 approval; Azure DevOps, a Status policy (required reviewers listed for you).
+                                With the rule gate's workflow on a public GitHub repository, also the Actions
+                                policy that lets it run on pull_request_target.
                                 A repository setting: run it yourself (setup-board skill)`;
 
 async function main() {
@@ -212,10 +214,14 @@ async function main() {
         console.error(error.message);
         return error.exitCode ?? 3;
       }
+      // The proven rules' gate on GitHub starts only where an Actions policy allows pull_request_target (github.mjs).
+      const ruleGate = host.sync?.repo?.allowRuleGateTrigger?.({ root: config.root, dryRun: Boolean(flags['dry-run']) });
+      if (ruleGate) r.ruleGate = ruleGate;
       if (flags.json) console.log(JSON.stringify(r));
       else {
         for (const w of r.warnings ?? []) console.log(`WARNING: ${w}`);
         console.log(`${String(host.repo)}: ${r.summary}.`);
+        if (r.ruleGate) console.log(`${String(host.repo)}: ${r.ruleGate.summary}.`);
         for (const m of r.manual ?? []) console.log(`  by hand: ${m}`);
         // The repository's own test jobs that are not required, and why (council C10, Opus 5): a person merging by hand
         // is not stopped by them. Requiring one needs a distinct job name and a workflow that runs for every PR.

@@ -6,11 +6,14 @@
 // deps: { gh(args, { input, env, cwd }) -> { status, stdout, stderr } | run(cmd, args, opts) (tests
 // inject either), env (the full environment to run gh with), token (an identity override: GH_TOKEN),
 // cwd }.
+import fs from 'node:fs';
+import path from 'node:path';
 import { run as runCmd } from '../util.mjs';
 import { HostAuthError, HostError, HostRefusedError } from './errors.mjs';
 import { httpStatusIn, isContentRefusal } from './refusal.mjs';
 import { API, ghLogin, loadCredentials } from '../bot.mjs';
 import { DEFAULT_URLS, defaultMergeMethod } from '../products.mjs';
+import { globRegex } from '../ci/github-actions.mjs';
 
 export const DEFAULT_URL = DEFAULT_URLS['github'];
 
@@ -107,6 +110,28 @@ function normalizeRuleset(r, want) {
   const keys = Object.fromEntries((want.rules ?? []).map((x) => [x.type, Object.keys(x.parameters ?? {}).filter((k) => k !== 'allowed_merge_methods')]));
   const rules = (r?.rules ?? []).map((x) => ({ type: x.type, parameters: Object.fromEntries((keys[x.type] ?? Object.keys(x.parameters ?? {})).sort().map((k) => [k, x.parameters?.[k]])) })).sort((a, b) => a.type.localeCompare(b.type));
   return { name: r?.name, enforcement: r?.enforcement, include: r?.conditions?.ref_name?.include ?? [], bypass: (r?.bypass_actors ?? []).map((b) => `${b.actor_type}:${b.actor_id}:${b.bypass_mode}`).sort(), rules };
+}
+
+// The rule gate's trigger (proven rules on GitHub Actions, factory-rule-gate.yml). GitHub blocks `pull_request_target`
+// in a public repository unless an Actions event policy allows it (enforced from 2 December 2026: "Securely using
+// pull_request_target", docs.github.com); without one the gate never starts (startup_failure) and every PR waits on it.
+// The policy `factory review-gate enforce` adds allows that one event for the gate's workflow only.
+export const RULE_GATE_WORKFLOW = '.github/workflows/factory-rule-gate.yml';
+export const RULE_GATE_POLICY_NAME = 'AI app factory rule gate';
+export const desiredRuleGatePolicy = (workflow = RULE_GATE_WORKFLOW) => ({
+  name: RULE_GATE_POLICY_NAME,
+  enforcement: 'active',
+  conditions: { workflow_path: { include: [workflow], exclude: [] } },
+  rules: [{ type: 'restrict_action_events', parameters: { allowed_events: ['pull_request_target'] } }],
+});
+// Whether an Actions policy lets `workflow` run on pull_request_target: active, targeting the workflow (no workflow
+// condition targets every workflow) and with an event rule that allows that event.
+export function policyAllowsRuleGate(policy, workflow = RULE_GATE_WORKFLOW) {
+  if (policy?.enforcement !== 'active') return false;
+  const wp = policy.conditions?.workflow_path;
+  const hits = (p) => p === '~ALL' || globRegex(p).test(workflow);
+  if (wp && ((wp.include?.length && !wp.include.some(hits)) || (wp.exclude ?? []).some(hits))) return false;
+  return (policy.rules ?? []).some((r) => r.type === 'restrict_action_events' && (r.parameters?.allowed_events ?? []).includes('pull_request_target'));
 }
 
 // What GitHub can do for the harness (providers/contracts.mjs CAPABILITIES.host). Rulesets need a public repository
@@ -453,6 +478,35 @@ export function createGithubHost(settings, deps = {}) {
       }
       if (dryRun) return done('would-create', want);
       return done('created', json(['api', '-X', 'POST', `repos/${need()}/rulesets`, '--input', '-'], { input: JSON.stringify(want) }));
+    },
+    // Whether the rule gate's workflow may run on pull_request_target (desiredRuleGatePolicy): null when the checkout at
+    // `root` has no rule gate workflow; { needed: false } for a private or internal repository (GitHub's default policy
+    // leaves those alone); else { needed: true, allowed, policy (the one that allows it), existing (the factory's own) }.
+    ruleGateTrigger(root, workflow = RULE_GATE_WORKFLOW) {
+      if (!root || !fs.existsSync(path.join(root, workflow))) return null;
+      const info = json(['api', `repos/${need()}`]) ?? {};
+      if (info.private || (info.visibility && info.visibility !== 'public')) return { workflow, needed: false, allowed: true, policy: null, existing: null };
+      // The list leaves out conditions and rules (as rulesets do): each active policy is read in full.
+      const list = (json(['api', `repos/${need()}/actions/policies?per_page=100`])?.policies ?? []).map((p) => (p.enforcement === 'active' ? (json(['api', `repos/${need()}/actions/policies/${p.id}`]) ?? p) : p));
+      const policy = list.find((p) => policyAllowsRuleGate(p, workflow)) ?? null;
+      return { workflow, needed: true, allowed: Boolean(policy), policy, existing: list.find((p) => p.name === RULE_GATE_POLICY_NAME) ?? null };
+    },
+    // `factory review-gate enforce`: the Actions policy that lets the rule gate start, created (or the factory's own
+    // updated in place) when nothing allows it yet. -> { action, summary }, or null without a rule gate workflow.
+    allowRuleGateTrigger({ root, workflow = RULE_GATE_WORKFLOW, dryRun = false } = {}) {
+      const state = sync.repo.ruleGateTrigger(root, workflow);
+      if (!state) return null;
+      if (!state.needed) return { action: 'not-needed', summary: `the rule gate (${workflow}) runs on pull_request_target: ${need()} is not public, so GitHub's default policy does not block it` };
+      if (state.allowed) return { action: 'unchanged', summary: `the Actions policy "${state.policy.name}" lets the rule gate (${workflow}) run on pull_request_target` };
+      const want = desiredRuleGatePolicy(workflow);
+      const summary = (action) => `Actions policy "${want.name}" ${action} (lets ${workflow} run on pull_request_target, which GitHub blocks in a public repository by default)`;
+      if (dryRun) return { action: state.existing ? 'would-update' : 'would-create', summary: summary(state.existing ? 'would be updated' : 'would be created') };
+      if (state.existing) {
+        json(['api', '-X', 'PUT', `repos/${need()}/actions/policies/${state.existing.id}`, '--input', '-'], { input: JSON.stringify(want) });
+        return { action: 'updated', summary: summary('updated') };
+      }
+      json(['api', '-X', 'POST', `repos/${need()}/actions/policies`, '--input', '-'], { input: JSON.stringify(want) });
+      return { action: 'created', summary: summary('created') };
     },
     ensureLabel(name, { color = 'ededed', description = '' } = {}) {
       gh(['label', 'create', name, ...R, '--color', String(color).replace(/^#/, ''), '--description', description || 'Set by the factory', '--force']);

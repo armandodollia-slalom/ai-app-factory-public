@@ -218,6 +218,28 @@ test('T15-A, T15-C, SOL-64: reference order, a file another project imports too,
   assert.deepEqual(left(new Set([...loaded, at(host), at('src/Common/Common.csproj')])), [], 'the MAUI project need not load');
 });
 
+// SOL-26 scoped as C14-MAUI (the eShop dogfood of v0.2.103: its WebApp and HybridApp hold Razor, which no check reads, and
+// so failed every rule on the dotnet pack): a file of a language no check reads is a problem only when a project of the
+// rule's, or one they reference, builds it in (any input item) or holds it in its folder. A front end's Razor, in a
+// project that neither reaches the rule's code nor is reached by it, passes; Razor in the rule's project, in a project it
+// references, or listed by one from elsewhere, fails; without the rule's files every one fails.
+test('SOL-26, C14-MAUI: Razor fails a dotnet rule only where the rule\'s projects build it', () => {
+  const root = '/repo';
+  const at = (rel) => `${root}/${rel}`;
+  const project = (rel, compile, references = [], items = []) => ({ project: at(rel), configuration: 'Release', targetFramework: null, compile: compile.map(at), items: items.map(at), analyzers: [], references: references.map((r) => ({ path: at(r), outputItemType: '' })), files: [] });
+  const evaluation = {
+    solution: at('Shop.slnx'),
+    solutionProjects: ['src/Domain/Domain.csproj', 'src/Common/Common.csproj', 'src/WebApp/WebApp.csproj', 'src/Api/Api.csproj'].map(at),
+    tracked: [],
+    evaluations: [project('src/Domain/Domain.csproj', ['src/Domain/Order.cs'], ['src/Common/Common.csproj']), project('src/Common/Common.csproj', ['src/Common/C.cs'], [], ['shared/Mail.cshtml']), project('src/Api/Api.csproj', ['src/Api/A.cs'], ['src/Domain/Domain.csproj']), project('src/WebApp/WebApp.csproj', ['src/WebApp/W.cs'], [], ['src/WebApp/Pages/Index.razor'])],
+  };
+  const checked = ['src/Domain/Order.cs', 'src/Common/C.cs', 'src/Api/A.cs', 'src/WebApp/W.cs'];
+  const named = (unread, rule = ['src/Domain/Order.cs']) => compileSetProblems(root, evaluation, checked, rule, null, unread).filter((p) => p.includes('no check reads')).map((p) => p.split(' ')[0]).sort();
+  assert.deepEqual(named(['src/WebApp/Pages/Index.razor', 'docs/Sample.razor']), [], 'a front end the rule\'s code never reaches, and a file no project holds');
+  assert.deepEqual(named(['src/Api/Views/Home.cshtml', 'src/Domain/Legacy.vb', 'src/Common/Rules.fs', 'shared/Mail.cshtml']), ['shared/Mail.cshtml', 'src/Api/Views/Home.cshtml', 'src/Common/Rules.fs', 'src/Domain/Legacy.vb'], 'a project referencing the rule\'s, the rule\'s own, one it references, and a file one of them lists');
+  assert.deepEqual(named(['src/WebApp/Pages/Index.razor'], null), ['src/WebApp/Pages/Index.razor'], 'without the rule\'s files every project is the rule\'s');
+});
+
 // C14-MAUI on eShop's own project layout (fixtures/eshop-layout.json: its 40 MSBuild files, solution, global.json and
 // nuget.config as written), evaluated by the real dotnet msbuild as the gate does: with a dotnet rule on
 // Ordering.Domain's Order.cs nothing of the build fails; without the rule's files, only the two MAUI projects'
@@ -235,6 +257,8 @@ test('C14-MAUI: eShop\'s project layout, evaluated by dotnet msbuild, passes the
   for (const rel of sources) write(rel, 'namespace Layout;\n\ninternal static class Placeholder\n{\n}\n');
   const ORDER = 'src/Ordering.Domain/AggregatesModel/OrderAggregate/Order.cs';
   write(ORDER, 'namespace Layout;\n\npublic class Order\n{\n}\n');
+  const RAZOR = ['src/WebApp/Components/Pages/Home.razor', 'src/WebAppComponents/Catalog/CatalogListItem.razor', 'src/HybridApp/Components/Routes.razor'];
+  for (const rel of RAZOR) write(rel, '<p>layout</p>\n');
   const spec = JSON.parse(fs.readFileSync(path.resolve(path.dirname(SCRIPT), '../rules.json'), 'utf8')).surface.evaluate;
   const out = path.join(root, 'evaluation.json');
   const r = spawnSync(process.execPath, [SCRIPT, out, ...evaluationArgs([...Object.keys(layout.files), ...sources, ORDER], spec)], { cwd: root, encoding: 'utf8', env: { ...process.env, MSBUILDDISABLENODEREUSE: '1', DOTNET_CLI_USE_MSBUILD_SERVER: '0' } });
@@ -250,4 +274,8 @@ test('C14-MAUI: eShop\'s project layout, evaluated by dotnet msbuild, passes the
   assert.deepEqual([...loaded].map(rel).filter((p) => /ClientApp|HybridApp|Catalog\.API|AppHost/.test(p)), [], 'no MAUI project, and no service that does not reference Ordering, loads');
   for (const p of ['src/Ordering.Domain/Ordering.Domain.csproj', 'src/Ordering.Infrastructure/Ordering.Infrastructure.csproj', 'src/Ordering.API/Ordering.API.csproj', 'tests/Ordering.UnitTests/Ordering.UnitTests.csproj', 'tests/Ordering.FunctionalTests/Ordering.FunctionalTests.csproj']) assert.ok([...loaded].map(rel).includes(p), `${p} loads: ${[...loaded].map(rel).join(', ')}`);
   assert.deepEqual(compileSetProblems(root, evaluation, checked, [ORDER], loaded), [], 'every project the evaluation counts as the rule\'s loads');
+  const items = (p) => evaluation.evaluations.filter((e) => e.project.endsWith(p)).flatMap((e) => e.items).map(rel);
+  assert.ok(items('WebApp/WebApp.csproj').includes(RAZOR[0]), 'the evaluation lists the Razor the web front end builds');
+  assert.deepEqual(compileSetProblems(root, evaluation, checked, [ORDER], loaded, RAZOR), [], 'eShop\'s front ends\' Razor is no problem for a rule on its Order (SOL-26, scoped)');
+  assert.deepEqual(compileSetProblems(root, evaluation, checked, [ORDER], loaded, ['src/Ordering.API/Views/Status.cshtml']).map((p) => p.split(' ')[0]), ['src/Ordering.API/Views/Status.cshtml'], 'a Razor view in the Ordering API fails');
 });
