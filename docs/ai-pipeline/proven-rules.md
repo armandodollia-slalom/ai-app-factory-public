@@ -235,7 +235,9 @@ that fails:
 | kernel | the toolchain's `leanchecker` replays every module through Lean's kernel |
 
 The toolchain runs from `rules.toolchains.lean` (elan's home, `~/.elan` by default), a trusted folder outside the
-checkout; the gate refuses one inside it.
+checkout; the gate refuses one inside it. The builds run the pinned toolchain's own `lake`, never elan's `lake` proxy,
+which writes elan's settings file when it is missing (CI installs elan with no default toolchain, which writes none) and
+fails in the sandbox, where the home is read-only.
 
 What happens when no proof passes within `rules.maxProofRounds` rounds:
 
@@ -726,7 +728,8 @@ Round 6 leans on what each language enforces, not on lists of bad names (the own
   a rule. One exception (round 12, the lead's decision): the factory's own `.factory/bin/factory.cmd`, which `factory
   render` commits with `text eol=crlf` (cmd.exe misreads labels in an LF batch file), is exempt from this step and from
   the export check while it is byte for byte the factory's template, and so is the `.gitattributes` line render writes
-  for it; any other content fails like any other file.
+  for it; any other content fails like any other file. `factory doctor` names any link, submodule or attribute that
+  fails every rule while the rules are on, so it is fixed before the first rule's pull request.
 
 These refuse some code that is fine (a `status` field on another class, a dictionary filled or read by computed string
 keys, an import of a standard-library module or attribute the pack does not list, an `__eq__` on a value class,

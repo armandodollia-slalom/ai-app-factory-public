@@ -46,11 +46,13 @@ export const packTooling = (config, pack) => (pack?.rules?.tooling ? toolchainHo
 // The bin folder elan installs the toolchain `pin` into, under its home.
 export const leanToolchainBin = (home, pin) => path.join(home, 'toolchains', pin.trim().replace(/\//g, '--').replace(/:/g, '---'), 'bin');
 
-// The Lean toolchain: elan's home, its `lake`, and the folder of the toolchain a pin names (where `leanchecker` is).
+// The Lean toolchain: elan's home, the folder of the toolchain a pin names (where `leanchecker` is) and that toolchain's
+// own `lake`. Never elan's `lake` proxy: it writes elan's settings file when it is missing, and the sandboxed build sees
+// the home read-only (CI installs with `--default-toolchain none`, which writes none).
 export function leanToolchain(config, pin) {
   const home = toolchainHome(config, 'lean');
-  const lake = path.join(home, 'bin', 'lake');
   const bin = leanToolchainBin(home, pin);
+  const lake = path.join(bin, 'lake');
   for (const f of [lake, path.join(bin, 'leanchecker')]) if (!fs.existsSync(f)) throw new ToolchainError(`${f} is missing: install the toolchain ${pin.trim()} with elan in ${home}`);
   return { home, lake, bin, env: { ELAN_HOME: home, PATH: `${bin}${path.delimiter}${path.join(home, 'bin')}${path.delimiter}${process.env.PATH ?? ''}` } };
 }

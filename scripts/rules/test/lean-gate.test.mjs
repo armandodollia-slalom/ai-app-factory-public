@@ -165,18 +165,37 @@ test('T8: a trusted file changed during the prover build fails the integrity ste
 // version: a fake elan home, recorded, then its leanchecker replaced, fails at the toolchain step before any build.
 test('CC-25: a Lean toolchain whose leanchecker was replaced after it was recorded fails at the toolchain step, before any build', async (t) => {
   const r = rule(t);
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'fake-elan-'));
-  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
-  const bin = leanToolchainBin(home, PIN);
-  for (const [file, text] of [[path.join(home, 'bin/lake'), '#!/bin/sh\necho "built" > built.txt\n'], [path.join(bin, 'leanchecker'), '#!/bin/sh\nexit 1\n']]) {
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, text, { mode: 0o755 });
-  }
-  const config = { ...r.config, rules: { toolchains: { lean: home } } };
-  for (const d of trustedDirs(config, { kernel: 'lean', pin: PIN.trim() })) recordContent(d.dir, { pin: d.pin });
+  const { config, bin } = fakeElan(t, r, { [path.join('bin', 'lake')]: '#!/bin/sh\nexit 0\n' });
   fs.writeFileSync(path.join(bin, 'leanchecker'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
   const out = await checkLean(config, { formal: r.formal, locked: { hash: r.hash }, work: r.work });
   assert.equal(out.failed?.step, 'toolchain', JSON.stringify(out.failed));
   assert.match(out.failed.detail, /leanchecker is not the file recorded \(its content changed\)/);
   assert.equal(fs.existsSync(path.join(r.work, 'trusted', 'built.txt')), false, 'no build ran');
+});
+
+// A fake elan home for rule `r`: the pinned toolchain's own lake (it writes built.txt), a leanchecker that rejects, and
+// `files` (relative to the home), every folder recorded as the gate trusts it. Returns the config and the toolchain's bin.
+function fakeElan(t, r, files) {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'fake-elan-'));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const bin = leanToolchainBin(home, PIN);
+  const all = { ...files, [path.relative(home, path.join(bin, 'lake'))]: '#!/bin/sh\necho "built" > built.txt\n', [path.relative(home, path.join(bin, 'leanchecker'))]: '#!/bin/sh\nexit 1\n' };
+  for (const [file, text] of Object.entries(all)) {
+    fs.mkdirSync(path.dirname(path.join(home, file)), { recursive: true });
+    fs.writeFileSync(path.join(home, file), text, { mode: 0o755 });
+  }
+  const config = { ...r.config, rules: { toolchains: { lean: home } } };
+  for (const d of trustedDirs(config, { kernel: 'lean', pin: PIN.trim() })) recordContent(d.dir, { pin: d.pin });
+  return { config, bin };
+}
+
+// The eShop dogfood of v0.2.103: CI installs elan with `--default-toolchain none`, which writes no settings file, and
+// elan's lake proxy then tries to write one into the home the sandbox shows read-only, so every build failed. The builds
+// run the pinned toolchain's own lake, never the proxy.
+test('the Lean builds run the pinned toolchain\'s own lake, never elan\'s proxy (which writes its settings file)', async (t) => {
+  const r = rule(t);
+  const { config } = fakeElan(t, r, { [path.join('bin', 'lake')]: '#!/bin/sh\necho "error: could not write settings file: Read-only file system" >&2\nexit 1\n' });
+  const out = await checkLean(config, { formal: r.formal, locked: { hash: r.hash }, work: r.work });
+  assert.notEqual(out.failed?.step, 'trusted build', JSON.stringify(out.failed));
+  assert.equal(fs.readFileSync(path.join(r.work, 'trusted', 'built.txt'), 'utf8'), 'built\n');
 });

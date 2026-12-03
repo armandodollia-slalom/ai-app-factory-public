@@ -103,6 +103,14 @@ export function linkedFiles(config, files) {
 }
 const GITLINK = '160000';
 
+// What in the app fails every rule the gate checks, whatever the rule's pack or kernel: a symbolic link or submodule
+// (linkedFiles), then a git attribute that changes what ships (attributedFiles). [{ step, detail }], in the gate's order.
+// `factory doctor` says it while the rules are on, before a rule exists to fail (the eShop dogfood of v0.2.103: the
+// stock `* text=auto` failed the first rule's own review PR, after turning the rules on and discovery had passed).
+export function appWideProblems(config, files) {
+  return [['links', linkedFiles(config, files)], ['attributes', attributedFiles(config, files)]].filter(([, detail]) => detail).map(([step, detail]) => ({ step, detail }));
+}
+
 // Why a file of the app ships as other bytes than the gate reads, or null (council round 11, C11-1: `export-subst`
 // expanded `$Format:%n$` into a line of code in `git archive`'s copy of a file the gate proved, where it was a comment).
 // While a rule exists no file has an attribute that changes its content on checkout or in an archive, as `git

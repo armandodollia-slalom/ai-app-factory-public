@@ -16,7 +16,7 @@ import { packById, repoFiles } from '../../factory/lib/detect.mjs';
 import { setting } from '../../pipeline/lib/settings.mjs';
 import { APPROVALS_FILE, READ, newerVersion } from './approval.mjs';
 import { checkoutPath, writeJson } from '../../pipeline/lib/util.mjs';
-import { attributedFiles, compiledFiles, foreignAreaFiles, kernelPackProblem, linkedFiles, rulePack, uncheckedLanguageFiles } from './approach.mjs';
+import { appWideProblems, compiledFiles, foreignAreaFiles, kernelPackProblem, rulePack, uncheckedLanguageFiles } from './approach.mjs';
 import { diffWords, differentialTest, readBoundary } from './diff.mjs';
 import { RULES_STAGE, UNPROVED } from './enabled.mjs';
 import { KERNELS, kernelOf, readNative, readState } from './kernels.mjs';
@@ -154,10 +154,8 @@ function unchecked(config, rule) {
   // A pack that evaluates its build judges these per project, in its surface check (projects.mjs unreadProblems).
   const unread = !packById(config.installRoot, pack)?.rules?.surface?.evaluate && uncheckedLanguageFiles(config, pack, files);
   if (unread) return failedRule(rule, 'languages', unread);
-  const links = linkedFiles(config, files);
-  if (links) return failedRule(rule, 'links', links);
-  const attributes = attributedFiles(config, files);
-  if (attributes) return failedRule(rule, 'attributes', attributes);
+  const [appWide] = appWideProblems(config, files);
+  if (appWide) return failedRule(rule, appWide.step, appWide.detail);
   if (!KERNELS[tool].native) return null;
   const compiled = compiledFiles(config, files);
   if (compiled) return failedRule(rule, 'compiled', compiled);

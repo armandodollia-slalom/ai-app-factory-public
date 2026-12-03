@@ -13,7 +13,8 @@ import { councilDoctorRows } from '../pipeline/lib/council.mjs';
 import { familyOf, poolOf } from '../pipeline/lib/pool.mjs';
 import { intercomDoctor } from '../pipeline/lib/intercom-server.mjs';
 import { workflowProblems } from './lib/workflow-safety.mjs';
-import { detect, draftProject, loadPacks } from './lib/detect.mjs';
+import { detect, draftProject, loadPacks, repoFiles } from './lib/detect.mjs';
+import { appWideProblems } from '../rules/lib/approach.mjs';
 import { draftConfig, scaffold, unfilledPlaceholders } from './lib/init.mjs';
 import { policyPython, setupPythonVenv } from '../pipeline/lib/python.mjs';
 import { autoMergeSetting, checkoutHost, reviewEnforcement, ruleGateTrigger, unprovidedRequired, unprovidedText } from './lib/code-host.mjs';
@@ -230,6 +231,15 @@ async function doctor(root, { load = (kind) => loadAdapter(kind, INSTALL_ROOT) }
     const tracked = lintable({ featureVerification: { precheck: lint } }, spawnSync('git', ['ls-files'], { cwd: root, encoding: 'utf8', timeout: 60_000 }).stdout.split('\n').filter(Boolean));
     const missing = [...mapped].filter((ext) => !(lint.lint ?? {})[ext] && tracked.some((f) => f.endsWith(ext))).sort();
     rows.push(['linters cover every language the packs can lint', missing.length === 0, missing.length ? `${missing.join(', ')} file(s) are tracked but precheck.lint has no linter for them: add the pack's mapping (onboard-codebase skill)` : `precheck.lint: ${Object.keys(lint.lint ?? {}).sort().join(', ') || 'none'}`]);
+  }
+  // While the proven rules are on: what in the app would fail every rule the gate checks (approach.mjs appWideProblems).
+  if (config?.rules?.enabled === true) {
+    try {
+      const problems = appWideProblems(loadConfig('rules', root), repoFiles(root));
+      rows.push(['proven rules: nothing in the app fails every rule', problems.length === 0, problems.length ? `every rule fails the gate until this is fixed: ${problems.map((p) => `${p.step}: ${p.detail}`).join('; ')}` : 'no symbolic link, submodule or git attribute that changes what ships']);
+    } catch (error) {
+      rows.push(['proven rules: nothing in the app fails every rule', false, error.message]);
+    }
   }
   // The language packs' own rows (packs/<id>/doctor.mjs exports checks(root)).
   for (const id of config?.project?.languages ?? []) {

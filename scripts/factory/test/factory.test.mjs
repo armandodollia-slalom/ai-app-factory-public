@@ -522,6 +522,20 @@ test("doctor: a language the packs can lint but precheck.lint leaves out is MISS
   assert.match(factory(root, ['doctor']).stdout, /MISSING +linters cover every language the packs can lint +\(\.js file\(s\) are tracked/);
 });
 
+// The eShop dogfood of v0.2.103: the stock .NET `* text=auto` fails every proven rule at the gate's attributes step, and
+// nothing said so until the first rule's own review PR failed. Doctor says it as soon as the rules are on.
+test('doctor: with the proven rules on, a git attribute that changes what ships is MISSING, naming the fix', () => {
+  const root = repo({ ...DOTNET_E2E, '.gitattributes': '* text=auto\n' });
+  spawnSync('git', ['add', '-A'], { cwd: root });
+  assert.equal(factory(root, ['init', '--tools', 'claude']).status, 0);
+  assert.doesNotMatch(factory(root, ['doctor']).stdout, /proven rules: nothing in the app fails every rule/, 'rules off: no row');
+  const config = JSON.parse(read(root, '.factory/config.json'));
+  fs.writeFileSync(path.join(root, '.factory/config.json'), JSON.stringify({ ...config, rules: { ...config.rules, enabled: true } }));
+  assert.match(factory(root, ['doctor']).stdout, /MISSING +proven rules: nothing in the app fails every rule +\(every rule fails the gate until this is fixed: attributes: .*text without eol=lf/);
+  fs.writeFileSync(path.join(root, '.gitattributes'), '* text=auto eol=lf\n');
+  assert.match(factory(root, ['doctor']).stdout, /ok +proven rules: nothing in the app fails every rule/);
+});
+
 test('doctor reads classic branch protection as well as rulesets', async () => {
   const { reviewEnforcement } = await import('../lib/github.mjs');
   const branch = { status: 0, stdout: 'main\n', stderr: '' };
