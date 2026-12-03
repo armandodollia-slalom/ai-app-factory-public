@@ -724,6 +724,25 @@ test('N4: under the gate the C# server must be the dotnet pack\'s pinned version
 
 // N4, the real server: a change whose tool manifest names another version of the server fails the gate at its prepare
 // step, before any server runs; the base's own version passes it (T5 above).
+// The prepare step restores the server alone: a tool manifest that names another tool after the server (eShop's
+// dotnet-ef, which the doctor asks for) fails `dotnet tool restore` with an empty tool resolver cache, as on every CI
+// runner and in the gate's own CLI home, so the surface check failed closed on every rule of such a repository.
+test('the prepare step restores the C# server alone: another tool after it in the manifest does not fail it (fresh CLI home)', { skip: SKIP || (fs.existsSync(path.join(os.homedir(), '.nuget/packages/dotnet-ef/10.0.12')) ? false : 'needs dotnet-ef 10.0.12 in the NuGet cache'), timeout: 900_000 }, async (t) => {
+  const r = tempRepo(t, { rules: { enabled: true } });
+  writeDotnetProject(r);
+  const manifest = JSON.parse(r.read('.config/dotnet-tools.json'));
+  manifest.tools['dotnet-ef'] = { version: '10.0.12', commands: ['dotnet-ef'], rollForward: false };
+  r.write('.config/dotnet-tools.json', JSON.stringify(manifest, null, 2));
+  r.commit('shop');
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'cli-home-'));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const env = { ...process.env, DOTNET_CLI_HOME: home, NUGET_PACKAGES: path.join(os.homedir(), '.nuget/packages'), DOTNET_NOLOGO: '1', FACTORY_LSP_PIN: ROSLYN };
+  const prepare = spawnSync(process.execPath, [path.join(ROOT, 'packs/dotnet/lsp/prepare.mjs')], { cwd: r.dir, encoding: 'utf8', env });
+  assert.equal(prepare.status, 0, `${prepare.stdout}\n${prepare.stderr}`);
+  const run = spawnSync('dotnet', ['tool', 'run', 'roslyn-language-server', '--version'], { cwd: r.dir, encoding: 'utf8', env });
+  assert.doesNotMatch(`${run.stdout}${run.stderr}`, /dotnet tool restore|could not be found|Cannot find/i, 'the server restored from its own manifest runs from the repository\'s');
+});
+
 test('N4: a change that names another Roslyn version in its tool manifest fails the gate closed (real prepare step)', { skip: SKIP, timeout: 900_000 }, async (t) => {
   const r = repo(t);
   writeRuleFile(r, 'RULE-1', { area: ['src/Order.cs'], formal: { tool: 'lean', spec: 'Rule/Spec.lean' } });

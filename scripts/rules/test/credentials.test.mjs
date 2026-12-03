@@ -60,6 +60,22 @@ test('R7-CC-1: the gate refuses to start holding AZURE_DEVOPS_PAT or a token the
   assert.match(clean.stdout, /rules\.enabled is false/);
 });
 
+// The eShop dogfood of v0.2.103: an agent's shell passes git configuration in its environment (GIT_CONFIG_COUNT and
+// pairs). GIT_CONFIG_KEY_<n> reads like a credential, and dropping the keys alone left the count, so every git command of
+// the gate failed ("missing config key") and the pre-PR CI parity run's rule gate with it. The whole set goes.
+test('`rules credentials` drops git\'s environment configuration as one set, so git still runs without it', (t) => {
+  const r = tempRepo(t);
+  r.commit('init');
+  const vars = { GIT_CONFIG_COUNT: '2', GIT_CONFIG_KEY_0: 'core.fsmonitor', GIT_CONFIG_VALUE_0: 'false', GIT_CONFIG_KEY_1: 'http.extraheader', GIT_CONFIG_VALUE_1: 'AUTHORIZATION: basic czNjcjN0' };
+  const dropped = cli(r.dir, ['credentials'], vars).stdout.trim().split(/\s+/).filter((w) => w !== '-u').sort();
+  assert.deepEqual(dropped, Object.keys(vars).sort());
+  assert.deepEqual(withoutCredentials({ ...vars, PATH: '/bin' }), { PATH: '/bin' });
+  const outside = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('GIT_CONFIG')));
+  const env = Object.fromEntries(Object.entries({ ...outside, ...vars }).filter(([k]) => !dropped.includes(k)));
+  const git = spawnSync('git', ['rev-parse', '--show-toplevel'], { cwd: r.dir, env, encoding: 'utf8' });
+  assert.equal(git.status, 0, git.stderr);
+});
+
 // FU-R8-2 (council round 8): in CI the checkout's config is the change's. A change that drops the tracker's `${NAME}`
 // from its own config still leaves that name a credential: `rules credentials` and the gate read the base branch's too.
 test('FU-R8-2: a secret the base branch\'s config names stays a credential when the change\'s config drops it', (t) => {

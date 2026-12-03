@@ -131,7 +131,7 @@ factory lsp check [--root <checkout>] [--only <id>,<id>] [--wait <seconds>]   # 
 
 | Pack | Server (`id`) | Leased | Verified by running it through the factory |
 | :- | :- | :- | :- |
-| `packs/dotnet/lsp.json` | Roslyn `roslyn-language-server` (`csharp`), with `packs/dotnet/lsp/`: `roslyn-proxy.mjs` (opens the solution, reports load state), `prepare.mjs` (`dotnet tool restore`, `dotnet restore` when needed), `scope.mjs` (solution filter) | yes | yes (macOS) |
+| `packs/dotnet/lsp.json` | Roslyn `roslyn-language-server` (`csharp`), with `packs/dotnet/lsp/`: `roslyn-proxy.mjs` (opens the solution, reports load state), `prepare.mjs` (`dotnet tool restore` of the server alone, from a manifest of its own at the version the repository's manifest names, since the .NET SDK fails a fresh restore of a manifest naming another tool after it; `dotnet restore` when needed), `scope.mjs` (solution filter) | yes | yes (macOS) |
 | `packs/typescript/lsp.json` | `typescript-language-server` (`typescript`); optional `css`, `html` | no | yes (macOS) |
 | `packs/python/lsp.json` | `pyright-langserver` (`python`); optional basedpyright | no | pyright yes (macOS); basedpyright no |
 | `packs/go/lsp.json` | `gopls` (`go`) | no | yes (macOS) |

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // `prepare` command of the dotnet pack's `csharp` server: runs in the checkout before Roslyn starts.
-//  1. `dotnet tool restore`: the Roslyn language server is a .NET local tool pinned in the app repo's
-//     dotnet-tools.json (.config/ or the root: `dotnet new tool-manifest` writes the root one since .NET 10). A no-op once the package is in the NuGet cache, which every checkout shares.
+//  1. `dotnet tool restore` of the server alone (restoreTools): the Roslyn language server is a .NET local tool pinned in
+//     the app repo's dotnet-tools.json (.config/ or the root: `dotnet new tool-manifest` writes the root one since .NET 10). A no-op once the package is in the NuGet cache, which every checkout shares.
 //  2. `dotnet restore <target>` when a project of the target has no NuGet restore output yet: Roslyn reports
 //     bogus "type not found" errors for unrestored projects. The target is $ROSLYN_RESTORE_SOLUTION (set by
 //     scope.mjs), else $ROSLYN_SOLUTION, else the only solution in the working directory.
@@ -20,7 +20,7 @@ import process from 'node:process';
 import { findSolution } from './scope.mjs';
 import { solutionProjects } from './slnf.mjs';
 import { isMain } from '../../../scripts/pipeline/lib/util.mjs';
-import { TOOL_MANIFESTS, toolVersions } from '../tool-manifest.mjs';
+import { toolVersions } from '../tool-manifest.mjs';
 import { fileURLToPath } from 'node:url';
 
 // The factory's own NuGet config (nuget.org only), for the gate's tool restore.
@@ -70,12 +70,23 @@ function gateProblem(pin) {
   return null;
 }
 
-// The tool manifest's restore: under the gate it only resolves the pinned package (nuget.org only, never the change's
-// NuGet config), downloading nothing; elsewhere the repository's manifest is restored as it is. 1 when it failed.
+// The language server's restore, from a manifest of its own naming only roslyn-language-server at the version the
+// checkout's manifest names (the pinned one under the gate): under the gate it only resolves the pinned package
+// (nuget.org only, never the change's NuGet config), downloading nothing. The checkout's manifest is not restored as it
+// is: with an empty tool resolver cache (the gate's own CLI home, every CI runner) the .NET SDK fails a manifest naming
+// another tool after the server ("The command "dotnet-ef" ... is not contained in the package with Package Id
+// dotnet-ef. The commands contained in the package are roslyn-language-server"), and the server needs none of the
+// others. `dotnet tool run` finds the server restored from any manifest at that version. 1 when it failed.
 function restoreTools(pin) {
-  if (!TOOL_MANIFESTS.some((m) => fs.existsSync(path.join(worktree, m)))) return 0;
-  if (dotnet(['tool', 'restore', ...(pin ? ['--configfile', NUGET_ORG] : [])]) === 0) return 0;
-  console.error('prepare: dotnet tool restore failed');
+  const version = pin ?? toolVersions(worktree, 'roslyn-language-server')[0]?.version;
+  if (!version) return 0;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-lsp-tool-'));
+  const manifest = path.join(dir, 'dotnet-tools.json');
+  fs.writeFileSync(manifest, JSON.stringify({ version: 1, isRoot: true, tools: { 'roslyn-language-server': { version, commands: ['roslyn-language-server'], rollForward: false } } }));
+  const status = dotnet(['tool', 'restore', '--tool-manifest', manifest, ...(pin ? ['--configfile', NUGET_ORG] : [])]);
+  fs.rmSync(dir, { recursive: true, force: true });
+  if (status === 0) return 0;
+  console.error('prepare: dotnet tool restore of roslyn-language-server failed');
   return 1;
 }
 
