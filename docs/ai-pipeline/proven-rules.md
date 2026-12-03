@@ -690,11 +690,13 @@ Round 6 leans on what each language enforces, not on lists of bad names (the own
   the app's files alone).
 - *Every language a pack lists has a check.* The java pack lists Kotlin, Scala and Groovy and the dotnet pack F#, VB,
   Razor and cshtml, which no check of theirs reads: a rule on the java pack fails at the `languages` step while the app
-  holds such a file. The dotnet pack evaluates its build, so it scopes this as it scopes its build rules (round 14,
-  C14-MAUI): its surface check fails such a file when one of the rule's projects, or a project they reference, builds
-  it in (as any item: `Compile`, `Content`, `None`, `AdditionalFiles`, `EmbeddedResource`, `RazorComponent`,
-  `RazorGenerate`) or holds it in its folder; without the rule's files, every project counts. eShop's web front ends
-  are Razor and reach no rule on its `Order`, so they no longer fail it (the dogfood of v0.2.103). A model rule whose
+  holds such a file. The dotnet pack evaluates its build, so it scopes this by the project graph (round 14,
+  C14-MAUI): its surface check fails such a file when a project that compiles one of the rule's files, one that
+  references such a project, or one such a project references, through any number of references, builds it in (as any
+  item: `Compile`, `Content`, `None`, `AdditionalFiles`, `EmbeddedResource`, `RazorComponent`, `RazorGenerate`) or
+  holds it in its folder; without the rule's files, every project counts. eShop's web front ends are Razor and reach
+  no rule on its `Order`, so they no longer fail it (the dogfood of v0.2.103), and neither do Identity.API's views,
+  which only a test project of Ordering's references beside Ordering.API (the dogfood of v0.2.109). A model rule whose
   adapter is still to come runs no surface check, so nothing reads this then; it claims nothing of the app's code
   yet, and any change to its area fails until the adapter is approved.
 - *No test root: test code is checked like shipped code.* No pack exempts a test folder (round 10, R10-CC-3, C10-1

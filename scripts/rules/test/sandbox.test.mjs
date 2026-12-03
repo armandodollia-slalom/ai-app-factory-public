@@ -387,6 +387,28 @@ test('SOL-64b, T16-A: the restore\'s folder reaches the restore as its target an
   assert.deepEqual([adapter.NUGET_FALLBACK_PACKAGES, adapter.FACTORY_RESTORE_PACKAGES], [undefined, undefined], 'the adapter build');
 });
 
+// Dogfood of v0.2.109 on eShop: the surface check's restore of several projects (eShop's scope.slnf) started MSBuild
+// worker nodes, whose pipes at /tmp/MSBuild<pid> the macOS sandbox refuses; every node died, and the restore waited for
+// them and failed with no output. The gate's restore runs in MSBuild's own process, so it restores them in the step.
+const DOTNET = spawnSync('dotnet', ['--version'], { encoding: 'utf8' }).status === 0;
+test('the surface check\'s restore of several projects restores them in its sandbox step', { skip: SKIP || (!DOTNET && 'needs the .NET SDK'), timeout: 300_000 }, (t) => {
+  const r = tempRepo(t, { rules: { enabled: true } });
+  const dotnet = loadPacks(ROOT).find((p) => p.id === 'dotnet');
+  const names = ['Ordering', 'Basket', 'Catalog', 'Shared'];
+  for (const n of names) r.write(`src/${n}/${n}.csproj`, `<Project Sdk="Microsoft.NET.Sdk">\n  <PropertyGroup>\n    <TargetFramework>net10.0</TargetFramework>\n  </PropertyGroup>\n${n === 'Shared' ? '' : '  <ItemGroup>\n    <ProjectReference Include="../Shared/Shared.csproj" />\n  </ItemGroup>\n'}</Project>\n`);
+  r.write('Shop.slnx', `<Solution>\n${names.map((n) => `  <Project Path="src/${n}/${n}.csproj" />\n`).join('')}</Solution>\n`);
+  r.commit();
+  const shared = fs.mkdtempSync(path.join(os.tmpdir(), 'surface-steps-'));
+  t.after(() => fs.rmSync(shared, { recursive: true, force: true }));
+  const list = path.join(shared, 'msbuild-files.txt');
+  fs.writeFileSync(list, names.map((n) => `src/${n}/${n}.csproj`).join('\n'));
+  const box = serverSandbox(r.config(), dotnet, { env: {} }, { dir: shared, tooling: null });
+  const step = box(process.execPath, [path.join(ROOT, 'packs/dotnet/lsp/prepare.mjs')], { step: 'prepare', env: { ROSLYN_RESTORE_SOLUTION: path.join(r.dir, 'Shop.slnx'), FACTORY_MSBUILD_FILES: list } });
+  const run = spawnSync(step.cmd, step.args, { cwd: r.dir, env: step.env, encoding: 'utf8', timeout: 180_000 });
+  assert.equal(run.status, 0, `${run.signal ?? ''}${run.stdout}${run.stderr}`);
+  assert.match(run.stdout, /Restored .*Ordering\.csproj/, run.stdout);
+});
+
 // CC-36 (council round 5): the dotnet pack's package cache is resolved once. A runner that sets NUGET_PACKAGES runs the
 // language server from there, so the gate verifies the server there too; without it, both use ~/.nuget/packages.
 test('CC-36: the server the gate verifies and the one the step runs come from the same NuGet folder, NUGET_PACKAGES first', (t) => {

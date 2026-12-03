@@ -347,6 +347,22 @@ test('SOL-64 (real Roslyn): a project outside the rule\'s that cannot be restore
   assert.deepEqual(problems.split('\n').filter(Boolean).map((p) => p.replace(/: .*/, '')), ['cannot follow a write the language server cannot place on line 5 of tools/Catalog/CatalogApi.cs'], 'only the untyped write (dynamic) of the unloaded project');
 });
 
+// Dogfood of v0.2.109 on eShop: Roslyn gives its design-time builds half the processors as MSBuild nodes, and on macOS
+// the sandbox refuses a node's pipe at /tmp/MSBuild<pid>, so with the rule's project and its referrers to load (eShop's
+// 10) every node died and the server never loaded them. The server step runs as on one processor: one node, in process.
+test('the real Roslyn server loads the rule\'s project and several referrers in its sandbox step', { skip: SKIP, timeout: 900_000 }, async (t) => {
+  const r = repo(t);
+  const referrers = ['Ordering.Api', 'Ordering.Worker', 'Ordering.Tests', 'Ordering.Tools', 'Ordering.Web', 'Ordering.Jobs'];
+  for (const n of referrers) {
+    r.write(`refs/${n}/${n}.csproj`, `<Project Sdk="Microsoft.NET.Sdk">\n  <PropertyGroup>\n    <TargetFramework>net10.0</TargetFramework>\n  </PropertyGroup>\n  <ItemGroup>\n    <ProjectReference Include="../../app/Shop.csproj" />\n  </ItemGroup>\n</Project>\n`);
+    r.write(`refs/${n}/Use.cs`, `namespace ${n};\n\npublic static class Use\n{\n    public static void Run() { }\n}\n`);
+  }
+  r.write('Shop.slnx', `<Solution>\n  <Project Path="app/Shop.csproj" />\n${referrers.map((n) => `  <Project Path="refs/${n}/${n}.csproj" />\n`).join('')}</Solution>\n`);
+  r.commit('referrers');
+  const problems = await surfaceProblems(r.config(), 'dotnet', path.join(r.dir, ADAPTER), { area: ['src/Order.cs'], timeoutMs: 600_000 });
+  assert.deepEqual(problems, [], problems.join('\n'));
+});
+
 // SOL-48, C12-4 (council round 12) on the real Roslyn server: an entry point's parameter of a type that is no plain value
 // (an object another file keeps and sets) fails; one of an enum or a primitive type passes.
 test('SOL-48, C12-4 (real Roslyn): an entry point takes plain values only', { skip: SKIP, timeout: 900_000 }, async (t) => {

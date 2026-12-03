@@ -112,7 +112,7 @@
       "\\bUnsafe\\s*\\.\\s*As\\b"
     ],
     "sandbox": {
-      "$comment": "The restore (the prepare step) reaches NuGet and writes only the package cache (`restored`), the tool resolver's cache and the restore's outputs; the server then runs offline, writing only its build outputs and reading the rest (surface.mjs stepSandbox). The restore fetches into the `restored` folder (`env`: FACTORY_RESTORE_PACKAGES) what the user's cache lacks, and every MSBuild SDK a project of the solution names from NuGet (Aspire.AppHost.Sdk, MSTest.Sdk: prepare.mjs fetchSdks, council round 16, SOL-65), so the evaluation and the server read that folder as their fallback (`env`: NUGET_FALLBACK_PACKAGES, which NuGet's SDK resolver reads; council round 15, SOL-64b, a fresh runner). `{restored}` is filled with the rest of the gate's placeholders (sandbox.mjs stepVars).",
+      "$comment": "The restore (the prepare step) reaches NuGet and writes only the package cache (`restored`), the tool resolver's cache and the restore's outputs; the server then runs offline, writing only its build outputs and reading the rest (surface.mjs stepSandbox). The restore fetches into the `restored` folder (`env`: FACTORY_RESTORE_PACKAGES) what the user's cache lacks, and every MSBuild SDK a project of the solution names from NuGet (Aspire.AppHost.Sdk, MSTest.Sdk: prepare.mjs fetchSdks, council round 16, SOL-65), so the evaluation and the server read that folder as their fallback (`env`: NUGET_FALLBACK_PACKAGES, which NuGet's SDK resolver reads; council round 15, SOL-64b, a fresh runner). `{restored}` is filled with the rest of the gate's placeholders (sandbox.mjs stepVars). The server runs as on one processor (`env`: DOTNET_PROCESSOR_COUNT): Roslyn gives its design-time builds half the processors as MSBuild nodes, and a node listens on a pipe at /tmp/MSBuild<pid>, which the macOS sandbox lets no step make (a socket there could be another build's, outside the sandbox), so each node died and the project never loaded (dogfood of v0.2.109, eShop); with one node MSBuild builds in its own process.",
       "network": [
         "prepare"
       ],
@@ -137,7 +137,8 @@
           "NUGET_FALLBACK_PACKAGES": "{restored}"
         },
         "server": {
-          "NUGET_FALLBACK_PACKAGES": "{restored}"
+          "NUGET_FALLBACK_PACKAGES": "{restored}",
+          "DOTNET_PROCESSOR_COUNT": "1"
         }
       }
     },

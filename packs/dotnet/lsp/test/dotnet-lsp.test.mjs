@@ -189,7 +189,7 @@ describe('SOL-65: the MSBuild SDKs the app\'s MSBuild files name from NuGet', ()
       const gate = run({ FACTORY_RESTORE_PACKAGES: into, FACTORY_MSBUILD_FILES: list });
       assert.equal(gate.status, 0, gate.stderr);
       const asked = fs.readFileSync(log, 'utf8');
-      assert.match(asked, new RegExp(`^restore \\S+/sdks\\.csproj --configfile ${root}/NuGet\\.Config -p:NuGetAudit=false$`, 'm'), asked);
+      assert.match(asked, new RegExp(`^restore \\S+/sdks\\.csproj --configfile ${root}/NuGet\\.Config -p:NuGetAudit=false -m:1$`, 'm'), asked);
       const fetched = [...asked.matchAll(/<PackageDownload Include="([^"]+)" Version="\[([^\]]+)\]" \/>/g)].map((m) => `${m[1]}/${m[2]}`);
       assert.deepEqual(fetched, ['Aspire.AppHost.Sdk/13.6.0', 'Custom.Props.Sdk/0.1.0', 'Microsoft.Build.CentralPackageVersions/2.1.3', 'Microsoft.Build.NoTargets/3.7.56'], 'MSTest.Sdk is in the user\'s cache, Traversal in the restore\'s folder');
       fs.rmSync(log);
@@ -197,7 +197,7 @@ describe('SOL-65: the MSBuild SDKs the app\'s MSBuild files name from NuGet', ()
       const unrestored = run({ FACTORY_RESTORE_PACKAGES: into, FACTORY_MSBUILD_FILES: list });
       fs.writeFileSync(path.join(root, 'src/Web/obj/project.assets.json'), '{}');
       assert.equal(unrestored.status, 0, unrestored.stderr);
-      assert.match(fs.readFileSync(log, 'utf8'), new RegExp(`^restore ${root}/Shop\\.slnx -p:NuGetAudit=false$`, 'm'), 'the solution\'s restore under the gate audits nothing either');
+      assert.match(fs.readFileSync(log, 'utf8'), new RegExp(`^restore ${root}/Shop\\.slnx -p:NuGetAudit=false -m:1$`, 'm'), 'the solution\'s restore under the gate audits nothing either');
       fs.rmSync(log);
       const outside = run({});
       assert.equal(outside.status, 0, outside.stderr);

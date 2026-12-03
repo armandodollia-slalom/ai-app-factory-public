@@ -109,7 +109,10 @@ function restoreSolution() {
 // Under the gate a restore audits no package (NuGetAudit off): the audit fetches nuget.org's vulnerability data, and a
 // fetch that fails is NU1900, an error where warnings are errors (eShop's TreatWarningsAsErrors), which fails the rule
 // gate for a reason that is not the rule's. The gate checks rules; advisories are the app's own build's business.
-const restoreArgs = (args) => (process.env.FACTORY_RESTORE_PACKAGES ? [...args, '-p:NuGetAudit=false'] : args);
+// And it runs in MSBuild's own process (-m:1): a restore of several projects starts worker nodes, each listening on a
+// pipe at /tmp/MSBuild<pid>, which the macOS sandbox lets no step make (a socket outside its folder could be another
+// build's), so each node died and the restore waited for them until it failed with no output (dogfood of v0.2.109).
+const restoreArgs = (args) => (process.env.FACTORY_RESTORE_PACKAGES ? [...args, '-p:NuGetAudit=false', '-m:1'] : args);
 
 // The restore's environment: under the gate the change's packages go to the step's own folder, the user's cache read
 // as a fallback; elsewhere the user's cache.

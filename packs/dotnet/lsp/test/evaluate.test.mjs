@@ -229,15 +229,19 @@ test('SOL-26, C14-MAUI: Razor fails a dotnet rule only where the rule\'s project
   const project = (rel, compile, references = [], items = []) => ({ project: at(rel), configuration: 'Release', targetFramework: null, compile: compile.map(at), items: items.map(at), analyzers: [], references: references.map((r) => ({ path: at(r), outputItemType: '' })), files: [] });
   const evaluation = {
     solution: at('Shop.slnx'),
-    solutionProjects: ['src/Domain/Domain.csproj', 'src/Common/Common.csproj', 'src/WebApp/WebApp.csproj', 'src/Api/Api.csproj'].map(at),
+    solutionProjects: ['src/Domain/Domain.csproj', 'src/Common/Common.csproj', 'src/WebApp/WebApp.csproj', 'src/Api/Api.csproj', 'src/Identity/Identity.csproj', 'tests/Api.Tests/Api.Tests.csproj'].map(at),
     tracked: [],
-    evaluations: [project('src/Domain/Domain.csproj', ['src/Domain/Order.cs'], ['src/Common/Common.csproj']), project('src/Common/Common.csproj', ['src/Common/C.cs'], [], ['shared/Mail.cshtml']), project('src/Api/Api.csproj', ['src/Api/A.cs'], ['src/Domain/Domain.csproj']), project('src/WebApp/WebApp.csproj', ['src/WebApp/W.cs'], [], ['src/WebApp/Pages/Index.razor'])],
+    evaluations: [project('src/Domain/Domain.csproj', ['src/Domain/Order.cs'], ['src/Common/Common.csproj']), project('src/Common/Common.csproj', ['src/Common/C.cs'], [], ['shared/Mail.cshtml']), project('src/Api/Api.csproj', ['src/Api/A.cs'], ['src/Domain/Domain.csproj']), project('src/WebApp/WebApp.csproj', ['src/WebApp/W.cs'], [], ['src/WebApp/Pages/Index.razor']), project('src/Identity/Identity.csproj', ['src/Identity/I.cs'], [], ['src/Identity/Views/Login.cshtml']), project('tests/Api.Tests/Api.Tests.csproj', ['tests/Api.Tests/T.cs'], ['src/Api/Api.csproj', 'src/Identity/Identity.csproj'])],
   };
-  const checked = ['src/Domain/Order.cs', 'src/Common/C.cs', 'src/Api/A.cs', 'src/WebApp/W.cs'];
+  const checked = ['src/Domain/Order.cs', 'src/Common/C.cs', 'src/Api/A.cs', 'src/WebApp/W.cs', 'src/Identity/I.cs', 'tests/Api.Tests/T.cs'];
   const named = (unread, rule = ['src/Domain/Order.cs']) => compileSetProblems(root, evaluation, checked, rule, null, unread).filter((p) => p.includes('no check reads')).map((p) => p.split(' ')[0]).sort();
   assert.deepEqual(named(['src/WebApp/Pages/Index.razor', 'docs/Sample.razor']), [], 'a front end the rule\'s code never reaches, and a file no project holds');
   assert.deepEqual(named(['src/Api/Views/Home.cshtml', 'src/Domain/Legacy.vb', 'src/Common/Rules.fs', 'shared/Mail.cshtml']), ['shared/Mail.cshtml', 'src/Api/Views/Home.cshtml', 'src/Common/Rules.fs', 'src/Domain/Legacy.vb'], 'a project referencing the rule\'s, the rule\'s own, one it references, and a file one of them lists');
   assert.deepEqual(named(['src/WebApp/Pages/Index.razor'], null), ['src/WebApp/Pages/Index.razor'], 'without the rule\'s files every project is the rule\'s');
+  // Dogfood of v0.2.109 on eShop: Ordering.FunctionalTests references Ordering.API and Identity.API, and Identity.API's
+  // views failed RULE-1 though Identity.API can name none of the rule's code.
+  assert.deepEqual(named(['src/Identity/Views/Login.cshtml', 'tests/Api.Tests/Page.cshtml']), ['tests/Api.Tests/Page.cshtml'], 'a project only a referrer references passes; the referrer\'s own view fails');
+  assert.deepEqual(named(['src/Identity/Views/Login.cshtml'], null), ['src/Identity/Views/Login.cshtml'], 'without the rule\'s files it fails too');
 });
 
 // C14-MAUI on eShop's own project layout (fixtures/eshop-layout.json: its 40 MSBuild files, solution, global.json and
@@ -257,7 +261,7 @@ test('C14-MAUI: eShop\'s project layout, evaluated by dotnet msbuild, passes the
   for (const rel of sources) write(rel, 'namespace Layout;\n\ninternal static class Placeholder\n{\n}\n');
   const ORDER = 'src/Ordering.Domain/AggregatesModel/OrderAggregate/Order.cs';
   write(ORDER, 'namespace Layout;\n\npublic class Order\n{\n}\n');
-  const RAZOR = ['src/WebApp/Components/Pages/Home.razor', 'src/WebAppComponents/Catalog/CatalogListItem.razor', 'src/HybridApp/Components/Routes.razor'];
+  const RAZOR = ['src/WebApp/Components/Pages/Home.razor', 'src/WebAppComponents/Catalog/CatalogListItem.razor', 'src/HybridApp/Components/Routes.razor', 'src/Identity.API/Views/Account/Login.cshtml'];
   for (const rel of RAZOR) write(rel, '<p>layout</p>\n');
   const spec = JSON.parse(fs.readFileSync(path.resolve(path.dirname(SCRIPT), '../rules.json'), 'utf8')).surface.evaluate;
   const out = path.join(root, 'evaluation.json');

@@ -53,9 +53,10 @@ export function compileSetProblems(root, evaluation, checked, ruleFiles = null, 
   const ctx = { rel, inRepo: (abs) => isInside(abs, root), said: (e) => `${rel(e.project)} (${e.configuration}${e.targetFramework ? `, ${e.targetFramework}` : ''})`, wanted: new Set(checked), inSolution: new Set(evaluation.solutionProjects), compiledBy: new Map() };
   ctx.tracked = new Set((evaluation.tracked ?? []).map((f) => f.file));
   const evaluations = evaluation.evaluations ?? [];
-  const rules = rulesProjects(evaluations, ruleFiles && new Set(ruleFiles), rel);
+  const owned = ruleFiles && new Set(ruleFiles);
+  const rules = rulesProjects(evaluations, owned, rel);
   const judged = judgedFiles(evaluations, rules);
-  const problems = [...(evaluation.tracked ?? []).filter((f) => judged(f.file)).flatMap((f) => fileProblems(rel(f.file), f, 'an MSBuild file of the app')), ...evaluations.flatMap((e) => (e.error ? [`${rel(e.project)}: ${e.error}; what it compiles cannot be read (failing closed)`] : [...compiledProblems(ctx, e), ...(rules(e.project) ? buildTimeProblems(ctx, e) : [])])), ...unloaded(ctx, evaluations, rules, loaded), ...unreadProblems(ctx, evaluations, rules, unread)];
+  const problems = [...(evaluation.tracked ?? []).filter((f) => judged(f.file)).flatMap((f) => fileProblems(rel(f.file), f, 'an MSBuild file of the app')), ...evaluations.flatMap((e) => (e.error ? [`${rel(e.project)}: ${e.error}; what it compiles cannot be read (failing closed)`] : [...compiledProblems(ctx, e), ...(rules(e.project) ? buildTimeProblems(ctx, e) : [])])), ...unloaded(ctx, evaluations, rules, loaded), ...unreadProblems(ctx, evaluations, unreadScope(evaluations, owned, rel, rules), unread)];
   return [...new Set([...problems, ...uncompiled(ctx, problems.length)])];
 }
 
@@ -66,8 +67,22 @@ function rulesProjects(evaluations, ruleFiles, rel) {
   const evaluated = evaluations.filter((e) => !e.error);
   const referrers = new Map();
   for (const e of evaluated) for (const r of e.references) referrers.set(r.path, [...(referrers.get(r.path) ?? []), e.project]);
-  const own = reached(evaluated.filter((e) => e.compile.some((f) => ruleFiles.has(rel(f)))).map((e) => e.project), (p) => referrers.get(p) ?? []);
+  const own = reached(compilers(evaluated, ruleFiles, rel), (p) => referrers.get(p) ?? []);
   return (project) => own.has(project);
+}
+
+// The projects that compile one of the rule's files (checkout paths) in some evaluation.
+const compilers = (evaluations, ruleFiles, rel) => evaluations.filter((e) => !e.error && e.compile.some((f) => ruleFiles.has(rel(f)))).map((e) => e.project);
+
+// The projects whose files of a language no check reads are a problem (unreadProblems): those that compile a file of
+// the rule's, those that reference them (which can call the rule's code) and those they reference (the code the rule's
+// code runs), through any number of references; without the rule's files, the rule's projects and what they reference.
+// A project only a referrer references (eShop's Identity.API, which Ordering.FunctionalTests references beside
+// Ordering.API) can name none of the rule's code, so its views run beside it in no build of the rule's.
+function unreadScope(evaluations, ruleFiles, rel, rules) {
+  if (!ruleFiles) return neededProjects(evaluations, rules);
+  const references = (p) => evaluations.filter((e) => e.project === p && !e.error).flatMap((e) => e.references.map((r) => r.path));
+  return new Set([...evaluations.filter((e) => rules(e.project)).map((e) => e.project), ...reached(compilers(evaluations, ruleFiles, rel), references)]);
 }
 
 // The projects of the solution the language server must load that `loaded` (absolute, or null: the whole solution) leaves
@@ -84,14 +99,12 @@ function neededProjects(evaluations, rules) {
 }
 
 // The files of a language no check reads (`unread`, checkout paths: council round 6, SOL-26) that the rule's code is
-// built or run with, scoped as the build rules are (council round 14, C14-MAUI): each one a project of the rule's, or one
-// they reference through any number of references, takes in (an item of any kind the evaluation lists: evaluate.mjs
-// `items`) or holds in its folder. A web front end's Razor, in a project that neither references the rule's code nor is
-// referenced by it, never runs beside it and is no problem; the same file in the rule's project, or in a project it
-// references, is.
-function unreadProblems(ctx, evaluations, rules, unread) {
+// built or run with (council round 14, C14-MAUI): each one a project of `needed` (unreadScope) takes in (an item of any
+// kind the evaluation lists: evaluate.mjs `items`) or holds in its folder. A web front end's Razor, in a project that
+// neither references the rule's code nor is referenced by it, never runs beside it and is no problem; the same file in
+// the rule's project, in a project that references it, or in one it references, is.
+function unreadProblems(ctx, evaluations, needed, unread) {
   if (!unread.length) return [];
-  const needed = neededProjects(evaluations, rules);
   const taken = new Map();
   for (const e of evaluations) if (needed.has(e.project)) for (const f of [...(e.compile ?? []), ...(e.items ?? [])]) if (!taken.has(ctx.rel(f))) taken.set(ctx.rel(f), e.project);
   const folder = (p) => path.posix.dirname(ctx.rel(p));
