@@ -1058,6 +1058,9 @@ In CI, no action or script the change controls runs in the rule gate's job, and 
   the gate with no credential in its environment). The engine runs the change's code only inside its sandbox. A test reads the workflow and
   fails on any other step after that checkout. `factory check` refuses a `pull_request_target` job that both holds a
   secret and checks out the pull request's code, or that checks it out with credentials or into the workspace itself.
+  The snippet, on every CI system, first merges the target branch into a change behind it, on the runner only, so the gate judges the
+  change as it would merge (as pull-request CI tests it), and a rule version locked after the branch forked is the one
+  its files carry; a change that conflicts with the target branch fails there, before the gate starts.
   In a public repository GitHub blocks `pull_request_target` unless an Actions policy allows it (since 2 December
   2026); `factory review-gate enforce` adds one that allows that event for `factory-rule-gate.yml` only, and
   `factory doctor` warns while none does.

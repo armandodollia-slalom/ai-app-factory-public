@@ -58,7 +58,8 @@ test('GitHub Actions: render writes the same workflow and action files, byte for
   // credentials of the base it gates too: `rules credentials --base`). Since 0.2.104 every action they use is pinned by commit
   // (scripts/pipeline/lib/action-pins.mjs) and the rule gate's engine reaches its gate step through that step's env. Since
   // 0.2.105 the escalation resolve workflow's header says a rules review is resolved on the owner's machine when CI has no
-  // PR bot (the eShop dogfood of v0.2.103).
+  // PR bot (the eShop dogfood of v0.2.103). Since 0.2.112 the rule gate merges the target branch into a change behind it
+  // before it gates it (dogfood c48).
   for (const [name, features] of [['all', ALL], ['default', {}]]) {
     const root = repo({}, { remote: 'https://github.com/acme/shop.git', pin: { version: '0.0.0', tools: ['claude'], features, owners: ['@acme'] } });
     render(root, INSTALL);
@@ -436,6 +437,50 @@ test('every provider\'s rule-gate job runs the gate through the one shared snipp
     fs.rmSync(root, { recursive: true, force: true });
   }
   for (const rel of ['azure-pipelines/factory-pr.yml', 'gitlab-ci/factory-gate.yml', 'shared/factory-ci.sh', 'github-actions/workflows/rule-gate.yml']) assert.doesNotMatch(fs.readFileSync(path.join(INSTALL, 'templates/ci', rel), 'utf8'), /rules gate --base/, `${rel} carries no copy of its own`);
+});
+
+// Dogfood c48: a ticket's branch that forked before the target branch locked a rule's adapter failed the gate ("its
+// locked adapter is missing") while the rest of CI tested the merge. The shared snippet gates a change behind its target
+// branch as it would merge, and fails one that conflicts with it before the gate starts.
+test('the rule gate snippet gates a change behind its target branch as it would merge, and fails one that conflicts', () => {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'factory-gate-merge-')));
+  try {
+    const git = (...args) => {
+      const r = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd: dir, encoding: 'utf8' });
+      assert.equal(r.status, 0, r.stderr);
+    };
+    const commit = (file, text) => (fs.writeFileSync(path.join(dir, file), text), git('add', file), git('commit', '-qm', file));
+    git('init', '-q', '-b', 'main');
+    commit('Order.cs', 'v1\n');
+    git('branch', 'ticket');
+    git('branch', 'clash');
+    commit('adapter.txt', 'locked after the ticket forked\n');
+    commit('Order.cs', 'v2\n');
+    const bin = path.join(dir, '.bin');
+    const seen = path.join(dir, '.seen');
+    fs.mkdirSync(bin);
+    fs.writeFileSync(path.join(bin, 'factory'), `#!/bin/sh\n[ "$2" = gate ] && { ls > "${seen}"; git rev-list --parents -n 1 HEAD | wc -w | tr -d ' ' >> "${seen}"; }\nexit 0\n`, { mode: 0o755 });
+    const snippet = `gate_base=main\n${fs.readFileSync(path.join(INSTALL, 'templates/ci/shared/rule-gate.sh'), 'utf8')}`;
+    const env = { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}` };
+    const run = () => spawnSync('/bin/sh', ['-c', snippet], { cwd: dir, env, encoding: 'utf8' });
+
+    git('checkout', '-q', 'ticket');
+    commit('Basket.cs', 'the ticket\'s change\n');
+    const merged = run();
+    assert.equal(merged.status, 0, merged.stderr);
+    assert.deepEqual(fs.readFileSync(seen, 'utf8').trim().split('\n'), ['Basket.cs', 'Order.cs', 'adapter.txt', '3'], 'the gate sees the target branch\'s files, on a merge commit');
+
+    fs.rmSync(seen);
+    git('checkout', '-q', 'clash');
+    commit('Order.cs', 'the change\'s own v2\n');
+    const clash = run();
+    assert.equal(clash.status, 1);
+    assert.match(clash.stderr, /The change conflicts with main: merge main into it, then push\./);
+    assert.ok(!fs.existsSync(seen), 'the gate never started');
+    assert.ok(!fs.existsSync(path.join(dir, '.git/MERGE_HEAD')), 'the failed merge is undone');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 // CC-31 (council round 4): the systems whose rule-gate job starts from the change's own CI file (Jenkins, Bitbucket,
