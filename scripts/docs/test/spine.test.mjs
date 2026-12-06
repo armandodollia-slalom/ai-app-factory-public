@@ -42,13 +42,13 @@ test('--mermaid prints the marked spine and the node-to-page table', () => {
 test('the compact spine keeps all seven flows visible', () => {
   const ids = mermaidIds(mermaidSpine(flow));
   const edges = spineEdges(flow).map((e) => `${e.from}>${e.to}`);
-  for (const id of ['run', 'entry', 'plan', 'prCheck', 'open', 'gate', 'merged']) assert.ok(ids.has(id), `single ticket: ${id}`);
+  for (const id of ['run', 'entry', 'questionRound', 'plan', 'prCheck', 'open', 'gate', 'merged']) assert.ok(ids.has(id), `single ticket: ${id}`);
   for (const id of ['bug', 'triage', 'gatePublish', 'autoMerge']) assert.ok(ids.has(id), `bug fix: ${id}`);
   assert.ok(ids.has('uiPair'), 'UI bug: before and after videos');
   assert.ok(ids.has('apiEvidence') && ids.has('apiChanges'), 'backend bug: request evidence, API changes');
   for (const id of ['epicPlan', 'shape', 'unit', 'journeys', 'unitPrCheck']) assert.ok(ids.has(id), `epics: ${id}`);
   for (const id of ['resume', 'requeue', 'reopenHold', 'sentBack', 'prRefused']) assert.ok(ids.has(id), `resume or requeue: ${id}`);
-  for (const e of ['entry>epicPlan', 'entry>plan', 'bug>triage', 'resume>requeue', 'requeue>claim', 'claim>reopenHold', 'reopenHold>entry', 'sentBack>requeue', 'fv>unit', 'fv>prCheck', 'fv>doneNoPr', 'checks>ready', 'holdFix>holdFix']) assert.ok(edges.includes(e), e);
+  for (const e of ['entry>epicPlan', 'entry>questionRound', 'questionRound>plan', 'bug>triage', 'resume>requeue', 'requeue>claim', 'claim>reopenHold', 'reopenHold>entry', 'sentBack>requeue', 'fv>unit', 'fv>prCheck', 'fv>doneNoPr', 'checks>ready', 'holdFix>holdFix']) assert.ok(edges.includes(e), e);
   assert.ok(ids.has('doneNoPr'), 'the default end without --pr: done, no PR');
 });
 

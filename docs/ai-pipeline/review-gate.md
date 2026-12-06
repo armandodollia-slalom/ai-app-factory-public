@@ -8,12 +8,17 @@ The code is in `scripts/review-gate/`; its settings are `implement.reviewGate` a
 
 ```mermaid
 flowchart LR
-  B["Bug fix: every agent stage done,<br/>CI green on the branch head"] --> A["bug-triage agent, before the PR<br/>Impact, Complexity, Fix risk per ticket"]
+  B["Bug fix: every agent stage done, CI green on the branch head<br/>(or unproven: draft first, or ci.wait off)"] --> A["bug-triage agent, before the PR<br/>Impact, Complexity, Fix risk per ticket"]
   A --> H["harness: systems touched, Severity,<br/>Confidence from pipeline records"]
+  A -->|"no assessment"| NA[["gate-assessment-failed,<br/>no PR, branch pushed"]]
   H --> O["PR opens once<br/>rating published, no model call"]
+  RS["Resume: a PR the earlier run opened,<br/>recorded or adopted"] --> PB["Rating published before the checks,<br/>no model call"]
+  O -->|"not published"| HD[["PR held: gate-assessment-failed<br/>(hold-failed when no hold is confirmed),<br/>a resume publishes again"]]
+  PB -->|"not published"| HD
+  PB --> G
   O --> R[("ticket Triage section, board fields,<br/>bug-triage decision")]
   O --> G{"gate"}
-  G -->|"PR Low, every ticket high confidence,<br/>no reopens, checks green, delivery check run"| M["auto-merge through the host adapter<br/>bound to the assessed head"]
+  G -->|"PR Low, every ticket high confidence, no reopens,<br/>checks green (the rule gate too, rules on), delivery check run"| M["auto-merge through the host adapter<br/>bound to the assessed head"]
   G -->|"checks still running"| W["wait, board sync checks again"]
   G -->|"anything else"| V["approvals:N + needs-human,<br/>reviewers, notice, card stays in Pending Review"]
   V --> Q["review-quorum check<br/>counts distinct approvals on the latest push"]
@@ -101,7 +106,7 @@ Green is never "nothing is red" (a fast check that passes while the application 
 
 ### The hard guard: required checks
 
-`factory review-gate enforce` writes one ruleset on the default branch that requires `review-quorum` **and the CI checks** (with `review-quorum` alone GitHub would merge a head whose CI has not run). The checks are `implement.reviewGate.requiredChecks`, or by default the jobs of every pull-request workflow that runs for every pull request (no `paths` or `branches` filter, `opened` among its types; a reusable workflow's jobs as `<caller job> / <job>`). A check that does not run for some PRs is never required, or GitHub would block those PRs forever. `factory doctor` warns when the ruleset requires fewer than these.
+`factory review-gate enforce` writes one ruleset on the default branch that requires `review-quorum` **and the CI checks** (with `review-quorum` alone GitHub would merge a head whose CI has not run). The checks are `implement.reviewGate.requiredChecks`, or by default the jobs of every pull-request workflow that runs for every pull request (no `paths` or `branches` filter, `opened` among its types, and a reusable workflow's jobs named `<caller job> / <job>`). A check that does not run for some PRs is never required, or GitHub would block those PRs forever. `factory doctor` warns when the ruleset requires fewer than these. With [proven rules](proven-rules.md#the-rule-gate-in-ci) on, in a public GitHub repository, `enforce` also adds the Actions policy that lets the rule gate's `pull_request_target` workflow start (`--dry-run` shows it first).
 
 ## Re-evaluation
 

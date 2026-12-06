@@ -6,7 +6,7 @@
 flowchart LR
   I["Implementation agent"] -->|"turn ends, after factory done<br/>code agents only"| G["Policy engine arch-review<br/>Architecture Policy Pack, no LLM"]
   G -->|"BLOCK, or a configured policy that cannot run<br/>Stop hook blocks with the findings"| I
-  G -->|"PASS or WARN<br/>or no policy configured"| R["architecture-reviewer, fresh and read-only,<br/>or a council"]
+  G -->|"PASS or WARN<br/>or no policy configured"| R["Review council, fresh and read-only:<br/>architecture-reviewer and the clean-code seat"]
   R -->|"CHANGES_REQUESTED<br/>Stop hook blocks with findings"| I
   R -->|"test-only finding"| T["handed to feature verification"]
   R -->|"APPROVED"| A["review.approvedHash set<br/>later stages run"]
@@ -19,7 +19,7 @@ flowchart LR
 
   Set `architectureReview.policy.enabled` to `false` to skip the policy step. With no policy configured the step is skipped with a note. With a policy configured but no Python with its modules, or a policy that cannot run, the review blocks with a finding that says so: the change cannot be approved until the policy runs.
 
-The LLM review is a council: the architecture reviewer alone by default, or several members from the model pool when `architectureReview.councilMembers` (or `council.members`) seats more than one, on several CLIs and models (the policy step still runs first). It gets `architectureReview.maxCouncilRounds` rounds (5) and passes at `architectureReview.councilPassScore` (9.5) with no blocking finding standing; see [council.md](council.md).
+The LLM review is a council: the architecture reviewer alone by default, with the clean-code seat always beside it uncounted, or several members from the model pool when `architectureReview.councilMembers` (or `council.members`) seats more than one, on several CLIs and models (the policy step still runs first). It gets `architectureReview.maxCouncilRounds` rounds (5) and passes at `architectureReview.councilPassScore` (9.5) with no blocking finding standing. See [council.md](council.md).
 
 ## The policy step: engine and policy
 

@@ -12,18 +12,18 @@ flowchart LR
   RQ["Required cases<br/>PR check or review test gaps"] --> P
   P --> C{"Structural precheck"}
   C -->|"fails"| P
-  C -->|"passes"| V["test-plan-verifier<br/>or a council"]
-  V -->|"below 9, gaps"| P
-  V -->|"9 or 10, required cases met"| PV["Plan verified"]
+  C -->|"passes"| V["Plan council: test-plan-verifier<br/>and the clean-code seat"]
+  V -->|"below the pass score, gaps"| P
+  V -->|"testPlan.councilPassScore (9) or more,<br/>required cases met"| PV["Plan verified"]
   R["review approves<br/>the implementation"] --> A["test-automation<br/>scenario and tests"]
   PV --> A
   A --> T{"Deterministic checks<br/>ids, tags, scenario,<br/>tests pass, analysis"}
   T -->|"fails"| A
-  T -->|"passes"| AV["test-automation-verifier<br/>or a council"]
+  T -->|"passes"| AV["Automation council: test-automation-verifier<br/>and the clean-code seat"]
   AV -->|"test gaps"| A
   AV -->|"case gaps"| P
   AV -->|"gap that needs code"| PB["product bug:<br/>back to the implementer"]
-  AV -->|"9 or 10, required cases met"| OK["Tests verified"]
+  AV -->|"testAutomation.councilPassScore (9) or more,<br/>required cases met"| OK["Tests verified"]
   V & AV -.->|"round limit"| E["Escalation for a person"]
 ```
 

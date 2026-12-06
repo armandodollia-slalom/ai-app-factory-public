@@ -5,7 +5,11 @@
 //   defaults(flow)                       { settingId: default }
 //   resolve(flow, input)                 { values, facts, notes }: defaults + input, normalized, facts derived
 //   evaluate(flow, input, choices)       the configuration's flow: nodes (active, skipped, off), edges, the walk
-//   walk(flow, ev, choices)              the path the reader's decision outcomes take, to its end state
+//   walk(flow, ev, choices)              the path the reader's decision outcomes take, to its end state and walk facts
+//   routeFacts(flow, ev)                 what the settings allow, and apart from it what the path shown achieves
+//   phaseView(flow, ev)                  per phase: its active steps, its stops, whether the walk asks a person there
+//   stopsByAction(flow, ev)              the reachable stops grouped by what each asks of the owner
+//   todoFor(flow, ev)                    the owner's to-do list for this configuration, by moment
 //   decisionView(flow, ev, nodeId)       a decision's outcomes as the details show them: per walk visit, else in any state
 //
 // A fact marked `"walk": true` starts false and is set by the edges the walk takes (`"set": {"heldPr": true}`): it carries
@@ -23,9 +27,12 @@ export function defaults(flow) {
   return out;
 }
 
+const clamp = (setting, n) => Math.min(setting.max ?? Number.MAX_SAFE_INTEGER, Math.max(setting.min ?? Number.MIN_SAFE_INTEGER, n));
+
 // A setting's value from user input (strings from a URL or a form), typed by the setting; invalid values fall back to
-// the default.
+// the default. A nullable setting takes empty input as null (it then inherits the setting it names in `inherits`).
 export function coerce(setting, raw) {
+  if (setting.nullable && (raw === null || raw === '' || raw === 'null')) return null;
   if (raw === undefined || raw === null || raw === '') return setting.default;
   if (setting.type === 'boolean') {
     if (typeof raw === 'boolean') return raw;
@@ -36,9 +43,13 @@ export function coerce(setting, raw) {
   if (setting.type === 'integer') {
     const n = typeof raw === 'number' ? raw : Number(raw);
     if (!Number.isInteger(n)) return setting.default;
-    const min = setting.min ?? Number.MIN_SAFE_INTEGER;
-    const max = setting.max ?? Number.MAX_SAFE_INTEGER;
-    return Math.min(max, Math.max(min, n));
+    return clamp(setting, n);
+  }
+  if (setting.type === 'number') {
+    const n = typeof raw === 'number' ? raw : Number(raw);
+    if (!Number.isFinite(n)) return setting.default;
+    const scale = 10 ** (setting.decimals ?? 0);
+    return clamp(setting, Math.round(n * scale) / scale);
   }
   if (setting.type === 'enum') return setting.values.includes(raw) ? raw : setting.default;
   return raw;
@@ -73,6 +84,7 @@ export function refsOf(cond, out = []) {
   if (has(cond, 'not')) refsOf(cond.not, out);
   for (const k of ['all', 'any']) if (has(cond, k)) for (const c of cond[k]) refsOf(c, out);
   if (has(cond, 'select')) out.push(cond.select[0], ...Object.values(cond.select[1]));
+  if (has(cond, 'first')) out.push(...cond.first);
   return out;
 }
 
@@ -91,12 +103,13 @@ export function resolve(flow, input = {}) {
       const [by, map] = f.select;
       const target = map[ref(env, by)];
       env.facts[f.id] = target ? ref(env, target) : null;
-    } else env.facts[f.id] = test(f.is, env);
+    } else if (has(f, 'first')) env.facts[f.id] = f.first.map((name) => ref(env, name)).find((v) => v !== null && v !== undefined) ?? null;
+    else env.facts[f.id] = test(f.is, env);
   }
   return { values, facts: env.facts, notes };
 }
 
-// "{implementMaxCouncilRounds}" in a label becomes the setting's (or fact's) value.
+// "{implement.maxCouncilRounds}" in a label becomes the setting's (or fact's) value.
 export function interpolate(text, env) {
   return String(text ?? '').replace(/\{([\w.]+)\}/g, (m, name) => (has(env.facts, name) || has(env.values, name) ? String(ref(env, name)) : m));
 }
@@ -247,16 +260,32 @@ export function walk(flow, ev, choices = {}) {
     const step = { node: at, lane, decision: d ? d.id : null, outcome, chosen, visit: visits[at], ...(d ? { available, default: (outcomesFor(d, env).available.find((x) => available.includes(x.id) && x.default) ?? null)?.id ?? available[0] ?? null, targets } : {}) };
     steps.push(step);
     if (node.kind === 'exit' || node.end) {
-      return { steps, end: at, endKind: node.kind === 'exit' ? 'exit' : 'end', lane };
+      return { steps, end: at, endKind: node.kind === 'exit' ? 'exit' : 'end', lane, facts: env.facts };
     }
     const next = d ? out.find((e) => e.outcome === outcome) : out.find((e) => !e.outcome);
-    if (!next) return { steps, end: at, endKind: 'stuck', lane };
+    if (!next) return { steps, end: at, endKind: 'stuck', lane, facts: env.facts };
     step.edge = flow.edges.indexOf(next);
     if (next.set) Object.assign(env.facts, next.set);
+    step.facts = stateOf(flow, env);
     via = next;
     at = next.to;
   }
-  return { steps, end: at, endKind: at ? 'limit' : 'stuck', lane };
+  return { steps, end: at, endKind: at ? 'limit' : 'stuck', lane, facts: env.facts };
+}
+
+// "The route in full" keeps two lists apart. What the settings allow: the setup's facts as the settings give them,
+// whatever the path does. What the path shown achieves: each of the data's results whose establishing step (`by`: a step
+// and its success outcomes) is active here. A result is achieved only when the walk visits that step with one of those
+// outcomes and, for a result with a condition, the condition holds right after that visit. A result with `applies` is
+// listed only when that holds at the end of the walk (a release is no news on a PR that was never held).
+export function routeFacts(flow, ev) {
+  const allows = flow.facts.filter((f) => !f.walk).map((f) => ({ id: f.id, label: f.label, value: ev.facts[f.id] }));
+  const visits = ev.walk.steps.filter((s) => !s.skipped);
+  const establishes = (r, s) => r.by.some((b) => b.node === s.node && b.outcomes.includes(s.outcome)) && test(r.when, { values: ev.values, facts: { ...ev.facts, ...s.facts } });
+  const achieves = flow.results
+    .filter((r) => r.by.some((b) => ev.nodes[b.node].state === 'active') && test(r.applies, { values: ev.values, facts: ev.walk.facts }))
+    .map((r) => ({ id: r.id, label: r.label, value: visits.some((s) => establishes(r, s)) }));
+  return { allows, achieves };
 }
 
 // A decision's outcomes for the details pane. On the walk: one entry per visit, with the outcomes that visit offers (a
@@ -283,6 +312,77 @@ export function decisionView(flow, ev, nodeId) {
     return { id: o.id, label: o.label, possible: inEnvs.length > 0, to, budget };
   });
   return { decision: d.id, onWalk: false, visits: [{ visit: null, outcome: null, default: outcomesFor(d, env).default, outcomes }] };
+}
+
+// ---- phases, stops and the owner's to-do --------------------------------------------------------------------------------
+
+// A step that asks a person by its nature: a person step, or a step with its own "what you do here".
+export const asksPerson = (n) => n.kind === 'person' || Boolean(n.you);
+
+// What the selected walk asks of the owner, from one place (the to-do, the phase rings and the default view use it):
+// - tasks: the data's to-do items on the walk (their step walked and, for an item tied to an outcome, that outcome
+//   taken there) whose condition holds and that ask something;
+// - info: the items on the walk that ask nothing (it merges on its own), and the pauses that may come (`possible`) whose
+//   step this configuration reaches but the walk does not take;
+// - stops: the stops this configuration reaches that land a card in a lane, by what each asks of the owner.
+export function needsFor(flow, ev) {
+  const env = { values: ev.values, facts: ev.facts };
+  const byId = Object.fromEntries(flow.nodes.map((n) => [n.id, n]));
+  const steps = ev.walk.steps.filter((s) => !s.skipped);
+  const tasks = [];
+  const info = [];
+  for (const t of flow.todo) {
+    if (!test(t.when, env) || ev.nodes[t.node]?.state !== 'active') continue;
+    const at = steps.filter((s) => s.node === t.node);
+    const taken = at.length > 0 && (!t.outcome || at.some((s) => s.outcome === t.outcome));
+    const item = { moment: t.moment, title: t.title, text: t.text, asks: t.asks !== false, node: t.node, phases: [byId[t.node].phase], possible: !taken };
+    if (taken && item.asks) tasks.push(item);
+    else if (taken || t.possible) info.push(item);
+  }
+  return { tasks, info, stops: stopsByAction(flow, ev) };
+}
+
+// The stops: the exits this configuration reaches that land the card in a lane. A skipped ticket's exit lands nowhere: it
+// is an exit, never a stop. Every count of stops (the phases, their badges, Failed, the to-do) reads this one list.
+const landingStops = (flow, ev) => flow.nodes.filter((n) => n.kind === 'exit' && n.lane && ev.nodes[n.id].state === 'active');
+
+// Per phase in order: its active steps, its stops, the steps it skips, whether the walk passes it, and whether the walk
+// asks something of a person there (it passes a person step, a step with its own "what you do here", or a step with a
+// task on the owner's to-do).
+export function phaseView(flow, ev) {
+  const onWalk = new Set(ev.walk.steps.filter((s) => !s.skipped).map((s) => s.node));
+  const tasked = new Set(needsFor(flow, ev).tasks.map((t) => t.node));
+  const landing = landingStops(flow, ev);
+  return flow.phases.map((p) => {
+    const nodes = flow.nodes.filter((n) => n.phase === p.id);
+    const active = nodes.filter((n) => ev.nodes[n.id].state === 'active');
+    const steps = active.filter((n) => n.kind !== 'exit').map((n) => n.id);
+    const stops = landing.filter((n) => n.phase === p.id).map((n) => n.id);
+    const skipped = nodes.filter((n) => ev.nodes[n.id].state === 'skipped').map((n) => n.id);
+    const person = nodes.some((n) => n.kind !== 'exit' && onWalk.has(n.id) && (asksPerson(n) || tasked.has(n.id)));
+    return { id: p.id, steps, stops, skipped, person, walked: nodes.some((n) => onWalk.has(n.id)) };
+  });
+}
+
+// The stops (landingStops) grouped by what each asks of the owner, in the order of flow.stopActions.
+export function stopsByAction(flow, ev) {
+  const landing = landingStops(flow, ev);
+  return flow.stopActions.map((a) => {
+    const stops = landing.filter((n) => n.action === a.id);
+    return { id: a.id, stops: stops.map((n) => n.id), phases: [...new Set(stops.map((n) => n.phase))] };
+  });
+}
+
+// The owner's to-do list: per moment, the walk's tasks (needsFor), and under "failed" one item per stop action that
+// asks something (its stops' phases as chips).
+export function todoFor(flow, ev) {
+  const { tasks, stops } = needsFor(flow, ev);
+  const items = [...tasks];
+  for (const g of stops) {
+    const a = flow.stopActions.find((x) => x.id === g.id);
+    if (g.stops.length && a.asks !== false) items.push({ moment: 'failed', title: a.label, text: a.todo, asks: true, node: null, action: a.id, stops: g.stops, phases: g.phases });
+  }
+  return flow.moments.map((m) => ({ id: m.id, items: items.filter((i) => i.moment === m.id) })).filter((m) => m.items.length);
 }
 
 // ---- the configuration in the URL hash --------------------------------------------------------------------------------
@@ -336,19 +436,16 @@ const setPath = (obj, path, value) => {
 };
 
 // The .factory/config.json and .factory/factory.json fragments for the settings that differ from their defaults
-// (scenario values and CLI-only flags are not config). A seated council stage seats three members from models.pool.
+// (scenario values and CLI-only flags are not config).
 export function configFragment(flow, input = {}) {
-  const { values } = resolve(flow, input);
+  const { values, facts } = resolve(flow, input);
   const files = {};
   for (const s of flow.settings) {
     if (s.kind !== 'config' || values[s.id] === s.default) continue;
-    if (s.onlyWhen && !test(s.onlyWhen, { values, facts: {} })) continue;
+    if (s.onlyWhen && !test(s.onlyWhen, { values, facts })) continue;
     const file = s.file ?? '.factory/config.json';
     files[file] = files[file] ?? {};
-    if (s.seat) {
-      // A seated council: three members from models.pool (its entries are the repository's to list).
-      if (values[s.id]) setPath(files[file], s.config, 3);
-    } else if (s.section) {
+    if (s.section) {
       if (values[s.id]) setPath(files[file], s.config, {});
     } else setPath(files[file], s.config, values[s.id]);
   }

@@ -9,6 +9,8 @@ import test from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { PATHS, evaluatorScript, extract, inline } from '../build-explorer.mjs';
 import * as F from '../lib/flow-eval.mjs';
+import { descriptions, matches, segments } from '../../pipeline/lib/settings.mjs';
+import { withDesignPhase } from './ac8-flow.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 const DOCS = path.join(ROOT, 'docs');
@@ -24,6 +26,7 @@ const usageOf = async (rel) => {
 };
 const ev = (input, choices) => F.evaluate(flow, input, choices);
 const pathOf = (e) => e.walk.steps.filter((s) => !s.skipped).map((s) => s.node);
+const results = (route) => Object.fromEntries(route.achieves.map((r) => [r.id, r.value]));
 
 // ---- settings against the code ----------------------------------------------------------------------------------------
 
@@ -48,6 +51,7 @@ test('every setting matches the code: config path or flag, allowed values and de
         const value = m[c.export];
         if (c.exists) continue;
         if (c.values) assert.deepEqual(Array.isArray(value) ? value : Object.keys(value), s.values, `${where}: allowed values`);
+        else if (c.sectionOf) assert.ok(Object.values(value).some((st) => st.section === c.sectionOf), `${where}: no council stage in section ${c.sectionOf}`);
         else if (c.hasKey) assert.ok(Object.hasOwn(value, c.hasKey), where);
         else if (c.call) {
           const out = value(...c.call);
@@ -61,6 +65,12 @@ test('every setting matches the code: config path or flag, allowed values and de
           assert.ok(m, `${where}: flag not in the CLI usage`);
           assert.deepEqual(m[1].split('|'), s.values, `${where}: the CLI's values`);
         }
+      } else if (c.described) {
+        // The settings registry's range: what `factory settings` and the config checks accept.
+        const d = descriptions().find((x) => x.name === c.described);
+        assert.ok(d, `${where}: not in the settings registry`);
+        for (const k of ['min', 'max', 'decimals']) assert.equal(s[k], d[k], `${where}: ${k}`);
+        assert.equal(s.type, d.type === 'number' ? 'number' : d.type, `${where}: type`);
       } else if (c.code) {
         const text = fs.readFileSync(path.join(ROOT, c.code), 'utf8');
         if (c.includes) assert.ok(text.includes(c.includes), `${where}: not in the code`);
@@ -70,10 +80,57 @@ test('every setting matches the code: config path or flag, allowed values and de
   }
 });
 
-test('the council settings are exactly the council stages of the code', async () => {
+test('the council settings are exactly the council sections of the code: members, rounds and pass score for each', async () => {
   const { COUNCIL_STAGES } = await mod('scripts/pipeline/lib/council-config.mjs');
-  assert.deepEqual(flow.settings.filter((s) => s.seat).map((s) => s.seat), Object.keys(COUNCIL_STAGES));
-  for (const s of flow.settings.filter((x) => x.seat)) assert.equal(s.config, `${COUNCIL_STAGES[s.seat].section}.councilMembers`);
+  const sections = [...new Set(Object.values(COUNCIL_STAGES).map((st) => st.section))];
+  const per = flow.settings.filter((s) => /^\w+\.(councilMembers|maxCouncilRounds|councilPassScore)$/.test(s.id));
+  assert.deepEqual(per.map((s) => s.id), sections.flatMap((sec) => [`${sec}.councilMembers`, `${sec}.maxCouncilRounds`, `${sec}.councilPassScore`]));
+  for (const s of per) assert.equal(s.config, s.id, `${s.id}: its id is its config key`);
+  for (const s of per.filter((x) => x.id.endsWith('.councilMembers'))) {
+    assert.equal(s.nullable, true, `${s.id}: empty inherits`);
+    assert.equal(s.inherits, 'council.members', s.id);
+  }
+  // Every council step names the section its members sit in.
+  // A step with two councils (unit feature verification runs the test plan and test automation stages) has one roster each.
+  for (const n of flow.nodes.filter((x) => x.councilStages)) {
+    for (const st of n.councilStages) assert.ok(COUNCIL_STAGES[st], `${n.id}: ${st} is a council stage`);
+    const sits = n.rosters ? n.rosters.map((r) => r.sits) : [n.sits];
+    assert.deepEqual(sits, [...new Set(n.councilStages.map((st) => `members.${COUNCIL_STAGES[st].section}`))], `${n.id}: sits`);
+  }
+  const { CLEAN_CODE_SEAT } = await mod('scripts/pipeline/lib/council-config.mjs');
+  assert.deepEqual(flow.fixedSeats.map((x) => x.id), [CLEAN_CODE_SEAT]);
+});
+
+test('a stage\'s council members fall back to council.members; empty means inherit, and numbers keep their decimals', () => {
+  const members = flow.settings.find((s) => s.id === 'prCheck.councilMembers');
+  const pass = flow.settings.find((s) => s.id === 'prCheck.councilPassScore');
+  assert.equal(F.coerce(members, ''), null);
+  assert.equal(F.coerce(members, '4'), 4);
+  assert.equal(F.coerce(members, '40'), 10, 'clamped to the registry\'s max');
+  assert.equal(F.coerce(pass, '8.75'), 8.8);
+  assert.equal(F.coerce(pass, 'x'), pass.default);
+  assert.equal(F.resolve(flow, {}).facts['members.prCheck'], 1);
+  assert.equal(F.resolve(flow, { 'council.members': 3 }).facts['members.prCheck'], 3);
+  assert.equal(F.resolve(flow, { 'council.members': 3, 'prCheck.councilMembers': 1 }).facts['members.prCheck'], 1);
+  assert.equal(F.resolve(flow, { 'council.members': 2 }).facts['seated.testPlan'], true);
+});
+
+test('every number setting takes exactly the range the settings registry accepts', () => {
+  const registry = descriptions();
+  for (const s of flow.settings.filter((x) => x.config && x.type === 'number')) {
+    const d = registry.find((x) => matches(segments(x.name), segments(s.config)));
+    assert.ok(d, `${s.id}: ${s.config} is in the settings registry`);
+    for (const k of ['min', 'max', 'decimals']) assert.equal(s[k], d[k], `${s.id}: ${k} is the registry's`);
+  }
+  const returns = flow.settings.find((s) => s.id === 'maxBugFixReturns');
+  assert.equal(F.coerce(returns, '25'), 25, 'no cap the runner does not have');
+});
+
+test('a setting that applies only under another is left out of the copied config when that one is off', () => {
+  assert.deepEqual(F.configFragment(flow, { analysisBounces: 3 }), {}, 'analysis off: no analysis section');
+  assert.deepEqual(F.configFragment(flow, { analysis: true, analysisBounces: 3 })['.factory/config.json'].analysis, { maxFixRounds: 3 });
+  assert.deepEqual(F.configFragment(flow, { 'implement.ci.wait.enabled': false }), F.configFragment(flow, {}), 'an unknown id is ignored');
+  assert.equal(F.configFragment(flow, { ciWaitEnabled: false, ciMaxFixRounds: 4 })['.factory/config.json'].implement.ci.maxFixRounds, undefined, 'CI wait off: no CI fixing rounds');
 });
 
 test('the branch-pipeline capability of each CI system is the adapter\'s', async () => {
@@ -139,7 +196,8 @@ const conditions = () => [
   ...flow.edges.map((e) => [`${e.from}->${e.to}`, e.when]),
   ...flow.decisions.flatMap((d) => d.outcomes.map((o) => [`${d.id}.${o.id}`, o.when])),
   ...flow.entries.map((e) => [`entry ${e.node}`, e.when]),
-  ...flow.facts.map((f) => [`fact ${f.id}`, f.is ?? { select: f.select }]),
+  ...flow.facts.map((f) => [`fact ${f.id}`, f.is ?? (f.select ? { select: f.select } : { first: f.first })]),
+  ...flow.results.flatMap((r) => [[`result ${r.id}`, r.when], [`result ${r.id} applies`, r.applies]]),
   ...flow.normalize.map((r, i) => [`normalize ${i}`, r.when]),
   ...flow.settings.map((s) => [`setting ${s.id}`, s.onlyWhen]),
 ];
@@ -204,6 +262,132 @@ test('every exit says what remains and how to continue', () => {
     assert.ok(Array.isArray(x.outcome) && x.outcome.length, `${x.id}: the run outcome(s)`);
     assert.ok(!flow.edges.some((e) => e.from === x.id && e.type !== 'uses'), `${x.id}: an exit ends the walk`);
   }
+});
+
+// ---- phases, stops and the owner's to-do (GEN-5) -----------------------------------------------------------------------
+
+test('every step sits in one phase, every phase is in a board lane, and every stop says what it asks of the owner', () => {
+  const phases = new Set(flow.phases.map((p) => p.id));
+  assert.equal(phases.size, flow.phases.length, 'phase ids are unique');
+  for (const p of flow.phases) assert.ok(flow.lanes.includes(p.lane) && p.label && p.help, `${p.id}: lane, label and help`);
+  for (const n of flow.nodes) assert.ok(phases.has(n.phase), `${n.id}: phase ${n.phase}`);
+  for (const p of flow.phases) assert.ok(flow.nodes.some((n) => n.phase === p.id), `${p.id}: holds no step`);
+  const actions = new Set(flow.stopActions.map((a) => a.id));
+  for (const n of flow.nodes.filter((x) => x.kind === 'exit')) assert.ok(actions.has(n.action), `${n.id}: action ${n.action}`);
+  for (const n of flow.nodes.filter((x) => x.kind !== 'exit')) assert.equal(n.action, undefined, `${n.id}: only a stop has an action`);
+  for (const k of Object.keys(flow.kinds)) assert.ok(flow.kinds[k].you, `kind ${k}: what you do here`);
+});
+
+test('an exit raised at a step sits in that step\'s phase or a later one', () => {
+  const order = Object.fromEntries(flow.phases.map((p, i) => [p.id, i]));
+  for (const x of flow.nodes.filter((n) => n.kind === 'exit')) {
+    const from = flow.edges.filter((e) => e.to === x.id).map((e) => order[node(e.from).phase]);
+    if (from.length) assert.ok(order[x.phase] >= Math.min(...from), `${x.id}: in ${x.phase}, raised from earlier phases only`);
+  }
+});
+
+test('every setting has a plain name, never its config key, flag or environment variable', () => {
+  for (const s of flow.settings) {
+    assert.ok(s.label && /^[A-Z]/.test(s.label), `${s.id}: a capitalised plain name`);
+    for (const key of [s.id, s.config, s.flag, s.env].filter(Boolean)) assert.notEqual(s.label, key, `${s.id}: the name is the key`);
+    assert.doesNotMatch(s.label, /[A-Za-z][a-z]+[A-Z][a-z]|\.|--|_/, `${s.id}: "${s.label}" reads like code`);
+  }
+});
+
+test('the presets walk exactly as before the redesign (AC 6), with one correction: a bug-fix PR is released from its hold', () => {
+  const before = JSON.parse(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures/preset-walks.json'), 'utf8'));
+  for (const [id, want] of Object.entries(before)) {
+    const p = flow.presets.find((x) => x.id === id);
+    assert.ok(p, `preset ${id} is kept`);
+    const e = ev(p.values);
+    // The capture predates council finding SOL-6: a gated bug-fix PR opens held until its rating is published
+    // (implement.mjs holdAtOpen) and is released when green (afterOpen releaseAll), so its walk passes the release
+    // right after the PR checks. Nothing else moves, and every end stays where it was.
+    const released = e.facts.bugUnit ? want.path.flatMap((step) => (step === 'checks' ? ['checks', 'ready'] : [step])) : want.path;
+    assert.deepEqual({ path: pathOf(e), end: e.walk.end, endKind: e.walk.endKind, lane: e.walk.lane }, { ...want, path: released }, id);
+  }
+});
+
+test('the owner\'s to-do: what comes before, at the PR and on a stop, from the selected walk', () => {
+  const ids = (e) => Object.fromEntries(F.todoFor(flow, e).map((m) => [m.id, m.items.map((i) => i.node ?? i.action)]));
+  assert.deepEqual(ids(ev({})), { before: ['run'], pr: ['doneNoPr'], failed: ['answer', 'fix'] });
+  const rules = flow.presets.find((p) => p.id === 'rules-on').values;
+  const rulesOn = ids(ev(rules));
+  assert.deepEqual(rulesOn.before, ['run', 'proofs'], 'rules on: keep the rules approved');
+  assert.deepEqual(rulesOn.failed, ['answer', 'fix', 'decide'], 'a skipped ticket asks nothing');
+  assert.deepEqual(F.needsFor(flow, ev(rules)).info.filter((i) => i.possible).map((i) => i.node), ['storyWriting', 'hold'], 'the rules review and the hold may come');
+  for (const choice of [{ questionRound: 'review' }, { plan: 'rules' }]) assert.deepEqual(ids(ev(rules, choice)).before, ['run', 'storyWriting', 'proofs'], `${JSON.stringify(choice)}: the walk takes the owner review, so it is a task`);
+  assert.deepEqual(ids(ev({ entry: 'story' })).before, ['storyWriting']);
+  // The to-do follows the walk, not what the setup could reach: a Low bug that the reader sends to approvals needs a review.
+  const full = flow.presets.find((p) => p.id === 'full').values;
+  const auto = F.needsFor(flow, ev(full));
+  assert.ok(auto.info.some((i) => i.node === 'autoMerge' && !i.possible) && !auto.tasks.some((i) => i.node === 'approval'), 'auto-merge on the walk: nothing to do');
+  const approvals = F.needsFor(flow, ev(full, { gate: 'approvals' }));
+  assert.ok(approvals.tasks.some((i) => i.node === 'approval'), 'approvals on the walk: review the PR');
+  assert.ok(!approvals.info.some((i) => i.node === 'autoMerge'), 'and never "it merges on its own"');
+  const stops = F.stopsByAction(flow, ev({ pr: true }));
+  const landing = flow.nodes.filter((n) => n.kind === 'exit' && n.lane && ev({ pr: true }).nodes[n.id].state === 'active').map((n) => n.id).sort();
+  assert.deepEqual(stops.flatMap((g) => g.stops).sort(), landing, 'every reachable stop that lands a card in a lane is counted once');
+  assert.ok(!stops.flatMap((g) => g.stops).includes('skipped'), 'a skipped ticket lands nowhere');
+});
+
+test('the PR check names the critics the runner adds beside a council\'s counted members', async () => {
+  const { activeLenses, councilLenses } = await mod('scripts/pr-check/lib/loop.mjs');
+  // A council whose members cover none of them, on a frontend PR with recordings: the runner adds exactly these.
+  const ctx = { video: { videos: ['demo.webm'], unreadable: [] }, isFrontend: true, councilLenses: councilLenses({ members: [{ name: 'a', lens: 'acceptance' }, { name: 'b', lens: 'test-value' }] }) };
+  const added = activeLenses(ctx).filter((l) => !Object.keys(ctx.councilLenses).includes(l));
+  for (const id of ['prCheck', 'unitPrCheck']) assert.deepEqual(node(id).panel.addedCritics, added, id);
+  for (const c of added) assert.match(node('prCheck').panel.added, new RegExp(`the ${c} critic`), c);
+});
+
+test('a stop is counted by what the runner asks: a crashed or timed-out test run asks no question', async () => {
+  const src = fs.readFileSync(path.join(ROOT, 'scripts/board/lib/escalation.mjs'), 'utf8');
+  const mechanical = new Set(JSON.parse(/const MECHANICAL = new Set\((\[[^\]]*\])\)/.exec(src)[1].replace(/'/g, '"')));
+  for (const x of flow.nodes.filter((n) => n.kind === 'exit' && n.action === 'answer')) {
+    for (const o of x.outcome) assert.ok(!mechanical.has(o), `${x.id}: ${o} gets no questions (escalation.mjs MECHANICAL), so it cannot ask for an answer`);
+  }
+  assert.deepEqual(node('fvCrashed').outcome, ['fv-crashed', 'fv-timed-out']);
+  assert.equal(node('fvCrashed').action, 'fix', 'a crashed test run is fixed, not answered');
+});
+
+test('a phase asks for a person when the walk passes a person step or a step on the owner\'s to-do in it', () => {
+  const ring = (e) => F.phaseView(flow, e).filter((p) => p.person).map((p) => p.id);
+  assert.deepEqual(ring(ev({})), ['start', 'verify'], 'write the ticket, then review the branch');
+  assert.deepEqual(ring(ev({ pr: true })), ['start', 'gate']);
+  assert.deepEqual(ring(ev({ entry: 'story' })), ['story', 'verify']);
+  assert.deepEqual(ring(ev({ entry: 'resume', pr: true }, { resume: 'resolved' })), ['start', 'gate'], 'a resolved card: the requeue is the owner\'s');
+  assert.deepEqual(ring(ev(flow.presets.find((p) => p.id === 'full').values)), ['start'], 'it merges on its own: no ring at the gate');
+});
+
+test('the rings, the to-do and the "needs you" count agree on every preset, either way the rules owner review comes', () => {
+  const asked = (e) => F.todoFor(flow, e).filter((m) => m.id !== 'failed').flatMap((m) => m.items);
+  for (const p of flow.presets) {
+    for (const values of [p.values, { ...p.values, rules: true }]) {
+      for (const d of ['questionRound', 'plan']) {
+        for (const o of flow.decisions.find((x) => x.id === d).outcomes) {
+          const e = ev(values, { [d]: o.id });
+          const where = `${p.id}${values.rules ? ' rules on' : ''}, ${d} ${o.id}`;
+          const { tasks } = F.needsFor(flow, e);
+          const rings = F.phaseView(flow, e).filter((v) => v.person).map((v) => v.id).sort();
+          assert.deepEqual(rings, [...new Set(tasks.flatMap((t) => t.phases))].sort(), `${where}: a ring only where a task is`);
+          assert.equal(asked(e).length, tasks.length, `${where}: the to-do before the stops is the count the lead gives`);
+          const review = pathOf(e).includes('storyWriting') && e.values.entry !== 'story';
+          assert.equal(tasks.some((t) => t.title === 'Review the rules of the ticket\'s area'), review, `${where}: the rules review is a task exactly when the walk takes it`);
+        }
+      }
+    }
+  }
+});
+
+test('a phase or a step added to the data needs no code change (AC 8)', () => {
+  const { copy, next } = withDesignPhase(flow);
+  const e = F.evaluate(copy, { ticket: 'feature' });
+  const design = F.phaseView(copy, e).find((p) => p.id === 'design');
+  assert.deepEqual(design.steps, ['sketch']);
+  assert.ok(design.walked);
+  const at = e.walk.steps.findIndex((s) => s.node === 'sketch');
+  assert.ok(at > 0, pathOf(e).join(' > '));
+  assert.equal(e.walk.steps[at + 1].node, next, 'the walk goes on where the entry led before');
 });
 
 // Configurations that between them switch every node on: the presets, and each of them with one setting changed.
@@ -319,12 +503,14 @@ test('a UI bug normalizes a backend-only change to frontend and backend; epics n
   assert.equal(F.resolve(flow, { entry: 'bug-epic', ticket: 'feature' }).values.ticket, 'ui-bug');
 });
 
-test('council off vs on: the same steps run; the config fragment seats the stage', () => {
+test('council off vs on: the same steps run; the config fragment writes the member counts as set', () => {
   const off = ev({ pr: true });
-  const on = ev({ pr: true, 'council.architectureReview': true, 'council.prCheck': true });
-  assert.deepEqual(pathOf(on), pathOf(off));
-  const frag = F.configFragment(flow, { 'council.architectureReview': true, 'council.prCheck': true })['.factory/config.json'];
-  assert.deepEqual([frag.architectureReview.councilMembers, frag.prCheck.councilMembers, frag.council], [3, 3, undefined]);
+  const seated = { 'architectureReview.councilMembers': 3, 'prCheck.councilMembers': 2 };
+  assert.deepEqual(pathOf(ev({ pr: true, ...seated })), pathOf(off));
+  assert.deepEqual(pathOf(ev({ pr: true, 'council.members': 3 })), pathOf(off));
+  const frag = F.configFragment(flow, { ...seated, 'prCheck.councilPassScore': 9 })['.factory/config.json'];
+  assert.deepEqual([frag.architectureReview.councilMembers, frag.prCheck.councilMembers, frag.prCheck.councilPassScore, frag.council], [3, 2, 9, undefined]);
+  assert.deepEqual(F.configFragment(flow, { 'council.members': 3 })['.factory/config.json'].council, { members: 3 });
   assert.deepEqual(F.configFragment(flow, {}), {});
 });
 
@@ -376,6 +562,112 @@ test('epic shapes: explicit grouping first, then a strict bug majority, then --p
   assert.equal(perStory.facts.epicRun, false);
   assert.ok(pathOf(perStory).includes('prCheck'));
   assert.equal(ev({ entry: 'bug-epic', pr: true }, { journeys: 'failed' }).walk.end, 'unitFailed');
+});
+
+test('the runtime branches the charts must show: rules owner review, draft first when no pipeline ran, both councils at unit feature verification', () => {
+  // implement.mjs implementStory and orchestrate.mjs after the plan: the question round sends the ticket to its owner.
+  assert.deepEqual(flow.edges.filter((x) => x.from === 'questionRound').map((x) => [x.outcome, x.to]), [['clear', 'plan'], ['review', 'storyWriting']]);
+  assert.equal(ev({ pr: true }).nodes.questionRound.state, 'skipped', 'rules off: no question round');
+  const back = pathOf(ev(flow.presets.find((x) => x.id === 'rules-on').values, { questionRound: 'review' }));
+  assert.deepEqual(back.slice(back.indexOf('questionRound'), back.indexOf('questionRound') + 3), ['questionRound', 'storyWriting', 'claim'], 'the owner reviews the story, then it is claimed again');
+  // pre-open.mjs proveBeforeOpen: a branch push that ran no pipeline opens a draft, released when its checks are green.
+  const none = pathOf(ev({ pr: true }, { branchCi: 'none' }));
+  assert.ok(none.indexOf('ready') > none.indexOf('checks'), `draft first after no pipeline: ${none.join(' ')}`);
+  assert.ok(!pathOf(ev({ pr: true })).includes('ready'), 'a proven head opens ready, nothing to release');
+  // The route keeps what the settings allow apart from what the path did: the setup waits for CI on the branch, the path
+  // proved nothing and opened the PR held, then released it.
+  const none_ = F.routeFacts(flow, ev({ pr: true }, { branchCi: 'none' }));
+  assert.equal(none_.allows.find((f) => f.id === 'proveOnBranch').value, true, 'the settings still wait for CI on the branch');
+  assert.deepEqual(results(none_), { provenOnBranch: false, noPipeline: true, opened: true, openedHeld: true, checksGreen: true, released: true });
+  // implement.mjs deliverFinished holdAtOpen and afterOpen releaseAll: a gated bug-fix PR opens held until its rating is
+  // published and is released when green, on a proven head too. An adopted ready PR has no hold (#12).
+  for (const ticket of ['ui-bug', 'backend-bug']) {
+    const bug = ev({ ticket, pr: true });
+    const p = pathOf(bug);
+    assert.deepEqual(p.slice(p.indexOf('open'), p.indexOf('open') + 5), ['open', 'gatePublish', 'checks', 'ready', 'runDone'], `${ticket}: held, rated, released`);
+    assert.equal(bug.walk.facts.ratingHold, true);
+    assert.equal(ev({ ticket, pr: true }, { ready: 'unconfirmed' }).walk.end, 'releaseUnconf', `${ticket}: an unconfirmed release stops`);
+    assert.ok(!pathOf(ev({ entry: 'resume', ticket, pr: true }, { resume: 'adopted-ready' })).includes('ready'), `${ticket}: an adopted ready PR is not released`);
+  }
+  assert.ok(pathOf(ev({ entry: 'bug-epic', pr: true })).includes('ready'), 'a bug group\'s PR too');
+  // epic.mjs epicFv runs both feature verification stages: both councils' settings sit at the unit step.
+  const unit = flow.nodes.find((x) => x.id === 'journeys').settings;
+  for (const stage of ['testPlan', 'testAutomation']) for (const k of ['councilMembers', 'maxCouncilRounds', 'councilPassScore']) assert.ok(unit.includes(`${stage}.${k}`), `${stage}.${k}`);
+});
+
+test('"the route in full" reports a result only when the walk visits the step that establishes it with its success outcome', () => {
+  // A result's establishing outcomes are successes: none of them stops the run.
+  for (const r of flow.results) {
+    for (const b of r.by) {
+      const d = flow.decisions.find((x) => x.at === b.node);
+      for (const o of b.outcomes) {
+        assert.ok(d?.outcomes.some((x) => x.id === o), `${r.id}: ${b.node} has no outcome ${o}`);
+        for (const e of flow.edges.filter((x) => x.from === b.node && x.outcome === o)) assert.notEqual(node(e.to).kind, 'exit', `${r.id}: ${b.node}.${o} stops at ${e.to}`);
+      }
+    }
+  }
+  // Every preset, and every single-decision outcome on it: a result that says yes has its visit and outcome on the walk.
+  // The settings' facts are the setup's own values, never what the walk did.
+  let yes = 0;
+  for (const p of flow.presets) {
+    for (const d of flow.decisions) {
+      for (const o of d.outcomes) {
+        // As is, with no CI fixing round, and on a CI system without branch pipelines (the PR opens as a draft).
+        for (const values of [p.values, { ...p.values, ciMaxFixRounds: 0 }, { ...p.values, ciProvider: 'azure-pipelines' }]) {
+          const e = ev(values, { [d.id]: o.id });
+          const route = F.routeFacts(flow, e);
+          assert.deepEqual(route.allows.map((f) => [f.id, f.value]), flow.facts.filter((f) => !f.walk).map((f) => [f.id, e.facts[f.id]]), `${p.id} ${d.id}=${o.id}: the settings' facts`);
+          for (const r of route.achieves.filter((x) => x.value).map((x) => flow.results.find((y) => y.id === x.id))) {
+            yes += 1;
+            const visit = e.walk.steps.find((s) => !s.skipped && r.by.some((b) => b.node === s.node && b.outcomes.includes(s.outcome)));
+            assert.ok(visit, `${p.id} ${d.id}=${o.id}: ${r.id} says yes, but the walk (${pathOf(e).join(' ')}) never achieves it`);
+          }
+          // The other direction, read from the walk and not from the results' own `by` lists (pre-open.mjs: the PR opens
+          // only on a head CI proved green, the first time or after a fixing round, unless no pipeline ran on the push).
+          const got = results(route);
+          const visits = e.walk.steps.filter((s) => !s.skipped);
+          const opens = visits.findIndex((s) => s.node === 'open' && s.outcome === 'opened');
+          const proof = visits.slice(0, opens).filter((s) => s.node === 'branchCi' || s.node === 'ciFixRound').at(-1);
+          const at = `${p.id} ${d.id}=${o.id} (${pathOf(e).join(' ')})`;
+          if (opens >= 0 && proof) {
+            assert.equal(got.provenOnBranch, proof.outcome !== 'none', `${at}: opened after ${proof.node}=${proof.outcome}`);
+            assert.equal(got.noPipeline, proof.outcome === 'none', `${at}: opened after ${proof.node}=${proof.outcome}`);
+          }
+          // A release, read from the walk: a walk that reaches the release step, or confirms a hold, lists it, and it says yes
+          // exactly when the release is confirmed. A walk that opens a PR and goes from its green checks straight to the end
+          // never held it, so it lists none.
+          const confirmed = visits.some((s) => s.node === 'ready' && s.outcome === 'confirmed');
+          if (visits.some((s) => s.node === 'ready' || (s.node === 'hold' && s.outcome === 'confirmed'))) assert.equal(got.released, confirmed, `${at}: the release is listed and says ${confirmed}`);
+          else if (opens >= 0 && visits.some((s, i) => s.node === 'checks' && s.outcome === 'green' && visits[i + 1]?.node === 'runDone')) assert.ok(!('released' in got), `${at}: a PR never held lists no release`);
+          if ('released' in got) assert.equal(got.released, confirmed, `${at}: released`);
+          // An update is listed only for a PR already open and held, and says yes exactly when the walk updates it.
+          if (visits.some((s) => s.node === 'open' && s.outcome === 'updated')) assert.equal(got.updated, true, `${at}: updated`);
+          else if (opens >= 0 && !visits.some((s) => s.node === 'reopenHold')) assert.ok(!('updated' in got), `${at}: a freshly opened PR lists no update`);
+        }
+      }
+    }
+  }
+  assert.ok(yes > 0, 'some result is achieved');
+  // CI red on the branch with no fixing round: the run stops before the open, nothing proven, no PR.
+  const red = ev({ pr: true, ciMaxFixRounds: 0 }, { branchCi: 'red' });
+  assert.equal(red.walk.end, 'ciRed');
+  assert.deepEqual(results(F.routeFacts(flow, red)), { provenOnBranch: false, noPipeline: false, opened: false, openedHeld: false, checksGreen: false });
+  // CI red on the branch, then the fixing round goes green: the PR opens on the head CI proved again.
+  const fixed = ev({ pr: true }, { branchCi: 'red' });
+  assert.ok(pathOf(fixed).includes('ciFixRound') && pathOf(fixed).includes('open'), pathOf(fixed).join(' '));
+  assert.deepEqual(results(F.routeFacts(flow, fixed)), { provenOnBranch: true, noPipeline: false, opened: true, openedHeld: false, checksGreen: true });
+  // A check fails after the open: the PR is held for a fixing round, which goes green, and the hold is released.
+  const fixHold = ev({ pr: true }, { checks: 'failed' });
+  assert.deepEqual(pathOf(fixHold).slice(pathOf(fixHold).indexOf('checks'), pathOf(fixHold).indexOf('ready') + 1), ['checks', 'hold', 'holdFix', 'ready']);
+  assert.equal(results(F.routeFacts(flow, fixHold)).released, true, 'the release after a fixing-round hold');
+  // A CI system without branch pipelines: the PR opens as a draft and is marked ready once its checks are green.
+  assert.deepEqual(results(F.routeFacts(flow, ev({ pr: true, ciProvider: 'azure-pipelines' }))), { opened: true, openedHeld: true, checksGreen: true, released: true });
+  // A UI bug whose release is not confirmed: opened held, checks green, never marked ready.
+  const unconf = ev(flow.presets.find((x) => x.id === 'ui-bug').values, { ready: 'unconfirmed' });
+  assert.equal(unconf.walk.end, 'releaseUnconf');
+  assert.deepEqual(results(F.routeFacts(flow, unconf)), { provenOnBranch: true, noPipeline: false, opened: true, openedHeld: true, checksGreen: true, released: false });
+  // A held PR is held because of the open, not before it: a ready feature PR opened on a proven head is not held.
+  assert.equal(results(F.routeFacts(flow, ev({ pr: true }))).openedHeld, false);
 });
 
 test('a CI system without branch pipelines: no proof before the open, the PR opens as a draft and is marked ready when green', () => {
@@ -442,7 +734,6 @@ test('resume and requeue re-enter where the run stopped', () => {
   assert.equal(refused[1], 'push');
   assert.equal(pathOf(ev({ ...r, analysis: true }, { resume: 'refused' }))[1], 'analysisGate');
   assert.equal(pathOf(ev(r, { resume: 'ci-wait' }))[1], 'checks');
-  assert.equal(pathOf(ev(r, { resume: 'adopted' }))[1], 'checks');
   assert.equal(pathOf(ev(r, { resume: 'held' }))[1], 'checks', 'an unconfirmed hold or release resumes at the CI wait');
   assert.equal(ev(r, { resume: 'gate-failed' }).walk.steps[1].node, 'analysisGate', 'gate-assessment-failed replays the delivery');
   assert.equal(pathOf(ev(r, { resume: 'approved' }))[1], 'testPlan');
@@ -456,6 +747,20 @@ test('resume and requeue re-enter where the run stopped', () => {
 });
 
 // ---- routes the docs promise (resume with a hold, re-delivery, bypasses, the post-open fixing loop) ---------------------
+
+test('#12: an adopted draft PR is recorded as a hold and released when green; an adopted ready PR has no hold', () => {
+  const r = { entry: 'resume', ticket: 'feature', pr: true };
+  const draft = pathOf(ev(r, { resume: 'adopted-draft' }));
+  assert.deepEqual(draft.slice(0, 4), ['resume', 'checks', 'ready', 'runDone'], 'the draft is released (marked ready) after a green wait');
+  const ready = pathOf(ev(r, { resume: 'adopted-ready' }));
+  assert.deepEqual(ready.slice(0, 3), ['resume', 'checks', 'runDone'], 'a ready PR is not released again');
+  assert.ok(!ready.includes('ready'));
+  // An adopted bug PR publishes its saved rating first, as adoptOpenedPr does, and a failed publish holds it.
+  const bug = { entry: 'resume', ticket: 'ui-bug', severity: 'High', pr: true };
+  assert.deepEqual(pathOf(ev(bug, { resume: 'adopted-draft' })).slice(0, 3), ['resume', 'gatePublish', 'checks']);
+  assert.equal(ev(bug, { resume: 'adopted-ready', gatePublish: 'unheld' }).walk.end, 'holdFailed');
+  assert.equal(ev(bug, { resume: 'adopted-draft', gatePublish: 'unpublished' }).walk.end, 'gateAssessFailed');
+});
 
 test('no step is switched on or off by a walk fact: only edges and outcomes read them', () => {
   const walkFacts = new Set(flow.facts.filter((f) => f.walk).map((f) => f.id));
@@ -571,7 +876,7 @@ test('step details: the outcomes and destinations are those of the walk\'s visit
 });
 
 test('the configuration round-trips through the URL hash, and the command line matches it', () => {
-  const input = { entry: 'feature-epic', prSplit: 'story', pr: true, 'council.architectureReview': true, maxReturns: 3 };
+  const input = { entry: 'feature-epic', prSplit: 'story', pr: true, 'architectureReview.councilMembers': 3, 'prCheck.councilPassScore': 8.5, maxReturns: 3 };
   const hash = F.encodeHash(flow, input, { prCheck: 'light' }, { view: 'remove' });
   const back = F.decodeHash(flow, hash);
   assert.deepEqual(F.resolve(flow, back.input).values, F.resolve(flow, input).values);
@@ -585,12 +890,12 @@ test('the configuration round-trips through the URL hash, and the command line m
 
 test('council discussion: no step without a seated council or without the intercom; with both, one shared step and its four outcomes', () => {
   const view = (e) => Object.fromEntries(F.decisionView(flow, e, 'discussion').visits[0].outcomes.map((o) => [o.id, o.possible ? o.to.sort() : null]));
-  assert.notEqual(ev({ pr: true, 'council.intercom.enabled': true }).nodes.discussion.state, 'active', 'no council seated: no discussion');
-  const councilOnly = ev({ pr: true, 'council.architectureReview': true });
+  assert.notEqual(ev({ pr: true, 'council.intercom.enabled': true }).nodes.discussion.state, 'active', 'one counted member everywhere: no discussion');
+  const councilOnly = ev({ pr: true, 'architectureReview.councilMembers': 3 });
   assert.notEqual(councilOnly.nodes.discussion.state, 'active', 'council on, intercom off: no discussion');
   assert.equal(councilOnly.decisions.review.available.includes('owner'), false);
 
-  const both = { pr: true, 'council.architectureReview': true, 'council.intercom.enabled': true };
+  const both = { pr: true, 'architectureReview.councilMembers': 3, 'council.intercom.enabled': true };
   const e = ev(both);
   assert.equal(e.nodes.discussion.state, 'active');
   assert.ok(e.edges.some((x) => x.from === 'review' && x.to === 'discussion' && x.live), 'the review council uses it');
@@ -601,7 +906,8 @@ test('council discussion: no step without a seated council or without the interc
   assert.equal(ev(both, { review: 'owner' }).walk.end, 'reviewFailed', 'owner question: the review stops for a person');
 
   // Where a model rules on splits (pairs, PR check), and per stage where an owner question stops.
-  const all = { pr: true, 'council.intercom.enabled': true, 'council.pairVerify': true, 'council.testPlan': true, 'council.testAutomation': true, 'council.prCheck': true };
+  const all = { pr: true, 'council.intercom.enabled': true, 'implement.councilMembers': 3, 'testPlan.councilMembers': 3, 'testAutomation.councilMembers': 3, 'prCheck.councilMembers': 3 };
+  assert.deepEqual(view(ev({ pr: true, 'council.intercom.enabled': true, 'council.members': 3, 'architectureReview.councilMembers': 1 })), view(ev(all)), 'council.members seats every stage a stage does not override');
   assert.deepEqual(view(ev(all)), { settled: ['councilMerge'], ruled: ['councilMerge'], owner: ['fvFailed', 'implFailed', 'needsDecision'], unavailable: ['councilMerge'] });
   assert.equal(view(ev({ ...all, 'council.intercom.onSplit': 'owner' })).ruled, null, 'onSplit owner: no ruling');
   assert.equal(ev(all, { verifier: 'owner' }).walk.end, 'implFailed');

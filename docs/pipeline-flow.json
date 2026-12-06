@@ -1,31 +1,37 @@
 {
-  "$comment": "Single source of truth for docs/pipeline-explorer.html and the Mermaid spine (scripts/docs/build-explorer.mjs). It models what the runner's rules say will happen for a configuration; it does not run anything. Settings name their real config path or CLI flag and say where the code keeps their default and allowed values (`checks`, verified by scripts/docs/test/pipeline-flow.test.mjs). Conditions are data: {\"eq\":[ref,value]}, {\"in\":[ref,[values]]}, {\"is\":ref}, {\"not\":c}, {\"all\":[c]}, {\"any\":[c]}, {\"gt\":[ref,n]}; a ref is a setting id or a fact id. A fact with \"walk\": true starts false and is set by the edges the walk takes ({\"set\":{fact:true}}); an outcome with cyclesLeft or cyclesUsed (a setting id) is offered only before, or once, that many visits of its step. Doc links are relative to docs/.",
+  "$comment": "Single source of truth for docs/pipeline-explorer.html and the Mermaid spine (scripts/docs/build-explorer.mjs). It models what the runner's rules say will happen for a configuration; it does not run anything. Settings name their real config path or CLI flag and say where the code keeps their default and allowed values (`checks`, verified by scripts/docs/test/pipeline-flow.test.mjs). Conditions are data: {\"eq\":[ref,value]}, {\"in\":[ref,[values]]}, {\"is\":ref}, {\"not\":c}, {\"all\":[c]}, {\"any\":[c]}, {\"gt\":[ref,n]}; a ref is a setting id or a fact id. A fact is a condition (\"is\"), a lookup (\"select\") or the first value that is set ({\"first\":[refs]}: a stage's council members, else council.members). Every node sits in one of the ordered phases, every exit names the stopAction it asks of the owner, and todo lists what the owner does per moment (scripts/docs/lib/flow-eval.mjs: phaseView, stopsByAction, todoFor). A fact with \"walk\": true starts false and is set by the edges the walk takes ({\"set\":{fact:true}}). A result is what a path achieves, apart from what the settings allow: it holds only when the walk visits one of its \"by\" steps with one of that step's success outcomes (and its \"when\" holds right after that visit), and is listed only when its \"applies\" holds at the end of the walk, so \"the route in full\" never reports a result the path did not reach (flow-eval.mjs routeFacts). An outcome with cyclesLeft or cyclesUsed (a setting id) is offered only before, or once, that many visits of its step. Doc links are relative to docs/.",
   "version": 1,
-  "factoryVersion": "0.2.115",
+  "factoryVersion": "0.2.116",
   "kinds": {
     "agent": {
       "label": "Agent",
-      "help": "A fresh headless agent process (a model call)."
+      "help": "A fresh headless agent process (a model call).",
+      "you": "Nothing while it runs. Its result shows on the card and in the run log."
     },
     "harness": {
       "label": "Harness",
-      "help": "Deterministic runner code: no agent, no model call (unless it says it calls one)."
+      "help": "Deterministic runner code: no agent, no model call (unless it says it calls one).",
+      "you": "Nothing. The runner does this on its own."
     },
     "service": {
       "label": "Outside service",
-      "help": "Reached through a pluggable adapter (code host, tracker, CI system)."
+      "help": "Reached through a pluggable adapter (code host, tracker, CI system).",
+      "you": "Nothing here. The settings pick the product the adapter talks to."
     },
     "record": {
       "label": "Record",
-      "help": "What the run writes and reports."
+      "help": "What the run writes and reports.",
+      "you": "Nothing. This is what the run writes and reports."
     },
     "exit": {
       "label": "Exit",
-      "help": "The run stops here for this ticket; a person decides what happens next."
+      "help": "The run stops here for this ticket. A person decides what happens next.",
+      "you": "See what the stop asks of you."
     },
     "person": {
       "label": "Person",
-      "help": "A person acts."
+      "help": "A person acts.",
+      "you": "This step is yours."
     }
   },
   "lanes": [
@@ -36,6 +42,241 @@
     "Pending Review",
     "Done",
     "Failed"
+  ],
+  "phases": [
+    {
+      "id": "story",
+      "label": "Story",
+      "lane": "Backlog",
+      "help": "A rough request becomes a ticket: the story council drafts it and the owner approves it once."
+    },
+    {
+      "id": "start",
+      "label": "Start",
+      "lane": "In Progress",
+      "help": "The run starts or resumes, syncs the board and claims the card."
+    },
+    {
+      "id": "implement",
+      "label": "Implement",
+      "lane": "In Progress",
+      "help": "The ticket is planned, written in pairs and verified subtask by subtask."
+    },
+    {
+      "id": "review",
+      "label": "Review",
+      "lane": "In Progress",
+      "help": "The rules are proved, the policy engine runs and the architecture review approves the code."
+    },
+    {
+      "id": "verify",
+      "label": "Verify",
+      "lane": "Testing",
+      "help": "Test plan, automated tests and the PR check, with the councils that judge them."
+    },
+    {
+      "id": "publish",
+      "label": "Publish",
+      "lane": "Testing",
+      "help": "What CI runs is run here first, the branch is pushed and CI is proven on its head."
+    },
+    {
+      "id": "evidence",
+      "label": "Evidence",
+      "lane": "Testing",
+      "help": "The bug rating, the scan, the demo videos and the API section for the PR body."
+    },
+    {
+      "id": "pullRequest",
+      "label": "Pull request",
+      "lane": "Pending Review",
+      "help": "The PR opens, its checks are waited for, and a hold is released when they are green."
+    },
+    {
+      "id": "gate",
+      "label": "Gate",
+      "lane": "Pending Review",
+      "help": "The review gate decides: auto-merge or a person approves."
+    },
+    {
+      "id": "merged",
+      "label": "Merged",
+      "lane": "Done",
+      "help": "The PR is merged and the card moves to Done."
+    }
+  ],
+  "stopActions": [
+    {
+      "id": "answer",
+      "label": "Answer on the ticket",
+      "count": "where you answer on the ticket",
+      "todo": "Answer the questions on the card and tick Resolved. The ticket runs again with your answers."
+    },
+    {
+      "id": "fix",
+      "label": "Fix outside and run again",
+      "count": "where you fix the cause outside and run it again",
+      "todo": "Fix the cause outside the ticket (the code by hand, a tool, the host or a setting), then resume or run it again."
+    },
+    {
+      "id": "decide",
+      "label": "Decide on a held PR",
+      "count": "where you decide on a held PR",
+      "todo": "Check the open PR on the host and decide: fix it on the branch, release it, or tick Resolved."
+    },
+    {
+      "id": "none",
+      "label": "Nothing",
+      "count": "where nothing is asked of you",
+      "todo": "Nothing. The ticket runs once its cause clears.",
+      "asks": false
+    }
+  ],
+  "moments": [
+    {
+      "id": "before",
+      "label": "Before the run"
+    },
+    {
+      "id": "pr",
+      "label": "When the PR opens"
+    },
+    {
+      "id": "failed",
+      "label": "If a card lands in Failed"
+    }
+  ],
+  "todo": [
+    {
+      "moment": "before",
+      "node": "storyWriting",
+      "when": {
+        "eq": [
+          "entry",
+          "story"
+        ]
+      },
+      "title": "Answer the story review",
+      "text": "The story council drafts the ticket from your rough request. It ends with one review comment on the card: approve, change or reject the story, each rule and each question, then tick Resolved."
+    },
+    {
+      "moment": "before",
+      "node": "run",
+      "when": {
+        "not": {
+          "in": [
+            "entry",
+            [
+              "resume",
+              "story"
+            ]
+          ]
+        }
+      },
+      "title": "Write the ticket, then start the run",
+      "text": "Put the acceptance criteria on the ticket. Every agent builds, tests and checks against them."
+    },
+    {
+      "moment": "before",
+      "node": "resume",
+      "when": {
+        "eq": [
+          "entry",
+          "resume"
+        ]
+      },
+      "title": "Resume the stopped run",
+      "text": "Run implement resume, or tick Resolved on the Failed card so the requeue runs the ticket again with your answers."
+    },
+    {
+      "moment": "before",
+      "node": "storyWriting",
+      "possible": true,
+      "when": {
+        "all": [
+          {
+            "is": "rules"
+          },
+          {
+            "not": {
+              "eq": [
+                "entry",
+                "story"
+              ]
+            }
+          }
+        ]
+      },
+      "title": "Review the rules of the ticket's area",
+      "text": "When the question round or the plan finds the ticket's files in an area with approved rules, the ticket waits in Backlog for your one review before it is implemented. Keep or change each rule of the area, then tick Resolved."
+    },
+    {
+      "moment": "before",
+      "node": "proofs",
+      "when": {
+        "is": "rules"
+      },
+      "title": "Keep the rules approved",
+      "text": "The proof stage checks only the approved rules in the change's area. A rule you have not approved is not checked."
+    },
+    {
+      "moment": "pr",
+      "node": "doneNoPr",
+      "when": {
+        "not": {
+          "is": "pr"
+        }
+      },
+      "title": "Review the branch: no PR opens",
+      "text": "Without --pr the change is verified and committed on its branch. The card waits in Pending Review with its evidence. Run with --pr to open one."
+    },
+    {
+      "moment": "pr",
+      "node": "hold",
+      "when": {
+        "all": [
+          {
+            "is": "pr"
+          },
+          {
+            "is": "ciWaitEnabled"
+          },
+          {
+            "is": "fixAfterOpen"
+          }
+        ]
+      },
+      "title": "Decide only if a fixing round fails",
+      "text": "A check that fails after the open puts the PR on hold for a fixing round. It is released when every check is green.",
+      "asks": false,
+      "possible": true
+    },
+    {
+      "moment": "pr",
+      "node": "autoMerge",
+      "when": {
+        "all": [
+          {
+            "is": "pr"
+          },
+          {
+            "is": "autoMergeEligible"
+          }
+        ]
+      },
+      "title": "Nothing: it merges on its own",
+      "text": "A Low-rated bug fix with high confidence merges without a review.",
+      "asks": false
+    },
+    {
+      "moment": "pr",
+      "node": "approval",
+      "when": {
+        "is": "pr"
+      },
+      "title": "Review the PR and approve it",
+      "text": "A bug PR needs the approvals its severity asks for. A feature PR follows the repository's branch rules."
+    }
   ],
   "groups": [
     {
@@ -65,6 +306,20 @@
     {
       "id": "products",
       "label": "Code host, tracker and CI"
+    }
+  ],
+  "fixedSeats": [
+    {
+      "id": "clean-code",
+      "label": "the clean-code reviewer",
+      "help": "Sits on every council beside the counted members. No setting removes it.",
+      "checks": [
+        {
+          "module": "scripts/pipeline/lib/council-config.mjs",
+          "export": "CLEAN_CODE_SEAT",
+          "equals": "clean-code"
+        }
+      ]
     }
   ],
   "settings": [
@@ -134,7 +389,7 @@
         "ui-bug": "UI bug",
         "backend-bug": "Backend bug"
       },
-      "help": "A bug is a ticket of type bug (or a BUG-n key). A UI bug's verified plan has a browser case a changed spec runs; a backend bug's reproduction case drives the service through its public interface.",
+      "help": "A bug is a ticket of type bug (or a BUG-n key). A UI bug's verified plan has a browser case a changed spec runs. A backend bug's reproduction case drives the service through its public interface.",
       "doc": "ai-pipeline/pr-demo-video.md#bugs-before-and-after-the-fix",
       "checks": [
         {
@@ -152,7 +407,7 @@
     {
       "id": "changes",
       "group": "scenario",
-      "label": "The change touches",
+      "label": "What the change touches",
       "kind": "scenario",
       "type": "enum",
       "values": [
@@ -166,7 +421,7 @@
         "backend": "Backend only",
         "both": "Frontend and backend"
       },
-      "help": "Decided by the project model (project.frontendPaths, service kinds, prVideo.backendPaths). Frontend gets the demo video; any backend change gets the API changes section, mixed changes included.",
+      "help": "Decided by the project model (project.frontendPaths, service kinds, prVideo.backendPaths). Frontend gets the demo video. Any backend change gets the API changes section, mixed changes included.",
       "doc": "ai-pipeline/pr-demo-video.md#which-prs-get-what",
       "checks": [
         {
@@ -179,7 +434,7 @@
     {
       "id": "pr",
       "group": "scenario",
-      "label": "--pr (open a PR)",
+      "label": "Open a PR",
       "kind": "cli",
       "flag": "--pr",
       "type": "boolean",
@@ -196,7 +451,7 @@
     {
       "id": "severity",
       "group": "scenario",
-      "label": "Triage severity (bug PR)",
+      "label": "Triage severity",
       "kind": "scenario",
       "type": "enum",
       "values": [
@@ -235,7 +490,11 @@
           "path": "implement.reviewGate.confidence.highMinScore",
           "exists": true
         }
-      ]
+      ],
+      "valueLabels": {
+        "high": "High",
+        "low": "Low"
+      }
     },
     {
       "id": "delivery",
@@ -250,7 +509,7 @@
         "story"
       ],
       "default": "epic",
-      "help": "story: every ticket of an epic gets its own branch and PR, with no epic plan.",
+      "help": "One plan for the epic: the orchestrator plans the epic and delivers it in units. Each ticket on its own: every ticket of the epic gets its own branch and PR, with no epic plan.",
       "doc": "ai-pipeline/implement.md#delivery-modes",
       "checks": [
         {
@@ -265,7 +524,11 @@
           "code": "scripts/implement/implement.mjs",
           "includes": "['epic', 'story'].includes(delivery)"
         }
-      ]
+      ],
+      "valueLabels": {
+        "epic": "One plan for the epic",
+        "story": "Each ticket on its own"
+      }
     },
     {
       "id": "grouping",
@@ -281,7 +544,7 @@
         "ticket"
       ],
       "default": "auto",
-      "help": "Precedence: an explicit grouping wins (epic: one PR; ticket: one PR per ticket, no planner), then a strict bug majority (bug groups), then the PR split.",
+      "help": "An explicit grouping wins: one PR for the epic, or one PR per ticket with no planner. Automatic: a strict bug majority makes bug groups, otherwise the PR split decides.",
       "doc": "ai-pipeline/implement.md#how-an-epic-is-split-into-prs",
       "checks": [
         {
@@ -297,12 +560,17 @@
           "usage": "scripts/implement/implement.mjs",
           "flagValues": "--grouping"
         }
-      ]
+      ],
+      "valueLabels": {
+        "auto": "Automatic",
+        "epic": "One PR for the epic",
+        "ticket": "One PR per ticket"
+      }
     },
     {
       "id": "prSplit",
       "group": "delivery",
-      "label": "PR split (feature epic)",
+      "label": "PR split",
       "kind": "config",
       "config": "implement.epic.prSplit",
       "flag": "--pr-split",
@@ -313,7 +581,7 @@
         "groups"
       ],
       "default": "epic",
-      "help": "epic: one PR; story: one PR per story; groups: PRs of stories the orchestrator groups. Applies only when the epic is not mostly bugs and grouping is auto.",
+      "help": "One PR, one PR per story, or PRs of stories the orchestrator groups. Applies only when the epic is not mostly bugs and grouping is automatic.",
       "doc": "ai-pipeline/implement.md#how-an-epic-is-split-into-prs",
       "checks": [
         {
@@ -329,7 +597,12 @@
           "usage": "scripts/implement/implement.mjs",
           "flagValues": "--pr-split"
         }
-      ]
+      ],
+      "valueLabels": {
+        "epic": "One PR",
+        "story": "One PR per story",
+        "groups": "PRs by group"
+      }
     },
     {
       "id": "epicFeatureVerification",
@@ -368,180 +641,483 @@
           "json": "scripts/pr-check/config.json",
           "path": "prCheck.mode"
         }
-      ]
+      ],
+      "valueLabels": {
+        "fix": "Check and fix",
+        "report": "Report only",
+        "off": "Off"
+      }
     },
     {
-      "id": "council.pairVerify",
+      "id": "council.members",
       "group": "council",
-      "label": "pairVerify",
+      "label": "Members per council",
       "kind": "config",
-      "config": "implement.councilMembers",
-      "type": "boolean",
-      "default": false,
-      "seat": "pairVerify",
-      "help": "Seat a council of three from models.pool instead of the stage's own verifier alone (implement.councilMembers, shared by both pair verifiers).",
+      "config": "council.members",
+      "type": "integer",
+      "min": 1,
+      "max": 10,
+      "default": 1,
+      "help": "How many counted members every council seats, from models.pool. 1 seats the stage's own verifier. The clean-code seat sits beside them and is never counted, so 1 sits 2. A stage's own council members setting overrides it.",
       "doc": "ai-pipeline/council.md#seats",
       "checks": [
         {
-          "module": "scripts/pipeline/lib/council-config.mjs",
-          "export": "COUNCIL_STAGES",
-          "hasKey": "pairVerify"
+          "json": "scripts/pipeline/config.json",
+          "path": "council.members"
         },
         {
-          "json": "scripts/implement/config.json",
-          "path": "implement.councilMembers",
-          "exists": true
+          "described": "council.members"
         }
       ]
     },
     {
-      "id": "council.pairUiVerify",
+      "id": "implement.councilMembers",
       "group": "council",
-      "label": "pairUiVerify",
+      "label": "Pair verifier council members",
       "kind": "config",
       "config": "implement.councilMembers",
-      "type": "boolean",
-      "default": false,
-      "seat": "pairUiVerify",
-      "help": "Seat a council of three from models.pool instead of the stage's own verifier alone (implement.councilMembers, shared by both pair verifiers).",
+      "type": "integer",
+      "min": 1,
+      "max": 10,
+      "nullable": true,
+      "inherits": "council.members",
+      "default": null,
+      "help": "How many counted members sit on the pair verifier and pair UI verifier councils, beside the fixed clean-code seat. Leave it empty to use Members per council.",
       "doc": "ai-pipeline/council.md#seats",
       "checks": [
         {
-          "module": "scripts/pipeline/lib/council-config.mjs",
-          "export": "COUNCIL_STAGES",
-          "hasKey": "pairUiVerify"
+          "json": "scripts/implement/config.json",
+          "path": "implement.councilMembers"
         },
         {
-          "json": "scripts/implement/config.json",
-          "path": "implement.councilMembers",
-          "exists": true
+          "described": "implement.councilMembers"
+        },
+        {
+          "module": "scripts/pipeline/lib/council-config.mjs",
+          "export": "COUNCIL_STAGES",
+          "sectionOf": "implement"
         }
       ]
     },
     {
-      "id": "council.architectureReview",
+      "id": "implement.maxCouncilRounds",
       "group": "council",
-      "label": "architectureReview",
+      "label": "Pair verifier council rounds",
+      "kind": "config",
+      "config": "implement.maxCouncilRounds",
+      "type": "integer",
+      "min": 1,
+      "max": 50,
+      "default": 3,
+      "help": "Rounds a pair gets before it escalates to the orchestrator (rewrite or takeover, once).",
+      "doc": "ai-pipeline/implement-reference.md#limits",
+      "checks": [
+        {
+          "json": "scripts/implement/config.json",
+          "path": "implement.maxCouncilRounds"
+        },
+        {
+          "described": "implement.maxCouncilRounds"
+        }
+      ]
+    },
+    {
+      "id": "implement.councilPassScore",
+      "group": "council",
+      "label": "Pair verifier pass score",
+      "kind": "config",
+      "config": "implement.councilPassScore",
+      "type": "number",
+      "min": 0,
+      "max": 10,
+      "decimals": 1,
+      "default": 9.5,
+      "help": "The score every blocking member of the pair verifier (and pair UI verifier) council must give, with no blocking finding standing, for it to pass (any council size).",
+      "doc": "ai-pipeline/council.md#configuration",
+      "checks": [
+        {
+          "json": "scripts/implement/config.json",
+          "path": "implement.councilPassScore"
+        },
+        {
+          "described": "implement.councilPassScore"
+        }
+      ]
+    },
+    {
+      "id": "architectureReview.councilMembers",
+      "group": "council",
+      "label": "Architecture review council members",
       "kind": "config",
       "config": "architectureReview.councilMembers",
-      "type": "boolean",
-      "default": false,
-      "seat": "architectureReview",
-      "help": "Seat a council of three from models.pool instead of the stage's own verifier alone (architectureReview.councilMembers).",
+      "type": "integer",
+      "min": 1,
+      "max": 10,
+      "nullable": true,
+      "inherits": "council.members",
+      "default": null,
+      "help": "How many counted members sit on the architecture review council, beside the fixed clean-code seat. Leave it empty to use Members per council.",
       "doc": "ai-pipeline/council.md#seats",
       "checks": [
-        {
-          "module": "scripts/pipeline/lib/council-config.mjs",
-          "export": "COUNCIL_STAGES",
-          "hasKey": "architectureReview"
-        },
         {
           "json": "scripts/review/config.json",
-          "path": "architectureReview.councilMembers",
-          "exists": true
+          "path": "architectureReview.councilMembers"
+        },
+        {
+          "described": "architectureReview.councilMembers"
+        },
+        {
+          "module": "scripts/pipeline/lib/council-config.mjs",
+          "export": "COUNCIL_STAGES",
+          "sectionOf": "architectureReview"
         }
       ]
     },
     {
-      "id": "council.testPlan",
+      "id": "architectureReview.maxCouncilRounds",
       "group": "council",
-      "label": "testPlan",
+      "label": "Architecture review council rounds",
+      "kind": "config",
+      "config": "architectureReview.maxCouncilRounds",
+      "type": "integer",
+      "min": 1,
+      "max": 50,
+      "default": 5,
+      "help": "Architecture review rounds before the review escalates.",
+      "doc": "ai-pipeline/review.md#the-policy-step-engine-and-policy",
+      "checks": [
+        {
+          "json": "scripts/review/config.json",
+          "path": "architectureReview.maxCouncilRounds"
+        },
+        {
+          "described": "architectureReview.maxCouncilRounds"
+        }
+      ]
+    },
+    {
+      "id": "architectureReview.councilPassScore",
+      "group": "council",
+      "label": "Architecture review pass score",
+      "kind": "config",
+      "config": "architectureReview.councilPassScore",
+      "type": "number",
+      "min": 0,
+      "max": 10,
+      "decimals": 1,
+      "default": 9.5,
+      "help": "The score every blocking member of the architecture review council must give, with no blocking finding standing, for it to pass (any council size).",
+      "doc": "ai-pipeline/council.md#configuration",
+      "checks": [
+        {
+          "json": "scripts/review/config.json",
+          "path": "architectureReview.councilPassScore"
+        },
+        {
+          "described": "architectureReview.councilPassScore"
+        }
+      ]
+    },
+    {
+      "id": "testPlan.councilMembers",
+      "group": "council",
+      "label": "Test plan council members",
       "kind": "config",
       "config": "testPlan.councilMembers",
-      "type": "boolean",
-      "default": false,
-      "seat": "testPlan",
-      "help": "Seat a council of three from models.pool instead of the stage's own verifier alone (testPlan.councilMembers).",
+      "type": "integer",
+      "min": 1,
+      "max": 10,
+      "nullable": true,
+      "inherits": "council.members",
+      "default": null,
+      "help": "How many counted members sit on the test plan council, beside the fixed clean-code seat. Leave it empty to use Members per council.",
       "doc": "ai-pipeline/council.md#seats",
       "checks": [
         {
-          "module": "scripts/pipeline/lib/council-config.mjs",
-          "export": "COUNCIL_STAGES",
-          "hasKey": "testPlan"
+          "json": "scripts/feature-verification/config.json",
+          "path": "testPlan.councilMembers"
         },
         {
-          "json": "scripts/feature-verification/config.json",
-          "path": "testPlan.councilMembers",
-          "exists": true
+          "described": "testPlan.councilMembers"
+        },
+        {
+          "module": "scripts/pipeline/lib/council-config.mjs",
+          "export": "COUNCIL_STAGES",
+          "sectionOf": "testPlan"
         }
       ]
     },
     {
-      "id": "council.testAutomation",
+      "id": "testPlan.maxCouncilRounds",
       "group": "council",
-      "label": "testAutomation",
+      "label": "Test plan council rounds",
+      "kind": "config",
+      "config": "testPlan.maxCouncilRounds",
+      "type": "integer",
+      "min": 1,
+      "max": 50,
+      "default": 5,
+      "help": "How many rounds the test plan council gets before the stage escalates to a person (any council size).",
+      "doc": "ai-pipeline/council.md#configuration",
+      "checks": [
+        {
+          "json": "scripts/feature-verification/config.json",
+          "path": "testPlan.maxCouncilRounds"
+        },
+        {
+          "described": "testPlan.maxCouncilRounds"
+        }
+      ]
+    },
+    {
+      "id": "testPlan.councilPassScore",
+      "group": "council",
+      "label": "Test plan pass score",
+      "kind": "config",
+      "config": "testPlan.councilPassScore",
+      "type": "number",
+      "min": 0,
+      "max": 10,
+      "decimals": 1,
+      "default": 9,
+      "help": "The score every blocking member of the test plan council must give, with no blocking finding standing, for it to pass (any council size).",
+      "doc": "ai-pipeline/council.md#configuration",
+      "checks": [
+        {
+          "json": "scripts/feature-verification/config.json",
+          "path": "testPlan.councilPassScore"
+        },
+        {
+          "described": "testPlan.councilPassScore"
+        }
+      ]
+    },
+    {
+      "id": "testAutomation.councilMembers",
+      "group": "council",
+      "label": "Test automation council members",
       "kind": "config",
       "config": "testAutomation.councilMembers",
-      "type": "boolean",
-      "default": false,
-      "seat": "testAutomation",
-      "help": "Seat a council of three from models.pool instead of the stage's own verifier alone (testAutomation.councilMembers).",
+      "type": "integer",
+      "min": 1,
+      "max": 10,
+      "nullable": true,
+      "inherits": "council.members",
+      "default": null,
+      "help": "How many counted members sit on the test automation council, beside the fixed clean-code seat. Leave it empty to use Members per council.",
       "doc": "ai-pipeline/council.md#seats",
       "checks": [
-        {
-          "module": "scripts/pipeline/lib/council-config.mjs",
-          "export": "COUNCIL_STAGES",
-          "hasKey": "testAutomation"
-        },
         {
           "json": "scripts/feature-verification/config.json",
-          "path": "testAutomation.councilMembers",
-          "exists": true
+          "path": "testAutomation.councilMembers"
+        },
+        {
+          "described": "testAutomation.councilMembers"
+        },
+        {
+          "module": "scripts/pipeline/lib/council-config.mjs",
+          "export": "COUNCIL_STAGES",
+          "sectionOf": "testAutomation"
         }
       ]
     },
     {
-      "id": "council.prCheck",
+      "id": "testAutomation.maxCouncilRounds",
       "group": "council",
-      "label": "prCheck",
+      "label": "Test automation council rounds",
+      "kind": "config",
+      "config": "testAutomation.maxCouncilRounds",
+      "type": "integer",
+      "min": 1,
+      "max": 50,
+      "default": 5,
+      "help": "How many rounds the test automation council gets before the stage escalates to a person (any council size).",
+      "doc": "ai-pipeline/council.md#configuration",
+      "checks": [
+        {
+          "json": "scripts/feature-verification/config.json",
+          "path": "testAutomation.maxCouncilRounds"
+        },
+        {
+          "described": "testAutomation.maxCouncilRounds"
+        }
+      ]
+    },
+    {
+      "id": "testAutomation.councilPassScore",
+      "group": "council",
+      "label": "Test automation pass score",
+      "kind": "config",
+      "config": "testAutomation.councilPassScore",
+      "type": "number",
+      "min": 0,
+      "max": 10,
+      "decimals": 1,
+      "default": 9,
+      "help": "The score every blocking member of the test automation council must give, with no blocking finding standing, for it to pass (any council size).",
+      "doc": "ai-pipeline/council.md#configuration",
+      "checks": [
+        {
+          "json": "scripts/feature-verification/config.json",
+          "path": "testAutomation.councilPassScore"
+        },
+        {
+          "described": "testAutomation.councilPassScore"
+        }
+      ]
+    },
+    {
+      "id": "prCheck.councilMembers",
+      "group": "council",
+      "label": "PR check council members",
       "kind": "config",
       "config": "prCheck.councilMembers",
-      "type": "boolean",
-      "default": false,
-      "seat": "prCheck",
-      "help": "Seat a council of three from models.pool instead of the stage's own verifier alone (prCheck.councilMembers).",
+      "type": "integer",
+      "min": 1,
+      "max": 10,
+      "nullable": true,
+      "inherits": "council.members",
+      "default": null,
+      "help": "How many counted members sit on the PR check council, beside the fixed clean-code seat. Leave it empty to use Members per council.",
       "doc": "ai-pipeline/council.md#seats",
       "checks": [
         {
-          "module": "scripts/pipeline/lib/council-config.mjs",
-          "export": "COUNCIL_STAGES",
-          "hasKey": "prCheck"
+          "json": "scripts/pr-check/config.json",
+          "path": "prCheck.councilMembers"
         },
         {
-          "json": "scripts/pr-check/config.json",
-          "path": "prCheck.councilMembers",
-          "exists": true
+          "described": "prCheck.councilMembers"
+        },
+        {
+          "module": "scripts/pipeline/lib/council-config.mjs",
+          "export": "COUNCIL_STAGES",
+          "sectionOf": "prCheck"
         }
       ]
     },
     {
-      "id": "council.storyWriting",
+      "id": "prCheck.maxCouncilRounds",
       "group": "council",
-      "label": "storyWriting",
+      "label": "PR check rounds",
+      "kind": "config",
+      "config": "prCheck.maxCouncilRounds",
+      "type": "integer",
+      "min": 1,
+      "max": 50,
+      "default": 3,
+      "help": "How many rounds the PR check gets, in delivery, in an epic, in a CI fix and by hand (--max-rounds overrides it for a run by hand), before it escalates.",
+      "doc": "ai-pipeline/council.md#configuration",
+      "checks": [
+        {
+          "json": "scripts/pr-check/config.json",
+          "path": "prCheck.maxCouncilRounds"
+        },
+        {
+          "described": "prCheck.maxCouncilRounds"
+        }
+      ]
+    },
+    {
+      "id": "prCheck.councilPassScore",
+      "group": "council",
+      "label": "PR check pass score",
+      "kind": "config",
+      "config": "prCheck.councilPassScore",
+      "type": "number",
+      "min": 0,
+      "max": 10,
+      "decimals": 1,
+      "default": 9.5,
+      "help": "The score every blocking member of the PR check council must give, with no blocking finding standing, for it to pass (any council size).",
+      "doc": "ai-pipeline/council.md#configuration",
+      "checks": [
+        {
+          "json": "scripts/pr-check/config.json",
+          "path": "prCheck.councilPassScore"
+        },
+        {
+          "described": "prCheck.councilPassScore"
+        }
+      ]
+    },
+    {
+      "id": "storyWriting.councilMembers",
+      "group": "council",
+      "label": "Story council members",
       "kind": "config",
       "config": "storyWriting.councilMembers",
-      "type": "boolean",
-      "default": false,
-      "seat": "storyWriting",
-      "help": "Seat a council of three from models.pool instead of the stage's own verifier alone (storyWriting.councilMembers).",
+      "type": "integer",
+      "min": 1,
+      "max": 10,
+      "nullable": true,
+      "inherits": "council.members",
+      "default": null,
+      "help": "How many counted members sit on the story council, beside the fixed clean-code seat. Leave it empty to use Members per council.",
       "doc": "ai-pipeline/council.md#seats",
       "checks": [
         {
-          "module": "scripts/pipeline/lib/council-config.mjs",
-          "export": "COUNCIL_STAGES",
-          "hasKey": "storyWriting"
+          "json": "scripts/story/config.json",
+          "path": "storyWriting.councilMembers"
         },
         {
+          "described": "storyWriting.councilMembers"
+        },
+        {
+          "module": "scripts/pipeline/lib/council-config.mjs",
+          "export": "COUNCIL_STAGES",
+          "sectionOf": "storyWriting"
+        }
+      ]
+    },
+    {
+      "id": "storyWriting.maxCouncilRounds",
+      "group": "council",
+      "label": "Story council rounds",
+      "kind": "config",
+      "config": "storyWriting.maxCouncilRounds",
+      "type": "integer",
+      "min": 1,
+      "max": 50,
+      "default": 3,
+      "help": "How many rounds the story council gets before the review is posted anyway, with the blocking findings still standing (any council size).",
+      "doc": "ai-pipeline/council.md#configuration",
+      "checks": [
+        {
           "json": "scripts/story/config.json",
-          "path": "storyWriting.councilMembers",
-          "exists": true
+          "path": "storyWriting.maxCouncilRounds"
+        },
+        {
+          "described": "storyWriting.maxCouncilRounds"
+        }
+      ]
+    },
+    {
+      "id": "storyWriting.councilPassScore",
+      "group": "council",
+      "label": "Story council pass score",
+      "kind": "config",
+      "config": "storyWriting.councilPassScore",
+      "type": "number",
+      "min": 0,
+      "max": 10,
+      "decimals": 1,
+      "default": 9,
+      "help": "The score every blocking member of the story council must give, with no blocking finding standing and the harness's format check clean, for it to pass (any council size).",
+      "doc": "ai-pipeline/council.md#configuration",
+      "checks": [
+        {
+          "json": "scripts/story/config.json",
+          "path": "storyWriting.councilPassScore"
+        },
+        {
+          "described": "storyWriting.councilPassScore"
         }
       ]
     },
     {
       "id": "council.intercom.enabled",
       "group": "council",
-      "label": "intercom (discussion)",
+      "label": "Council discussion",
       "kind": "config",
       "config": "council.intercom.enabled",
       "type": "boolean",
@@ -563,7 +1139,7 @@
     {
       "id": "council.intercom.onSplit",
       "group": "council",
-      "label": "intercom onSplit",
+      "label": "Who settles a split",
       "kind": "config",
       "config": "council.intercom.onSplit",
       "type": "enum",
@@ -575,7 +1151,7 @@
       "onlyWhen": {
         "is": "council.intercom.enabled"
       },
-      "help": "Who settles a split: the stage's orchestrating or judging model (implement, PR check; elsewhere the owner), or always the owner.",
+      "help": "Who settles a split: the stage's orchestrating or judging model (in implement and the PR check, the owner elsewhere), or always the owner.",
       "doc": "ai-pipeline/council-intercom.md#settings",
       "checks": [
         {
@@ -588,12 +1164,16 @@
           "export": "INTERCOM_DEFAULTS",
           "path": "onSplit"
         }
-      ]
+      ],
+      "valueLabels": {
+        "orchestrator": "The stage's model",
+        "owner": "The owner"
+      }
     },
     {
       "id": "council.intercom.maxTurnsPerMember",
       "group": "council",
-      "label": "intercom maxTurnsPerMember",
+      "label": "Posts per member",
       "kind": "config",
       "config": "council.intercom.maxTurnsPerMember",
       "type": "integer",
@@ -603,7 +1183,7 @@
       "onlyWhen": {
         "is": "council.intercom.enabled"
       },
-      "help": "Posts per member in a discussion, and the number of discussion waves; disputes and votes are capped at twice this.",
+      "help": "Posts per member in a discussion, and the number of discussion waves. Disputes and votes are capped at twice this.",
       "doc": "ai-pipeline/council-intercom.md#settings",
       "checks": [
         {
@@ -647,12 +1227,11 @@
     {
       "id": "analysisBounces",
       "group": "loops",
-      "label": "Analysis fix loop",
+      "label": "Analysis fixing rounds",
       "kind": "config",
       "config": "analysis.maxFixRounds",
       "type": "integer",
       "min": 0,
-      "max": 10,
       "default": 2,
       "help": "Blocking analysis findings go back to the implementer this many times, without spending a review round.",
       "doc": "ai-pipeline/analysis.md#configuration",
@@ -661,7 +1240,10 @@
           "module": "scripts/pipeline/lib/analysis/config.mjs",
           "export": "FIX_BOUNCES_DEFAULT"
         }
-      ]
+      ],
+      "onlyWhen": {
+        "is": "analysis"
+      }
     },
     {
       "id": "rules",
@@ -691,7 +1273,7 @@
     {
       "id": "maxProofRounds",
       "group": "loops",
-      "label": "rules.maxProofRounds",
+      "label": "Proof rounds",
       "kind": "config",
       "config": "rules.maxProofRounds",
       "type": "integer",
@@ -705,12 +1287,15 @@
           "json": "scripts/rules/config.json",
           "path": "rules.maxProofRounds"
         }
-      ]
+      ],
+      "onlyWhen": {
+        "is": "rules"
+      }
     },
     {
       "id": "demoVideo",
       "group": "evidence",
-      "label": "Demo video (features.demoVideo)",
+      "label": "Demo video",
       "kind": "config",
       "file": ".factory/factory.json",
       "config": "features.demoVideo",
@@ -739,7 +1324,7 @@
         "none"
       ],
       "default": "headline",
-      "help": "Which videos the demo-narrator agent scripts. none: automatic lines only, no narrator agent. Any other value stops every command that loads the pipeline config.",
+      "help": "Which videos the demo-narrator agent scripts. None: automatic lines only, no narrator agent. Any other value stops every command that loads the pipeline config.",
       "doc": "ai-pipeline/pr-demo-video.md#narration-scripts",
       "checks": [
         {
@@ -756,7 +1341,15 @@
           "export": "VIDEO_SCRIPT_SCOPES",
           "values": true
         }
-      ]
+      ],
+      "onlyWhen": {
+        "is": "demoVideo"
+      },
+      "valueLabels": {
+        "headline": "Headline video",
+        "all": "Every video",
+        "none": "None (automatic lines)"
+      }
     },
     {
       "id": "requireBefore",
@@ -774,55 +1367,19 @@
           "export": "BUG_PAIR_DEFAULTS",
           "path": "requireBefore"
         }
-      ]
-    },
-    {
-      "id": "implementMaxCouncilRounds",
-      "group": "loops",
-      "label": "implement.maxCouncilRounds",
-      "kind": "config",
-      "config": "implement.maxCouncilRounds",
-      "type": "integer",
-      "min": 1,
-      "max": 10,
-      "default": 3,
-      "help": "Rounds a pair gets before it escalates to the orchestrator (rewrite or takeover, once).",
-      "doc": "ai-pipeline/implement-reference.md#limits",
-      "checks": [
-        {
-          "json": "scripts/implement/config.json",
-          "path": "implement.maxCouncilRounds"
-        }
-      ]
-    },
-    {
-      "id": "architectureReviewMaxCouncilRounds",
-      "group": "loops",
-      "label": "architectureReview.maxCouncilRounds",
-      "kind": "config",
-      "config": "architectureReview.maxCouncilRounds",
-      "type": "integer",
-      "min": 1,
-      "max": 20,
-      "default": 5,
-      "help": "Architecture review rounds before the review escalates.",
-      "doc": "ai-pipeline/review.md#the-policy-step-engine-and-policy",
-      "checks": [
-        {
-          "json": "scripts/review/config.json",
-          "path": "architectureReview.maxCouncilRounds"
-        }
-      ]
+      ],
+      "onlyWhen": {
+        "is": "demoVideo"
+      }
     },
     {
       "id": "maxBugFixReturns",
       "group": "loops",
-      "label": "maxBugFixReturns",
+      "label": "Product bug returns",
       "kind": "config",
       "config": "implement.maxBugFixReturns",
       "type": "integer",
       "min": 0,
-      "max": 10,
       "default": 2,
       "help": "Times a product bug found by the automated tests goes back to implementation.",
       "doc": "ai-pipeline/implement-reference.md#config",
@@ -836,7 +1393,7 @@
     {
       "id": "returnEnabled",
       "group": "loops",
-      "label": "Return PR check findings to implementation",
+      "label": "Return PR check findings",
       "kind": "config",
       "config": "prCheck.returnToImplementation.enabled",
       "type": "boolean",
@@ -858,12 +1415,11 @@
     {
       "id": "maxReturns",
       "group": "loops",
-      "label": "returnToImplementation.maxReturns",
+      "label": "Returns per ticket",
       "kind": "config",
       "config": "prCheck.returnToImplementation.maxReturns",
       "type": "integer",
       "min": 0,
-      "max": 10,
       "default": 2,
       "help": "Returns from the PR check to implementation or test automation per ticket (a wrongly routed one is re-routed once for free).",
       "doc": "ai-pipeline/pr-check.md#findings-about-the-production-change-go-back-to-implementation",
@@ -877,12 +1433,15 @@
           "export": "RETURN_DEFAULTS",
           "path": "maxReturns"
         }
-      ]
+      ],
+      "onlyWhen": {
+        "is": "returnEnabled"
+      }
     },
     {
       "id": "minSeverity",
       "group": "loops",
-      "label": "returnToImplementation.minSeverity",
+      "label": "Lowest severity returned",
       "kind": "config",
       "config": "prCheck.returnToImplementation.minSeverity",
       "type": "enum",
@@ -892,7 +1451,7 @@
         "minor"
       ],
       "default": "major",
-      "help": "The least severe production finding that returns; below it pr-check-fixer handles it.",
+      "help": "The least severe production finding that returns. Below it pr-check-fixer handles it.",
       "doc": "ai-pipeline/pr-check.md#findings-about-the-production-change-go-back-to-implementation",
       "checks": [
         {
@@ -909,20 +1468,27 @@
           "export": "SEVERITIES",
           "values": true
         }
-      ]
+      ],
+      "onlyWhen": {
+        "is": "returnEnabled"
+      },
+      "valueLabels": {
+        "blocking": "Blocking",
+        "major": "Major or worse",
+        "minor": "Minor or worse"
+      }
     },
     {
       "id": "ciMaxFixRounds",
       "group": "loops",
-      "label": "ci.maxFixRounds",
+      "label": "CI fixing rounds",
       "kind": "config",
       "config": "implement.ci.maxFixRounds",
       "env": "PIPELINE_CI_FIX_ROUNDS",
       "type": "integer",
       "min": 0,
-      "max": 5,
       "default": 2,
-      "help": "CI fixing rounds of a ticket in all, before and after its PR opens; 0 sends red CI straight to a person.",
+      "help": "CI fixing rounds of a ticket in all, before and after its PR opens. 0 sends red CI straight to a person.",
       "doc": "configuration.md#settings-reference",
       "checks": [
         {
@@ -942,12 +1508,15 @@
           ],
           "expect": 2
         }
-      ]
+      ],
+      "onlyWhen": {
+        "is": "ciWaitEnabled"
+      }
     },
     {
       "id": "afterOpen",
       "group": "loops",
-      "label": "preOpen.afterOpen (hold mode)",
+      "label": "Hold mode",
       "kind": "config",
       "config": "implement.preOpen.afterOpen",
       "type": "enum",
@@ -970,17 +1539,22 @@
           "export": "AFTER_OPEN",
           "values": true
         }
-      ]
+      ],
+      "valueLabels": {
+        "draft": "Back to draft",
+        "label": "Hold label",
+        "close-reopen": "Close and reopen"
+      }
     },
     {
       "id": "ciWaitEnabled",
       "group": "loops",
-      "label": "ci.wait.enabled",
+      "label": "Wait for CI",
       "kind": "config",
       "config": "implement.ci.wait.enabled",
       "type": "boolean",
       "default": true,
-      "help": "false: no CI proof on the branch before the open and no wait for the PR's checks after it (the PR opens without the proof).",
+      "help": "Off: no CI proof on the branch before the open and no wait for the PR's checks after it. The PR opens without the proof.",
       "doc": "configuration.md#settings-reference",
       "checks": [
         {
@@ -1000,7 +1574,7 @@
     {
       "id": "autoMerge",
       "group": "gate",
-      "label": "autoMerge.enabled",
+      "label": "Auto-merge",
       "kind": "config",
       "config": "implement.autoMerge.enabled",
       "type": "boolean",
@@ -1017,12 +1591,11 @@
     {
       "id": "approvals.Low",
       "group": "gate",
-      "label": "approvals.Low",
+      "label": "Approvals for Low",
       "kind": "config",
       "config": "implement.reviewGate.approvals.Low",
       "type": "integer",
-      "min": 1,
-      "max": 5,
+      "min": 0,
       "default": 1,
       "help": "Approvals a Low PR needs when it does not auto-merge.",
       "doc": "ai-pipeline/review-gate.md#approvals-policy",
@@ -1036,12 +1609,11 @@
     {
       "id": "approvals.Medium",
       "group": "gate",
-      "label": "approvals.Medium",
+      "label": "Approvals for Medium",
       "kind": "config",
       "config": "implement.reviewGate.approvals.Medium",
       "type": "integer",
-      "min": 1,
-      "max": 5,
+      "min": 0,
       "default": 1,
       "help": "Approvals a Medium PR needs.",
       "doc": "ai-pipeline/review-gate.md#approvals-policy",
@@ -1055,12 +1627,11 @@
     {
       "id": "approvals.High",
       "group": "gate",
-      "label": "approvals.High",
+      "label": "Approvals for High",
       "kind": "config",
       "config": "implement.reviewGate.approvals.High",
       "type": "integer",
-      "min": 1,
-      "max": 5,
+      "min": 0,
       "default": 1,
       "help": "Approvals a High PR needs.",
       "doc": "ai-pipeline/review-gate.md#approvals-policy",
@@ -1074,12 +1645,11 @@
     {
       "id": "approvals.Severe",
       "group": "gate",
-      "label": "approvals.Severe",
+      "label": "Approvals for Severe",
       "kind": "config",
       "config": "implement.reviewGate.approvals.Severe",
       "type": "integer",
-      "min": 1,
-      "max": 5,
+      "min": 0,
       "default": 1,
       "help": "Approvals a Severe PR needs.",
       "doc": "ai-pipeline/review-gate.md#approvals-policy",
@@ -1105,7 +1675,7 @@
         "custom"
       ],
       "default": "github",
-      "help": "Detected from the origin remote; github without one.",
+      "help": "Detected from the origin remote. Without one it is GitHub.",
       "doc": "configuration.md#code-host-tracker-and-ci",
       "checks": [
         {
@@ -1124,12 +1694,19 @@
           ],
           "path": "host.type"
         }
-      ]
+      ],
+      "valueLabels": {
+        "github": "GitHub",
+        "gitlab": "GitLab",
+        "azure-devops": "Azure DevOps",
+        "bitbucket": "Bitbucket",
+        "custom": "Custom adapter"
+      }
     },
     {
       "id": "tracker",
       "group": "products",
-      "label": "Tracker (board)",
+      "label": "Tracker",
       "kind": "config",
       "config": "tracker.type",
       "type": "enum",
@@ -1161,7 +1738,15 @@
           ],
           "path": "tracker.type"
         }
-      ]
+      ],
+      "valueLabels": {
+        "github": "GitHub Issues",
+        "jira": "Jira",
+        "azure-boards": "Azure Boards",
+        "gitlab": "GitLab Issues",
+        "linear": "Linear",
+        "custom": "Custom adapter"
+      }
     },
     {
       "id": "ciProvider",
@@ -1180,7 +1765,7 @@
         "custom"
       ],
       "default": "github-actions",
-      "help": "The host's own CI system by default. Whether it runs pipelines on a branch push (capability branchPipelines) decides between proving CI before the open and opening as a draft.",
+      "help": "The host's own CI system by default. Whether it runs pipelines on a branch push decides between proving CI before the open and opening the PR as a draft.",
       "doc": "hosts-and-trackers.md#ci-systems",
       "checks": [
         {
@@ -1199,12 +1784,21 @@
           ],
           "path": "ci.provider"
         }
-      ]
+      ],
+      "valueLabels": {
+        "github-actions": "GitHub Actions",
+        "gitlab-ci": "GitLab CI",
+        "azure-pipelines": "Azure Pipelines",
+        "jenkins": "Jenkins",
+        "circleci": "CircleCI",
+        "bitbucket-pipelines": "Bitbucket Pipelines",
+        "custom": "Custom adapter"
+      }
     },
     {
       "id": "ciCustomBranchPipelines",
       "group": "products",
-      "label": "custom CI declares branchPipelines",
+      "label": "Custom CI runs branch pipelines",
       "kind": "config",
       "config": "ci.capabilities.branchPipelines",
       "type": "boolean",
@@ -1215,7 +1809,7 @@
           "custom"
         ]
       },
-      "help": "A custom CI adapter's capabilities come from its describe operation and ci.capabilities.",
+      "help": "Whether a custom CI adapter runs pipelines on a branch push. Its describe operation reports it, and ci.capabilities.branchPipelines overrides it.",
       "doc": "hosts-and-trackers.md#ci-systems",
       "checks": [
         {
@@ -1543,7 +2137,7 @@
     },
     {
       "id": "proveOnBranch",
-      "label": "CI is proven on the branch before the open",
+      "label": "the run waits for CI to pass on the branch before it opens the PR",
       "is": {
         "all": [
           {
@@ -1557,7 +2151,7 @@
     },
     {
       "id": "draftFirst",
-      "label": "the PR opens as a draft (or labelled) and is marked ready when green",
+      "label": "the PR opens as a draft (or labelled), to be marked ready once its checks are green",
       "is": {
         "all": [
           {
@@ -1573,7 +2167,25 @@
     },
     {
       "id": "heldPr",
-      "label": "the PR is already open with a hold recorded (a re-delivery, or a resumed wait): it is updated, not opened, and released when green",
+      "label": "the PR is already open with a hold recorded (a re-delivery, or a resumed wait): it is updated, not opened",
+      "walk": true,
+      "is": false
+    },
+    {
+      "id": "draftOpened",
+      "label": "no pipeline ran on the branch push, so the PR opens held (a draft, else labelled)",
+      "walk": true,
+      "is": false
+    },
+    {
+      "id": "ratingHold",
+      "label": "the bug-fix PR opened held (a draft, else labelled) until its rating is published",
+      "walk": true,
+      "is": false
+    },
+    {
+      "id": "fixHold",
+      "label": "a check failed after the open, so the PR was held (a draft, else labelled) for a fixing round",
       "walk": true,
       "is": false
     },
@@ -1775,6 +2387,114 @@
       ]
     },
     {
+      "id": "members.implement",
+      "label": "counted members of the pair verifier council",
+      "first": [
+        "implement.councilMembers",
+        "council.members"
+      ]
+    },
+    {
+      "id": "seated.implement",
+      "label": "the pair verifier council seats two or more counted members",
+      "is": {
+        "gt": [
+          "members.implement",
+          1
+        ]
+      }
+    },
+    {
+      "id": "members.architectureReview",
+      "label": "counted members of the architecture review council",
+      "first": [
+        "architectureReview.councilMembers",
+        "council.members"
+      ]
+    },
+    {
+      "id": "seated.architectureReview",
+      "label": "the architecture review council seats two or more counted members",
+      "is": {
+        "gt": [
+          "members.architectureReview",
+          1
+        ]
+      }
+    },
+    {
+      "id": "members.testPlan",
+      "label": "counted members of the test plan council",
+      "first": [
+        "testPlan.councilMembers",
+        "council.members"
+      ]
+    },
+    {
+      "id": "seated.testPlan",
+      "label": "the test plan council seats two or more counted members",
+      "is": {
+        "gt": [
+          "members.testPlan",
+          1
+        ]
+      }
+    },
+    {
+      "id": "members.testAutomation",
+      "label": "counted members of the test automation council",
+      "first": [
+        "testAutomation.councilMembers",
+        "council.members"
+      ]
+    },
+    {
+      "id": "seated.testAutomation",
+      "label": "the test automation council seats two or more counted members",
+      "is": {
+        "gt": [
+          "members.testAutomation",
+          1
+        ]
+      }
+    },
+    {
+      "id": "members.prCheck",
+      "label": "counted members of the PR check council",
+      "first": [
+        "prCheck.councilMembers",
+        "council.members"
+      ]
+    },
+    {
+      "id": "seated.prCheck",
+      "label": "the PR check council seats two or more counted members",
+      "is": {
+        "gt": [
+          "members.prCheck",
+          1
+        ]
+      }
+    },
+    {
+      "id": "members.storyWriting",
+      "label": "counted members of the story council",
+      "first": [
+        "storyWriting.councilMembers",
+        "council.members"
+      ]
+    },
+    {
+      "id": "seated.storyWriting",
+      "label": "the story council seats two or more counted members",
+      "is": {
+        "gt": [
+          "members.storyWriting",
+          1
+        ]
+      }
+    },
+    {
       "id": "discussPair",
       "label": "the pair verifier's council discusses",
       "is": {
@@ -1783,14 +2503,7 @@
             "is": "council.intercom.enabled"
           },
           {
-            "any": [
-              {
-                "is": "council.pairVerify"
-              },
-              {
-                "is": "council.pairUiVerify"
-              }
-            ]
+            "is": "seated.implement"
           }
         ]
       }
@@ -1804,7 +2517,7 @@
             "is": "council.intercom.enabled"
           },
           {
-            "is": "council.architectureReview"
+            "is": "seated.architectureReview"
           }
         ]
       }
@@ -1818,7 +2531,7 @@
             "is": "council.intercom.enabled"
           },
           {
-            "is": "council.testPlan"
+            "is": "seated.testPlan"
           }
         ]
       }
@@ -1832,7 +2545,7 @@
             "is": "council.intercom.enabled"
           },
           {
-            "is": "council.testAutomation"
+            "is": "seated.testAutomation"
           }
         ]
       }
@@ -1846,7 +2559,7 @@
             "is": "council.intercom.enabled"
           },
           {
-            "is": "council.prCheck"
+            "is": "seated.prCheck"
           }
         ]
       }
@@ -1894,6 +2607,152 @@
                 "is": "discussPr"
               }
             ]
+          }
+        ]
+      }
+    }
+  ],
+  "results": [
+    {
+      "id": "provenOnBranch",
+      "label": "CI proved the branch head green, on the first push or after a fixing round",
+      "by": [
+        {
+          "node": "branchCi",
+          "outcomes": [
+            "green"
+          ]
+        },
+        {
+          "node": "ciFixRound",
+          "outcomes": [
+            "green"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "noPipeline",
+      "label": "the run went on unproven because the branch push started no pipeline",
+      "by": [
+        {
+          "node": "branchCi",
+          "outcomes": [
+            "none"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "adopted",
+      "label": "a PR opened earlier but not recorded was adopted",
+      "by": [
+        {
+          "node": "resume",
+          "outcomes": [
+            "adopted-draft",
+            "adopted-ready"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "opened",
+      "label": "the PR was opened",
+      "by": [
+        {
+          "node": "open",
+          "outcomes": [
+            "opened"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "openedHeld",
+      "label": "the PR opened held (a draft, else labelled)",
+      "by": [
+        {
+          "node": "open",
+          "outcomes": [
+            "opened"
+          ]
+        }
+      ],
+      "when": {
+        "any": [
+          {
+            "is": "draftFirst"
+          },
+          {
+            "is": "draftOpened"
+          },
+          {
+            "is": "ratingHold"
+          }
+        ]
+      }
+    },
+    {
+      "id": "updated",
+      "label": "the held PR already open was updated, not opened again",
+      "by": [
+        {
+          "node": "open",
+          "outcomes": [
+            "updated"
+          ]
+        }
+      ],
+      "applies": {
+        "is": "heldPr"
+      }
+    },
+    {
+      "id": "checksGreen",
+      "label": "the PR's checks went green",
+      "by": [
+        {
+          "node": "checks",
+          "outcomes": [
+            "green"
+          ]
+        },
+        {
+          "node": "holdFix",
+          "outcomes": [
+            "green"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "released",
+      "label": "the held PR was marked ready",
+      "by": [
+        {
+          "node": "ready",
+          "outcomes": [
+            "confirmed"
+          ]
+        }
+      ],
+      "applies": {
+        "any": [
+          {
+            "is": "draftFirst"
+          },
+          {
+            "is": "draftOpened"
+          },
+          {
+            "is": "ratingHold"
+          },
+          {
+            "is": "heldPr"
+          },
+          {
+            "is": "fixHold"
           }
         ]
       }
@@ -1951,13 +2810,19 @@
         "row": 0,
         "col": 2
       },
-      "desc": "factory story write: the ticket is created in Backlog from a rough request; the stage's orchestrator drafts the story or delegates it to the story-writer, the council reviews it (the harness's format check blocks whatever the members score), and with proven rules on each rule it touches is proposed, formalised and tried once by the proof stage. Nobody is asked before the end. At the end one comment asks the owner everything (the story, one item per rule with its read-back and proof result, the questions, the council's result); the card waits in Backlog with needs-human, and board resolve-check applies the answers.",
+      "desc": "The story council writes a ticket from a rough request (factory story write), or reviews an existing ticket as written when its owner must review the rules of its area (the question round or the plan sends it here, in review mode). Writing, the stage's orchestrator drafts the story or delegates it to the story-writer. Reviewing, nothing is drafted: the council reviews the ticket's text, and the writer works out the rules it touches. Either way the council reviews it (the harness's format check blocks whatever the members score), and with proven rules on each rule it touches is proposed, formalised and tried once by the proof stage. Nobody is asked before the end. At the end one comment asks the owner everything (the story, one item per rule with its read-back and proof result, keep or change for each approved rule of the area, the questions, the council's result). The card waits in Backlog with needs-human, and board resolve-check applies the answers.",
       "settings": [
-        "council.storyWriting",
-        "rules"
+        "storyWriting.councilMembers",
+        "storyWriting.maxCouncilRounds",
+        "rules",
+        "storyWriting.councilPassScore",
+        "council.members"
       ],
       "doc": "ai-pipeline/story-writing.md",
-      "decision": "storyWriting"
+      "decision": "storyWriting",
+      "phase": "story",
+      "you": "Answer the one review comment on the card: approve, change or reject the story, keep or change each rule, and answer each question, then tick Resolved.",
+      "sits": "members.storyWriting"
     },
     {
       "id": "storyRejected",
@@ -1969,10 +2834,11 @@
         "col": 3
       },
       "end": true,
-      "desc": "The issue is closed as not planned; its proposed rules are recorded as rejected and no formal statement is locked.",
+      "desc": "The issue is closed as not planned. Its proposed rules are recorded as rejected and no formal statement is locked.",
       "settings": [],
       "doc": "ai-pipeline/story-writing.md#what-each-answer-does",
-      "spine": false
+      "spine": false,
+      "phase": "story"
     },
     {
       "id": "run",
@@ -1989,7 +2855,8 @@
         "pr",
         "delivery"
       ],
-      "doc": "ai-pipeline/implement.md#what-happens"
+      "doc": "ai-pipeline/implement.md#what-happens",
+      "phase": "start"
     },
     {
       "id": "resume",
@@ -2001,11 +2868,12 @@
         "col": 0
       },
       "decision": "resume",
-      "desc": "Continues a run that stopped, from its saved phase, or (requeue) runs again a ticket a person resolved or reopened. A PR that did not open (pr-refused, gate-assessment-failed), or a held PR whose rating failed, replays the delivery from the analysis gate and push, even under needs-human, while the branch is at the head CI proved; a rating or demo media saved for that head is reused. A stopped CI wait resumes there; when a hold is still recorded (hold-failed, release-unconfirmed, a held or draft PR) it is released once green, with the CI wait off too.",
+      "desc": "Continues a run that stopped, from its saved phase, or (requeue) runs again a ticket a person resolved or reopened. A PR that did not open (pr-refused, gate-assessment-failed), or a held PR whose rating failed, replays the delivery from the analysis gate and push, even under needs-human, while the branch is at the head CI proved. A rating or demo media saved for that head is reused. A stopped CI wait resumes there. When a hold is still recorded (hold-failed, release-unconfirmed, a held or draft PR) it is released once green, with the CI wait off too.",
       "settings": [
         "entry"
       ],
-      "doc": "ai-pipeline/implement.md#resume-and-interrupted-runs"
+      "doc": "ai-pipeline/implement.md#resume-and-interrupted-runs",
+      "phase": "start"
     },
     {
       "id": "claim",
@@ -2017,11 +2885,12 @@
         "col": 1
       },
       "decision": "claim",
-      "desc": "board sync, then the claim moves the card to In Progress from Backlog, Ready, Failed or In Progress (Pending Review and Done only with --force); a card another machine holds is skipped unless --takeover.",
+      "desc": "board sync, then the claim moves the card to In Progress from Backlog, Ready, Failed or In Progress (Pending Review and Done only with --force). A card another machine holds is skipped unless --takeover.",
       "settings": [
         "tracker"
       ],
-      "doc": "ai-pipeline/board.md#the-state-machine"
+      "doc": "ai-pipeline/board.md#the-state-machine",
+      "phase": "start"
     },
     {
       "id": "entry",
@@ -2033,12 +2902,13 @@
         "row": 2,
         "col": 1
       },
-      "desc": "A ticket delivers its own PR; an epic run (implement.delivery epic) is delivered in units. --delivery story runs an epic's tickets one PR each, with no epic plan.",
+      "desc": "A ticket delivers its own PR. An epic run (implement.delivery epic) is delivered in units. --delivery story runs an epic's tickets one PR each, with no epic plan.",
       "settings": [
         "entry",
         "delivery"
       ],
-      "doc": "ai-pipeline/implement.md#delivery-modes"
+      "doc": "ai-pipeline/implement.md#delivery-modes",
+      "phase": "start"
     },
     {
       "id": "reopenHold",
@@ -2049,12 +2919,13 @@
         "row": 2,
         "col": 0
       },
-      "desc": "After the claim, with --pr, a ticket whose PR is still open (reopened, sent back, or its last record names an open or unreadable PR: one host read at plan time, after the skip, resume and reopen routing, none under --dry-run) runs on that PR's branch: the PR is put on hold (preOpen.afterOpen) and the hold confirmed before any agent runs; a hold already confirmed is kept. The reopened label stays until then. Without --pr nothing is held. After a merge it becomes a follow-up branch and a new PR instead.",
+      "desc": "After the claim, with --pr, a ticket whose PR is still open (reopened, sent back, or its last record names an open or unreadable PR: one host read at plan time, after the skip, resume and reopen routing, none under --dry-run) runs on that PR's branch: the PR is put on hold (preOpen.afterOpen) and the hold confirmed before any agent runs. A hold already confirmed is kept. The reopened label stays until then. Without --pr nothing is held. After a merge it becomes a follow-up branch and a new PR instead.",
       "settings": [
         "afterOpen"
       ],
       "doc": "ai-pipeline/review-gate.md#human-reopens",
-      "decision": "reopenHold"
+      "decision": "reopenHold",
+      "phase": "start"
     },
     {
       "id": "requeue",
@@ -2065,9 +2936,11 @@
         "row": 1,
         "col": 0
       },
-      "desc": "The person answers the questions on the Failed ticket and ticks Resolved, or reopens a delivered bug fix (or sends its PR back); board sync moves it to Ready and implement requeue (or run) claims it again, with the answers as binding decisions.",
+      "desc": "The person answers the questions on the Failed ticket and ticks Resolved, or reopens a delivered bug fix (or sends its PR back). board sync moves it to Ready and implement requeue (or run) claims it again, with the answers as binding decisions.",
       "settings": [],
-      "doc": "ai-pipeline/escalations.md#questions-and-the-resolve-checkbox"
+      "doc": "ai-pipeline/escalations.md#questions-and-the-resolve-checkbox",
+      "phase": "start",
+      "you": "Answer the questions on the Failed card and tick Resolved, or reopen a delivered bug fix. The ticket then runs again with your answers."
     },
     {
       "id": "tracker",
@@ -2084,7 +2957,8 @@
         "tracker"
       ],
       "doc": "configuration.md#code-host-tracker-and-ci",
-      "spine": false
+      "spine": false,
+      "phase": "start"
     },
     {
       "id": "epicPlan",
@@ -2102,12 +2976,13 @@
       "when": {
         "is": "epicPlanner"
       },
-      "desc": "The orchestrator writes the epic's design note (contracts, journeys) and, for planned groups, the PR groups the harness validates; grouping ticket skips it.",
+      "desc": "The orchestrator writes the epic's design note (contracts, journeys) and, for planned groups, the PR groups the harness validates. Grouping ticket skips it.",
       "settings": [
         "grouping",
         "prSplit"
       ],
-      "doc": "ai-pipeline/implement.md#epic-delivery"
+      "doc": "ai-pipeline/implement.md#epic-delivery",
+      "phase": "implement"
     },
     {
       "id": "shape",
@@ -2127,7 +3002,8 @@
         "prSplit",
         "delivery"
       ],
-      "doc": "ai-pipeline/implement.md#delivery-modes"
+      "doc": "ai-pipeline/implement.md#delivery-modes",
+      "phase": "implement"
     },
     {
       "id": "foundation",
@@ -2148,7 +3024,28 @@
       },
       "desc": "When the design note names a foundation (shared contracts), one pair builds it on the epic branch before the stories.",
       "settings": [],
-      "doc": "ai-pipeline/implement.md#epic-delivery"
+      "doc": "ai-pipeline/implement.md#epic-delivery",
+      "phase": "implement"
+    },
+    {
+      "id": "questionRound",
+      "kind": "harness",
+      "label": "Question round: rules of the area",
+      "lane": "In Progress",
+      "layout": {
+        "row": 5,
+        "col": 0
+      },
+      "decision": "questionRound",
+      "when": {
+        "is": "rules"
+      },
+      "settings": [
+        "rules"
+      ],
+      "doc": "ai-pipeline/proven-rules.md#the-question-round",
+      "phase": "implement",
+      "desc": "With proven rules on, before a ticket is implemented: when the files it names fall in an area with approved rules (or one the codebase pass marked important) and its current text has no approved story review, the story council reviews it in review mode. The ticket is skipped and its card goes back to Backlog with needs-human until the owner approves that one review. With the rules off, or no rule in the area, it goes straight on."
     },
     {
       "id": "plan",
@@ -2163,9 +3060,12 @@
         "col": 1
       },
       "decision": "plan",
-      "desc": "Keeps the ticket (self mode) or plans up to implement.maxSubtasks subtasks with owned files; the harness validates the plan. In an epic this runs for every ticket of the unit.",
-      "settings": [],
-      "doc": "ai-pipeline/implement.md#plan"
+      "desc": "Keeps the ticket (self mode) or plans up to implement.maxSubtasks subtasks with owned files. The harness validates the plan. In an epic this runs for every ticket of the unit.",
+      "settings": [
+        "rules"
+      ],
+      "doc": "ai-pipeline/implement.md#plan",
+      "phase": "implement"
     },
     {
       "id": "pairs",
@@ -2180,9 +3080,10 @@
         "row": 7,
         "col": 1
       },
-      "desc": "A pair-implementer writes each subtask in its own worktree (the orchestrator itself in self mode); review fixes, product bugs and PR check returns come back here.",
+      "desc": "A pair-implementer writes each subtask in its own worktree (the orchestrator itself in self mode). Review fixes, product bugs and PR check returns come back here.",
       "settings": [],
-      "doc": "ai-pipeline/implement.md#what-happens"
+      "doc": "ai-pipeline/implement.md#what-happens",
+      "phase": "implement"
     },
     {
       "id": "harnessChecks",
@@ -2194,12 +3095,13 @@
         "col": 1
       },
       "decision": "harnessChecks",
-      "desc": "After every implementer run: language-server errors, whitespace-only hunks, the repository's lint on changed lines and, with static analysis on, the analysis tools; a secret only in unpushed commits is folded out by the harness.",
+      "desc": "After every implementer run: language-server errors, whitespace-only hunks, the repository's lint on changed lines and, with static analysis on, the analysis tools. A secret only in unpushed commits is folded out by the harness.",
       "settings": [
         "analysis",
         "analysisBounces"
       ],
-      "doc": "ai-pipeline/implement.md#static-analysis-in-the-pair-rounds"
+      "doc": "ai-pipeline/implement.md#static-analysis-in-the-pair-rounds",
+      "phase": "implement"
     },
     {
       "id": "verifier",
@@ -2219,14 +3121,17 @@
         "col": 1
       },
       "decision": "verifier",
-      "desc": "A fresh read-only verifier (pair-ui-verifier on a test-stack slot for UI subtasks) or a council checks each round; approved subtasks are merged into the story branch.",
+      "desc": "A fresh read-only pair verifier (the pair UI verifier on a test-stack slot for UI subtasks) checks each round as a council: its counted members and the fixed clean-code seat. Approved subtasks are merged into the story branch.",
       "settings": [
-        "council.pairVerify",
-        "council.pairUiVerify",
-        "implementMaxCouncilRounds",
+        "implement.councilMembers",
+        "implement.maxCouncilRounds",
+        "implement.councilPassScore",
+        "council.members",
         "council.intercom.enabled"
       ],
-      "doc": "ai-pipeline/implement.md#ui-verification"
+      "doc": "ai-pipeline/implement.md#ui-verification",
+      "phase": "implement",
+      "sits": "members.implement"
     },
     {
       "id": "proofs",
@@ -2245,12 +3150,13 @@
       "when": {
         "is": "rules"
       },
-      "desc": "With proven rules on, every approved rule whose area the story's change touches is rebuilt and checked by its kernel (the harness, not a model); a failing proof goes to the stage's orchestrator, which proves it itself or sends it to the rule-prover, round after round. No council sits. With the rules off, or no rule in the area, nothing runs.",
+      "desc": "With proven rules on, every approved rule whose area the story's change touches is rebuilt and checked by its kernel (the harness, not a model). A failing proof goes to the stage's orchestrator, which proves it itself or sends it to the rule-prover, round after round. No council sits. With the rules off, or no rule in the area, nothing runs.",
       "settings": [
         "rules",
         "maxProofRounds"
       ],
-      "doc": "ai-pipeline/proven-rules.md#the-proof-stage"
+      "doc": "ai-pipeline/proven-rules.md#the-proof-stage",
+      "phase": "review"
     },
     {
       "id": "policy",
@@ -2262,9 +3168,10 @@
         "col": 1
       },
       "decision": "policy",
-      "desc": "The architecture policy engine runs first, deterministically; a block goes back to the implementer.",
+      "desc": "The architecture policy engine runs first, deterministically. A block goes back to the implementer.",
       "settings": [],
-      "doc": "ai-pipeline/review.md#the-policy-step-engine-and-policy"
+      "doc": "ai-pipeline/review.md#the-policy-step-engine-and-policy",
+      "phase": "review"
     },
     {
       "id": "review",
@@ -2274,7 +3181,7 @@
         "architecture-reviewer"
       ],
       "councilStages": [
-        "review"
+        "architectureReview"
       ],
       "lane": "In Progress",
       "layout": {
@@ -2282,13 +3189,17 @@
         "col": 1
       },
       "decision": "review",
-      "desc": "A fresh architecture-reviewer (or a council) approves the code on disk; approval moves the card to Testing.",
+      "desc": "A fresh architecture reviewer approves the code on disk as a council: its counted members and the fixed clean-code seat. Approval moves the card to Testing.",
       "settings": [
-        "council.architectureReview",
-        "architectureReviewMaxCouncilRounds",
+        "architectureReview.councilMembers",
+        "architectureReview.maxCouncilRounds",
+        "architectureReview.councilPassScore",
+        "council.members",
         "council.intercom.enabled"
       ],
-      "doc": "ai-pipeline/review.md#the-policy-step-engine-and-policy"
+      "doc": "ai-pipeline/review.md#the-policy-step-engine-and-policy",
+      "phase": "review",
+      "sits": "members.architectureReview"
     },
     {
       "id": "testPlan",
@@ -2307,12 +3218,17 @@
         "col": 1
       },
       "decision": "testPlan",
-      "desc": "Feature verification workflow 1: the test plan, checked by test-plan-verifier (or a council); required cases from the PR check or the pairs are added.",
+      "desc": "Feature verification workflow 1: the test plan, checked by the test plan verifier as a council with the fixed clean-code seat. Required cases from the PR check or the pairs are added.",
       "settings": [
-        "council.testPlan",
+        "testPlan.councilMembers",
+        "testPlan.maxCouncilRounds",
+        "testPlan.councilPassScore",
+        "council.members",
         "council.intercom.enabled"
       ],
-      "doc": "ai-pipeline/feature-verification.md#workflow-1-story-to-test-plan"
+      "doc": "ai-pipeline/feature-verification.md#workflow-1-story-to-test-plan",
+      "phase": "verify",
+      "sits": "members.testPlan"
     },
     {
       "id": "fv",
@@ -2331,13 +3247,18 @@
         "col": 1
       },
       "decision": "fv",
-      "desc": "Workflow 2: automated tests for every case, checked by test-automation-verifier (or a council); a test that finds a product bug sends the change back.",
+      "desc": "Workflow 2: automated tests for every case, checked by the test automation verifier as a council with the fixed clean-code seat. A test that finds a product bug sends the change back. A run that crashes or times out asks no question: fix the cause and resume.",
       "settings": [
-        "council.testAutomation",
+        "testAutomation.councilMembers",
+        "testAutomation.maxCouncilRounds",
         "maxBugFixReturns",
+        "testAutomation.councilPassScore",
+        "council.members",
         "council.intercom.enabled"
       ],
-      "doc": "ai-pipeline/feature-verification.md#workflow-2-implementation-to-automated-tests"
+      "doc": "ai-pipeline/feature-verification.md#workflow-2-implementation-to-automated-tests",
+      "phase": "verify",
+      "sits": "members.testAutomation"
     },
     {
       "id": "unit",
@@ -2351,9 +3272,10 @@
       "when": {
         "is": "epicRun"
       },
-      "desc": "Each verified ticket merges into its unit's branch (the epic branch or its group branch); the per-ticket PR check is skipped in units.",
+      "desc": "Each verified ticket merges into its unit's branch (the epic branch or its group branch). The per-ticket PR check is skipped in units.",
       "settings": [],
-      "doc": "ai-pipeline/implement.md#epic-delivery"
+      "doc": "ai-pipeline/implement.md#epic-delivery",
+      "phase": "verify"
     },
     {
       "id": "doneNoPr",
@@ -2365,11 +3287,12 @@
         "col": 3
       },
       "end": true,
-      "desc": "Without --pr: outcome done, the ticket published, the card to Pending Review with its evidence; the branch stays local (an epic unit stays merged on its branch).",
+      "desc": "Without --pr: outcome done, the ticket published, the card to Pending Review with its evidence. The branch stays local (an epic unit stays merged on its branch).",
       "settings": [
         "pr"
       ],
-      "doc": "ai-pipeline/escalations.md#outcomes"
+      "doc": "ai-pipeline/escalations.md#outcomes",
+      "phase": "verify"
     },
     {
       "id": "journeys",
@@ -2396,11 +3319,34 @@
           }
         ]
       },
-      "desc": "The cross-story journeys, verified once per unit (a split feature epic: on the last journey group, stacked on the others; a bug group: only journeys wholly inside it); tests later tickets made stale are re-verified.",
+      "desc": "The cross-story journeys, verified once per unit by the test plan and test automation stages and their councils. A split feature epic verifies them on the last journey group, stacked on the others, and a bug group only the journeys wholly inside it. Tests later tickets made stale are verified again.",
       "settings": [
-        "epicFeatureVerification"
+        "epicFeatureVerification",
+        "testPlan.councilMembers",
+        "testPlan.maxCouncilRounds",
+        "testPlan.councilPassScore",
+        "testAutomation.councilMembers",
+        "testAutomation.maxCouncilRounds",
+        "testAutomation.councilPassScore",
+        "council.members",
+        "council.intercom.enabled"
       ],
-      "doc": "ai-pipeline/implement.md#epic-delivery"
+      "doc": "ai-pipeline/implement.md#epic-delivery",
+      "phase": "verify",
+      "councilStages": [
+        "testPlan",
+        "testAutomation"
+      ],
+      "rosters": [
+        {
+          "sits": "members.testPlan",
+          "label": "Test plan council"
+        },
+        {
+          "sits": "members.testAutomation",
+          "label": "Test automation council"
+        }
+      ]
     },
     {
       "id": "unitPrCheck",
@@ -2423,13 +3369,28 @@
       "when": {
         "is": "unitPrCheck"
       },
-      "desc": "Every ticket of the unit checked against the unit's diff in one run; fix mode lets pr-check-fixer fix upheld findings, and an escalated check stops the unit after the push.",
+      "desc": "Every ticket of the unit checked against the unit's diff in one run, seated as the PR check is (the classic panel with one counted member, a full council with more). Fix mode lets pr-check-fixer fix upheld findings, and an escalated check stops the unit after the push.",
       "settings": [
         "epicPrCheck",
-        "council.prCheck",
+        "prCheck.councilMembers",
+        "prCheck.maxCouncilRounds",
+        "prCheck.councilPassScore",
+        "council.members",
         "council.intercom.enabled"
       ],
-      "doc": "ai-pipeline/pr-check.md#several-tickets-an-epic"
+      "doc": "ai-pipeline/pr-check.md#several-tickets-an-epic",
+      "phase": "verify",
+      "sits": "members.prCheck",
+      "panel": {
+        "one": "the classic panel: the acceptance, flow and style critics, the design critic on a frontend PR and the video critic when the PR has recordings, with the clean-code critic on the clean-code seat, a defender and a judge",
+        "many": "a full council that debates",
+        "added": "Added beside them when they apply: the flow critic when no member's lens covers it, the design critic on a frontend PR, and the video critic when the PR has recordings",
+        "addedCritics": [
+          "flow",
+          "design",
+          "video"
+        ]
+      }
     },
     {
       "id": "discussion",
@@ -2448,13 +3409,14 @@
       "when": {
         "is": "discussion"
       },
-      "desc": "With a stage's council seated and council.intercom on: after the members' independent first round, they discuss in a chat room (at most {council.intercom.maxTurnsPerMember} posts each), only once and only when there is something to discuss. A point settles by a majority of all seats; a split goes to the stage's model or the owner; a product question goes to the owner. The stage then merges and decides as usual.",
+      "desc": "With a stage's council seated and council.intercom on: after the members' independent first round, they discuss in a chat room (at most {council.intercom.maxTurnsPerMember} posts each), only once and only when there is something to discuss. A point settles by a majority of all seats. A split goes to the stage's model or the owner. A product question goes to the owner. The stage then merges and decides as usual.",
       "settings": [
         "council.intercom.enabled",
         "council.intercom.onSplit",
         "council.intercom.maxTurnsPerMember"
       ],
-      "doc": "ai-pipeline/council-intercom.md"
+      "doc": "ai-pipeline/council-intercom.md",
+      "phase": "verify"
     },
     {
       "id": "councilMerge",
@@ -2469,7 +3431,8 @@
       "spine": false,
       "desc": "The stage merges round 1 with the discussion's result: withdrawn, dropped and noted findings become notes, revised scores count, and it decides as its own step shows.",
       "settings": [],
-      "doc": "ai-pipeline/council-intercom.md#what-the-merge-does-with-it"
+      "doc": "ai-pipeline/council-intercom.md#what-the-merge-does-with-it",
+      "phase": "verify"
     },
     {
       "id": "prCheck",
@@ -2492,19 +3455,34 @@
       "when": {
         "is": "ticketPrCheck"
       },
-      "desc": "Critics (or council members), a defender and a judge debate the change against its ticket; the harness computes the score and routes each upheld finding by what would resolve it. Not waited for when the Stop hook's check is off (prCheck.hook.enabled false, or PR_CHECK_SKIP=1): delivery goes straight on.",
+      "desc": "The change is debated against its ticket. With one counted member the classic panel sits: critics, a defender and a judge, with the clean-code critic on the clean-code seat. With two or more a full council debates. The harness computes the score and routes each upheld finding by what would resolve it. When the Stop hook's check is off (prCheck.hook.enabled false, or PR_CHECK_SKIP=1) it is not waited for and delivery goes straight on.",
       "settings": [
-        "council.prCheck",
+        "prCheck.councilMembers",
+        "prCheck.maxCouncilRounds",
         "returnEnabled",
         "maxReturns",
         "minSeverity",
+        "prCheck.councilPassScore",
+        "council.members",
         "council.intercom.enabled"
       ],
-      "doc": "ai-pipeline/pr-check.md#findings-about-the-production-change-go-back-to-implementation"
+      "doc": "ai-pipeline/pr-check.md#findings-about-the-production-change-go-back-to-implementation",
+      "phase": "verify",
+      "sits": "members.prCheck",
+      "panel": {
+        "one": "the classic panel: the acceptance, flow and style critics, the design critic on a frontend PR and the video critic when the PR has recordings, with the clean-code critic on the clean-code seat, a defender and a judge",
+        "many": "a full council that debates",
+        "added": "Added beside them when they apply: the flow critic when no member's lens covers it, the design critic on a frontend PR, and the video critic when the PR has recordings",
+        "addedCritics": [
+          "flow",
+          "design",
+          "video"
+        ]
+      }
     },
     {
       "id": "fixer",
-      "label": "pr-check-fixer",
+      "label": "PR check fixer",
       "kind": "agent",
       "agents": [
         "pr-check-fixer"
@@ -2522,7 +3500,8 @@
         "minSeverity"
       ],
       "doc": "ai-pipeline/pr-check.md#before-the-pr-exists",
-      "spine": false
+      "spine": false,
+      "phase": "verify"
     },
     {
       "id": "parity",
@@ -2541,9 +3520,10 @@
       "when": {
         "is": "pr"
       },
-      "desc": "A single ticket's or a bug group's tickets are published and fetched back as CI reads them (a feature epic's PRs read their own ticket copies), what CI runs on the PR runs here first (failures go through a fixing round), and another ticket's verified plan or tests this change edited is verified again. Every PR gets it: a single ticket, a bug group (also when a reopened ticket joins its open PR), a feature epic as one PR and each PR of a split epic. A check that still fails after one fixing run is reported in the PR body; it does not stop the delivery. implement.ci.parity.enabled false skips the parity run of a single ticket and of a feature epic's PRs (a bug group's still runs) and, for every delivery, the pre-push analysis gate.",
+      "desc": "A single ticket's or a bug group's tickets are published and fetched back as CI reads them (a feature epic's PRs read their own ticket copies), what CI runs on the PR runs here first (failures go through a fixing round), and another ticket's verified plan or tests this change edited is verified again. Every PR gets it: a single ticket, a bug group (also when a reopened ticket joins its open PR), a feature epic as one PR and each PR of a split epic. A check that still fails after one fixing run is reported in the PR body. It does not stop the delivery. implement.ci.parity.enabled false skips the parity run of a single ticket and of a feature epic's PRs and, for every delivery, the pre-push analysis gate. A bug group's parity run always runs. With proven rules on, it includes the rule gate as CI runs it: each rule the change touches is checked by its kernel and its differential test, with the base branch's settings.",
       "settings": [],
-      "doc": "ai-pipeline/ci-parity.md"
+      "doc": "ai-pipeline/ci-parity.md",
+      "phase": "publish"
     },
     {
       "id": "analysisGate",
@@ -2565,11 +3545,12 @@
           }
         ]
       },
-      "desc": "CI's analysis jobs (rendered only with static analysis on) run with CI's own script on a clean checkout of the head before anything is pushed; a secret the commit gate held still in the worktree stops the push. implement.ci.parity.enabled false skips the gate too.",
+      "desc": "CI's analysis jobs (rendered only with static analysis on) run with CI's own script on a clean checkout of the head before anything is pushed. A secret the commit gate held still in the worktree stops the push. implement.ci.parity.enabled false skips the gate too.",
       "settings": [
         "analysis"
       ],
-      "doc": "ai-pipeline/analysis.md#ci"
+      "doc": "ai-pipeline/analysis.md#ci",
+      "phase": "publish"
     },
     {
       "id": "analysisFix",
@@ -2593,10 +3574,11 @@
           }
         ]
       },
-      "desc": "One fixing round on the blocking findings; a secret only in unpushed commits is folded out by the harness.",
+      "desc": "One fixing round on the blocking findings. A secret only in unpushed commits is folded out by the harness.",
       "settings": [],
       "doc": "ai-pipeline/analysis.md#ci",
-      "spine": false
+      "spine": false,
+      "phase": "publish"
     },
     {
       "id": "push",
@@ -2611,9 +3593,10 @@
       "when": {
         "is": "pr"
       },
-      "desc": "The branch is pushed once the records it carries are redacted and scanned; then the tickets are published.",
+      "desc": "The branch is pushed once the records it carries are redacted and scanned. Then the tickets are published.",
       "settings": [],
-      "doc": "ai-pipeline/analysis.md#secrets-in-records-and-posts-redaction"
+      "doc": "ai-pipeline/analysis.md#secrets-in-records-and-posts-redaction",
+      "phase": "publish"
     },
     {
       "id": "ownerQ",
@@ -2630,7 +3613,8 @@
       },
       "desc": "Checked after the push, before the CI proof: an owner question from the PR check, or a PR check that did not finish (or a unit check that escalated), opens no PR.",
       "settings": [],
-      "doc": "ai-pipeline/implement.md#the-pr-opens-finished"
+      "doc": "ai-pipeline/implement.md#the-pr-opens-finished",
+      "phase": "publish"
     },
     {
       "id": "branchCi",
@@ -2652,13 +3636,14 @@
           }
         ]
       },
-      "desc": "Every pipeline a push of the branch runs must complete green on that exact SHA (a skipped run is not a pass, a retry-only pass is a finding); if the base moved it is merged in and the new head proven again.",
+      "desc": "Every pipeline a push of the branch runs must complete green on that exact SHA (a skipped run is not a pass, a retry-only pass is a finding). If the base moved it is merged in and the new head proven again. If no pipeline runs on the push at all, the PR opens as a draft and is marked ready when its checks are green.",
       "settings": [
         "ciWaitEnabled",
         "ciProvider",
         "ciMaxFixRounds"
       ],
-      "doc": "ai-pipeline/implement.md#the-pr-opens-finished"
+      "doc": "ai-pipeline/implement.md#the-pr-opens-finished",
+      "phase": "publish"
     },
     {
       "id": "ciFixRound",
@@ -2690,7 +3675,8 @@
       "settings": [
         "ciMaxFixRounds"
       ],
-      "doc": "ai-pipeline/implement.md#the-pr-opens-finished"
+      "doc": "ai-pipeline/implement.md#the-pr-opens-finished",
+      "phase": "publish"
     },
     {
       "id": "ciSystem",
@@ -2708,7 +3694,8 @@
         "ciCustomBranchPipelines"
       ],
       "doc": "hosts-and-trackers.md#ci-systems",
-      "spine": false
+      "spine": false,
+      "phase": "publish"
     },
     {
       "id": "bug",
@@ -2723,12 +3710,13 @@
       "when": {
         "is": "pr"
       },
-      "desc": "A bug ticket (type bug or a BUG-n key), or a bug group of a bug epic, is rated by the review gate; a feature PR, a feature epic or its groups are not.",
+      "desc": "A bug ticket (type bug or a BUG-n key), or a bug group of a bug epic, is rated by the review gate. A feature PR, a feature epic or its groups are not.",
       "settings": [
         "ticket",
         "entry"
       ],
-      "doc": "ai-pipeline/review-gate.md#assessment"
+      "doc": "ai-pipeline/review-gate.md#assessment",
+      "phase": "evidence"
     },
     {
       "id": "triage",
@@ -2752,13 +3740,14 @@
           }
         ]
       },
-      "desc": "The read-only bug-triage agent rates each bug ticket (Impact, Complexity, Fix risk) from the branch's change; the harness computes Severity and Confidence. A resumed delivery reuses a saved rating. If the active gate cannot assess, no new PR opens. With the review gate off (implement.reviewGate.enabled false, or REVIEW_GATE=0) nothing is rated or published.",
+      "desc": "The read-only bug-triage agent rates each bug ticket (Impact, Complexity, Fix risk) from the branch's change. The harness computes Severity and Confidence. A resumed delivery reuses a saved rating. If the active gate cannot assess, no new PR opens. With the review gate off (implement.reviewGate.enabled false, or REVIEW_GATE=0) nothing is rated or published.",
       "settings": [
         "severity",
         "confidence"
       ],
       "doc": "ai-pipeline/review-gate.md#assessment",
-      "decision": "triage"
+      "decision": "triage",
+      "phase": "evidence"
     },
     {
       "id": "headScan",
@@ -2779,12 +3768,13 @@
           }
         ]
       },
-      "desc": "The delivered head's own scan for the PR body (deterministic; a head already scanned is not scanned again).",
+      "desc": "The delivered head's own scan for the PR body. It is deterministic, and a head already scanned is not scanned again.",
       "settings": [
         "analysis"
       ],
       "doc": "ai-pipeline/analysis.md#metrics-pr-body-disk",
-      "spine": false
+      "spine": false,
+      "phase": "evidence"
     },
     {
       "id": "evidence",
@@ -2808,13 +3798,14 @@
           }
         ]
       },
-      "desc": "The changed e2e specs recorded in demo mode on a test-stack slot of this machine, narrated (demo-narrator, by narration scope) and subtitled, checked for secrets and stored for this head; a failed step is a note, never a hold.",
+      "desc": "The changed e2e specs recorded in demo mode on a test-stack slot of this machine, narrated (demo-narrator, by narration scope) and subtitled, checked for secrets and stored for this head. A failed step is a note, never a hold.",
       "settings": [
         "demoVideo",
         "scriptScope",
         "changes"
       ],
-      "doc": "ai-pipeline/pr-demo-video.md#how-it-works"
+      "doc": "ai-pipeline/pr-demo-video.md#how-it-works",
+      "phase": "evidence"
     },
     {
       "id": "uiPair",
@@ -2844,7 +3835,8 @@
         "requireBefore",
         "scriptScope"
       ],
-      "doc": "ai-pipeline/pr-demo-video.md#bugs-before-and-after-the-fix"
+      "doc": "ai-pipeline/pr-demo-video.md#bugs-before-and-after-the-fix",
+      "phase": "evidence"
     },
     {
       "id": "apiEvidence",
@@ -2873,7 +3865,8 @@
       "settings": [
         "requireBefore"
       ],
-      "doc": "ai-pipeline/pr-demo-video.md#backend-bugs-the-requests-before-and-after-the-fix"
+      "doc": "ai-pipeline/pr-demo-video.md#backend-bugs-the-requests-before-and-after-the-fix",
+      "phase": "evidence"
     },
     {
       "id": "apiChanges",
@@ -2894,12 +3887,13 @@
           }
         ]
       },
-      "desc": "One entry per HTTP endpoint added, changed or removed (route extractor or OpenAPI diff), with example calls the specs recorded; any change with backend code gets it, mixed frontend and backend included.",
+      "desc": "One entry per HTTP endpoint added, changed or removed (route extractor or OpenAPI diff), with example calls the specs recorded. Any change with backend code gets it, mixed frontend and backend included.",
       "settings": [
         "demoVideo",
         "changes"
       ],
-      "doc": "ai-pipeline/pr-demo-video.md#api-changes"
+      "doc": "ai-pipeline/pr-demo-video.md#api-changes",
+      "phase": "evidence"
     },
     {
       "id": "open",
@@ -2914,13 +3908,14 @@
       "when": {
         "is": "pr"
       },
-      "desc": "The body is written whole and the PR opens once on the proven head (deliverFinished); on a CI system without branch pipelines it opens as a draft, confirmed by re-reading the PR, with the work-in-progress label as fallback. A PR already open and held (a re-delivery) gets its body refreshed instead: the same PR, never a second one.",
+      "desc": "The body is written whole and the PR opens once on the proven head (deliverFinished). On a CI system without branch pipelines it opens as a draft, and a bug-fix PR opens held until its rating is published, each confirmed by re-reading the PR, with the work-in-progress label as fallback. A PR already open and held (a re-delivery) gets its body refreshed instead: the same PR, never a second one.",
       "settings": [
         "host",
         "ciProvider",
         "ciWaitEnabled"
       ],
-      "doc": "ai-pipeline/implement.md#the-pr-opens-finished"
+      "doc": "ai-pipeline/implement.md#the-pr-opens-finished",
+      "phase": "pullRequest"
     },
     {
       "id": "codeHost",
@@ -2937,7 +3932,8 @@
         "host"
       ],
       "doc": "configuration.md#code-host-tracker-and-ci",
-      "spine": false
+      "spine": false,
+      "phase": "pullRequest"
     },
     {
       "id": "gatePublish",
@@ -2959,9 +3955,10 @@
           }
         ]
       },
-      "desc": "The saved rating is published on the PR, the tickets and the board with --no-agent: no model call. An unreadable rating is published as not assessed (review, needs-human). A feature PR gets no rating. Skipped when the review gate is off.",
+      "desc": "The saved rating is published on the PR, the tickets and the board with --no-agent: no model call. An unreadable rating is published as not assessed (review, needs-human). If it cannot be published the PR is held for a person, and implement resume publishes it again. An adopted PR (opened but not recorded) gets its rating here too. A feature PR gets no rating. Skipped when the review gate is off.",
       "settings": [],
-      "doc": "ai-pipeline/review-gate.md#assessment"
+      "doc": "ai-pipeline/review-gate.md#assessment",
+      "phase": "pullRequest"
     },
     {
       "id": "checks",
@@ -2983,13 +3980,13 @@
           }
         ]
       },
-      "desc": "The PR's own checks are waited for with no fixing agent; a check only a PR runs, or a moved base, can still fail here. With implement.ci.wait.enabled false nothing is waited for and the run goes on as green.",
+      "desc": "The PR's own checks are waited for with no fixing agent. A check only a PR runs, or a moved base, can still fail here. With implement.ci.wait.enabled false nothing is waited for and the run goes on as green. With proven rules on, the rule gate (the proven-rules check, run from the base branch's own workflow) is one of them.",
       "settings": [
         "ciWaitEnabled",
-        "ciMaxFixRounds",
         "ciMaxFixRounds"
       ],
-      "doc": "ai-pipeline/implement.md#after-the-open"
+      "doc": "ai-pipeline/implement.md#after-the-open",
+      "phase": "pullRequest"
     },
     {
       "id": "hold",
@@ -3013,13 +4010,14 @@
           }
         ]
       },
-      "desc": "The PR goes back to draft, gets the work-in-progress label, or is closed (preOpen.afterOpen) before any agent works on it again; Bitbucket cannot reopen, so close-reopen becomes draft there. The hold is confirmed by re-reading the PR (up to 3 reads, 1 s apart); a hold that is not confirmed stops the run before any agent. A PR already confirmed on hold (draft-first, a re-delivery) keeps its hold.",
+      "desc": "The PR goes back to draft, gets the work-in-progress label, or is closed (preOpen.afterOpen) before any agent works on it again. Bitbucket cannot reopen, so close-reopen becomes draft there. The hold is confirmed by re-reading the PR (up to 3 reads, 1 s apart). A hold that is not confirmed stops the run before any agent. A PR already confirmed on hold (draft-first, a re-delivery) keeps its hold.",
       "settings": [
         "afterOpen",
         "ciMaxFixRounds"
       ],
       "doc": "ai-pipeline/implement.md#after-the-open",
-      "decision": "hold"
+      "decision": "hold",
+      "phase": "pullRequest"
     },
     {
       "id": "holdFix",
@@ -3047,12 +4045,12 @@
           }
         ]
       },
-      "desc": "One fixing round on the branch while the PR is held; still failing with cycles left, another round on the same hold, at most ci.maxFixRounds rounds in all, counting those before the open.",
+      "desc": "One fixing round on the branch while the PR is held. Still failing with cycles left, another round on the same hold, at most ci.maxFixRounds rounds in all, counting those before the open.",
       "settings": [
-        "ciMaxFixRounds",
         "ciMaxFixRounds"
       ],
-      "doc": "ai-pipeline/implement.md#after-the-open"
+      "doc": "ai-pipeline/implement.md#after-the-open",
+      "phase": "pullRequest"
     },
     {
       "id": "ready",
@@ -3066,12 +4064,13 @@
       "when": {
         "is": "pr"
       },
-      "desc": "Every hold not yet released (a draft-first open, a re-delivered or resumed PR, a fixing round) is released only when every expected check is green on the head, with the CI wait off too, each release confirmed by re-reading the PR; the run records ready only when all are confirmed.",
+      "desc": "Every hold not yet released (a draft-first open, a bug-fix PR held for its rating, a re-delivered or resumed PR, a fixing round) is released only when every expected check is green on the head, with the CI wait off too, each release confirmed by re-reading the PR. The run records ready only when all are confirmed.",
       "settings": [
         "afterOpen"
       ],
       "doc": "ai-pipeline/implement.md#after-the-open",
-      "decision": "ready"
+      "decision": "ready",
+      "phase": "pullRequest"
     },
     {
       "id": "runDone",
@@ -3085,9 +4084,10 @@
       "when": {
         "is": "pr"
       },
-      "desc": "The run reports done with the PR open; the card stays in Pending Review. Run outcome done is not the board's Done lane, which needs the merge.",
+      "desc": "The run reports done with the PR open. The card stays in Pending Review. Run outcome done is not the board's Done lane, which needs the merge.",
       "settings": [],
-      "doc": "ai-pipeline/implement.md#after-the-open"
+      "doc": "ai-pipeline/implement.md#after-the-open",
+      "phase": "pullRequest"
     },
     {
       "id": "gate",
@@ -3102,7 +4102,7 @@
       "when": {
         "is": "pr"
       },
-      "desc": "At the open and at every board sync. A bug PR auto-merges only when: every ticket assessed and Low, high confidence, no owner question, no human reopen (each ticket's history and every PR it was delivered in read at that moment; unreadable history needs a person), no delivery waiting for a person, the PR itself Low (no floor or bump), checks green, not already sent to people, unchanged since assessed, the delivery check ran on this head, and autoMerge.enabled. Otherwise approvals:N and needs-human. A feature PR waits under the host's own rules. With the review gate off, nothing is rated or auto-merged and the PR waits under the host's rules.",
+      "desc": "At the open and at every board sync. A bug PR auto-merges only when: every ticket assessed and Low, high confidence, no owner question, no human reopen (each ticket's history and every PR it was delivered in read at that moment, and unreadable history needs a person), no delivery waiting for a person, the PR itself Low (no floor or bump), checks green, not already sent to people, unchanged since assessed, the delivery check ran on this head, and autoMerge.enabled. Otherwise approvals:N and needs-human. A feature PR waits under the host's own rules. With the review gate off, nothing is rated or auto-merged and the PR waits under the host's rules.",
       "settings": [
         "autoMerge",
         "severity",
@@ -3112,7 +4112,8 @@
         "approvals.High",
         "approvals.Severe"
       ],
-      "doc": "ai-pipeline/review-gate.md#the-gate"
+      "doc": "ai-pipeline/review-gate.md#the-gate",
+      "phase": "gate"
     },
     {
       "id": "autoMerge",
@@ -3133,12 +4134,13 @@
           }
         ]
       },
-      "desc": "Merged through the host adapter, bound to the head the gate assessed (where the host can; Bitbucket re-reads the head before merging).",
+      "desc": "Merged through the host adapter, bound to the head the gate assessed where the host can (Bitbucket re-reads the head before merging).",
       "settings": [
         "autoMerge",
         "host"
       ],
-      "doc": "ai-pipeline/review-gate.md#auto-merge"
+      "doc": "ai-pipeline/review-gate.md#auto-merge",
+      "phase": "gate"
     },
     {
       "id": "approval",
@@ -3155,7 +4157,9 @@
       },
       "desc": "Approvals counted by the review-quorum check on the latest push (bug PRs), or the repository's own branch rules (feature PRs).",
       "settings": [],
-      "doc": "ai-pipeline/review-gate.md#enforcement-the-review-quorum-check"
+      "doc": "ai-pipeline/review-gate.md#enforcement-the-review-quorum-check",
+      "phase": "gate",
+      "you": "Review the PR and approve it. A bug PR needs the approvals its severity asks for, a feature PR follows the repository's branch rules."
     },
     {
       "id": "merged",
@@ -3172,7 +4176,8 @@
       },
       "desc": "The issues close with the merge and board sync moves the cards to the Done lane.",
       "settings": [],
-      "doc": "ai-pipeline/board.md#board-sync"
+      "doc": "ai-pipeline/board.md#board-sync",
+      "phase": "merged"
     },
     {
       "id": "sentBack",
@@ -3186,9 +4191,11 @@
       "when": {
         "is": "pr"
       },
-      "desc": "board sync records a human reopen (changes requested, the PR closed without merge, card moved back, issue reopened; implement requeue after a person's decision on a delivered PR): severity rises, every later delivery of the ticket needs a person, and requeue or a run starts the ticket again.",
+      "desc": "board sync records a human reopen: changes requested, the PR closed without merge, the card moved back, the issue reopened, or implement requeue after a person's decision on a delivered PR. Severity rises, every later delivery of the ticket needs a person, and requeue or a run starts the ticket again.",
       "settings": [],
-      "doc": "ai-pipeline/review-gate.md#human-reopens"
+      "doc": "ai-pipeline/review-gate.md#human-reopens",
+      "phase": "gate",
+      "you": "Request changes, close the PR or reopen the issue to send a delivered fix back."
     },
     {
       "id": "skipped",
@@ -3207,10 +4214,12 @@
         "ticket": "the card where it was (another machine holds it, it waits for a person, or it is already implemented)",
         "pr": "none"
       },
-      "continue": "--takeover for a card another machine holds, --force for an implemented ticket; a ticket waiting for a person runs once it is resolved.",
+      "continue": "--takeover for a card another machine holds, --force for an implemented ticket. A ticket waiting for a person runs once it is resolved.",
       "desc": "The claim is refused or the ticket is skipped.",
       "settings": [],
-      "doc": "ai-pipeline/board.md#starting-the-pipeline"
+      "doc": "ai-pipeline/board.md#starting-the-pipeline",
+      "phase": "start",
+      "action": "none"
     },
     {
       "id": "epicFailed",
@@ -3230,10 +4239,12 @@
         "ticket": "every ticket blocked by the epic plan, with the findings",
         "pr": "none"
       },
-      "continue": "A person fixes the epic or its tickets; implement resume continues the saved epic state.",
+      "continue": "A person fixes the epic or its tickets. implement resume continues the saved epic state.",
       "desc": "The epic plan or its foundation failed: no ticket runs.",
       "settings": [],
-      "doc": "ai-pipeline/implement.md#epic-delivery"
+      "doc": "ai-pipeline/implement.md#epic-delivery",
+      "phase": "implement",
+      "action": "fix"
     },
     {
       "id": "implFailed",
@@ -3255,16 +4266,18 @@
       ],
       "remains": {
         "branch": "the story branch in its worktree, not pushed",
-        "ticket": "the findings and up to three questions from the escalation-questions agent; card in Failed",
+        "ticket": "the findings and up to three questions from the escalation-questions agent. Card in Failed",
         "pr": "none"
       },
       "epic": "In an epic the unit gets no PR, tickets that depend on it are skipped, and independent units go on.",
-      "continue": "Answer the questions on the ticket and tick Resolved; board sync moves it to Ready and implement requeue (or run <KEY>) runs it with the decisions.",
+      "continue": "Answer the questions on the ticket and tick Resolved. board sync moves it to Ready and implement requeue (or run <KEY>) runs it with the decisions.",
       "desc": "Planning or a pair could not finish.",
       "settings": [
-        "implementMaxCouncilRounds"
+        "implement.maxCouncilRounds"
       ],
-      "doc": "ai-pipeline/escalations.md#outcomes"
+      "doc": "ai-pipeline/escalations.md#outcomes",
+      "phase": "implement",
+      "action": "answer"
     },
     {
       "id": "rulesFailed",
@@ -3279,17 +4292,19 @@
         "rule-unproved"
       ],
       "remains": {
-        "branch": "the story branch, not pushed; the rules escalation note in the worktree",
-        "ticket": "the open goal and the prover's last attempt, with questions; card in Failed",
+        "branch": "the story branch, not pushed. The rules escalation note in the worktree",
+        "ticket": "the open goal and the prover's last attempt, with questions. Card in Failed",
         "pr": "none"
       },
-      "epic": "In an epic the unit gets no PR; dependents are skipped.",
-      "continue": "Answer on the ticket (change the code, change the rule through its owner review, or approve an assumption) and tick Resolved; requeue runs it again.",
+      "epic": "In an epic the unit gets no PR. Dependents are skipped.",
+      "continue": "Answer on the ticket (change the code, change the rule through its owner review, or approve an assumption) and tick Resolved. requeue runs it again.",
       "desc": "A rule in the story's area was not proved within rules.maxProofRounds: the ticket does not move on, so it does not merge.",
       "settings": [
         "maxProofRounds"
       ],
-      "doc": "ai-pipeline/escalations.md#outcomes"
+      "doc": "ai-pipeline/escalations.md#outcomes",
+      "phase": "review",
+      "action": "answer"
     },
     {
       "id": "reviewFailed",
@@ -3305,17 +4320,19 @@
         "unresolved"
       ],
       "remains": {
-        "branch": "the story branch, not pushed; the escalation note in the worktree",
-        "ticket": "the blocking findings and questions; card in Failed",
+        "branch": "the story branch, not pushed. The escalation note in the worktree",
+        "ticket": "the blocking findings and questions. Card in Failed",
         "pr": "none"
       },
-      "epic": "In an epic the unit gets no PR; dependents are skipped.",
-      "continue": "Answer on the ticket and tick Resolved (or delete the escalation note after fixing by hand); requeue or run it again.",
+      "epic": "In an epic the unit gets no PR. Dependents are skipped.",
+      "continue": "Answer on the ticket and tick Resolved (or delete the escalation note after fixing by hand). requeue or run it again.",
       "desc": "The review did not approve within its rounds, or the implementer runs ran out.",
       "settings": [
-        "architectureReviewMaxCouncilRounds"
+        "architectureReview.maxCouncilRounds"
       ],
-      "doc": "ai-pipeline/escalations.md#outcomes"
+      "doc": "ai-pipeline/escalations.md#outcomes",
+      "phase": "review",
+      "action": "answer"
     },
     {
       "id": "fvFailed",
@@ -3329,22 +4346,47 @@
       "outcome": [
         "fv-product-bug",
         "fv-escalated",
-        "fv-blocked-on-plan",
-        "fv-crashed",
-        "fv-timed-out"
+        "fv-blocked-on-plan"
       ],
       "remains": {
         "branch": "the story branch with the plan and tests so far (not verified), not pushed",
-        "ticket": "the bugs or the escalation; card in Failed",
+        "ticket": "the bugs or the escalation. Card in Failed",
         "pr": "none"
       },
-      "epic": "In an epic the unit gets no PR; dependents are skipped.",
-      "continue": "Answer on the ticket and Resolve; crashed and timed-out runs resume with implement resume.",
+      "epic": "In an epic the unit gets no PR. Dependents are skipped.",
+      "continue": "Answer on the ticket and tick Resolved. Requeue runs it with your answers.",
       "desc": "The plan or tests did not verify, or product bugs remained after the bug-fix cycles.",
       "settings": [
         "maxBugFixReturns"
       ],
-      "doc": "ai-pipeline/escalations.md#outcomes"
+      "doc": "ai-pipeline/escalations.md#outcomes",
+      "phase": "verify",
+      "action": "answer"
+    },
+    {
+      "id": "fvCrashed",
+      "kind": "exit",
+      "label": "Test run crashed",
+      "lane": "Failed",
+      "layout": {
+        "row": 13,
+        "col": 3
+      },
+      "outcome": [
+        "fv-crashed",
+        "fv-timed-out"
+      ],
+      "settings": [],
+      "doc": "ai-pipeline/escalations.md#outcomes",
+      "phase": "verify",
+      "action": "fix",
+      "desc": "The test planning or automation run crashed or timed out. Nothing went wrong a person must decide, so no question is asked.",
+      "remains": {
+        "branch": "the story branch with the plan and tests so far, not pushed",
+        "ticket": "the reason, with only the Resolved box. Card in Failed",
+        "pr": "none"
+      },
+      "continue": "Fix the cause (the machine, the agent provider, a time limit), then run implement resume."
     },
     {
       "id": "unitFailed",
@@ -3362,15 +4404,17 @@
       ],
       "remains": {
         "branch": "the unit branch with the tickets merged so far",
-        "ticket": "the failed tickets in Failed; the epic's evidence comment",
-        "pr": "none for this unit; an already open group PR stays on hold"
+        "ticket": "the failed tickets in Failed. The epic's evidence comment",
+        "pr": "none for this unit. An already open group PR stays on hold"
       },
-      "continue": "Resolve the failed tickets; implement resume (or the epic run again) continues the unit and skips units already delivered.",
+      "continue": "Resolve the failed tickets. implement resume (or the epic run again) continues the unit and skips units already delivered.",
       "desc": "A ticket of the unit, the unit's journeys or a stale-test re-verification failed.",
       "settings": [
         "epicFeatureVerification"
       ],
-      "doc": "ai-pipeline/implement.md#how-an-epic-is-split-into-prs"
+      "doc": "ai-pipeline/implement.md#how-an-epic-is-split-into-prs",
+      "phase": "verify",
+      "action": "answer"
     },
     {
       "id": "unresolved",
@@ -3386,15 +4430,17 @@
       ],
       "remains": {
         "branch": "the story branch with the verified tests committed, not pushed",
-        "ticket": "the findings still upheld (or returned with nothing addressed); card in Failed",
+        "ticket": "the findings still upheld (or returned with nothing addressed). Card in Failed",
         "pr": "none"
       },
-      "continue": "Answer on the ticket and Resolve; requeue runs it with the decision.",
+      "continue": "Answer on the ticket and Resolve. requeue runs it with the decision.",
       "desc": "The PR check still upholds findings after maxReturns returns, or a return came back with nothing addressed.",
       "settings": [
         "maxReturns"
       ],
-      "doc": "ai-pipeline/pr-check.md#findings-about-the-production-change-go-back-to-implementation"
+      "doc": "ai-pipeline/pr-check.md#findings-about-the-production-change-go-back-to-implementation",
+      "phase": "verify",
+      "action": "answer"
     },
     {
       "id": "notDelivered",
@@ -3410,13 +4456,15 @@
       ],
       "remains": {
         "branch": "pushed if the push got that far",
-        "ticket": "the reason; card in Failed",
+        "ticket": "the reason. Card in Failed",
         "pr": "none (an open PR on hold stays on hold)"
       },
       "continue": "Fix the cause (another ticket's tests, the push, the base merge) and run the ticket again.",
       "desc": "Re-verifying another ticket's tests failed, the push or base sync failed, or the open failed for a reason other than the text.",
       "settings": [],
-      "doc": "ai-pipeline/escalations.md#outcomes"
+      "doc": "ai-pipeline/escalations.md#outcomes",
+      "phase": "publish",
+      "action": "fix"
     },
     {
       "id": "blocked",
@@ -3432,7 +4480,7 @@
       ],
       "remains": {
         "branch": "nothing pushed",
-        "ticket": "the analysis findings or the held secret's location (never its value); card in Failed",
+        "ticket": "the analysis findings or the held secret's location (never its value). Card in Failed",
         "pr": "none"
       },
       "continue": "Remove the secret or fix the finding in the worktree, then run the ticket again.",
@@ -3440,11 +4488,13 @@
       "settings": [
         "analysis"
       ],
-      "doc": "ai-pipeline/analysis.md#decision-table-for-a-secret-finding"
+      "doc": "ai-pipeline/analysis.md#decision-table-for-a-secret-finding",
+      "phase": "publish",
+      "action": "fix"
     },
     {
       "id": "needsDecision",
-      "label": "needs-decision",
+      "label": "Owner question: no PR",
       "kind": "exit",
       "lane": "Failed",
       "layout": {
@@ -3456,13 +4506,15 @@
       ],
       "remains": {
         "branch": "pushed",
-        "ticket": "published, the owner's question asked on it; card in Failed",
+        "ticket": "published, the owner's question asked on it. Card in Failed",
         "pr": "none (an open PR on hold stays on hold)"
       },
-      "continue": "The owner answers on the ticket and ticks Resolved; requeue runs it with the decision.",
+      "continue": "The owner answers on the ticket and ticks Resolved. requeue runs it with the decision.",
       "desc": "The PR check raised a question only the ticket's owner can answer.",
       "settings": [],
-      "doc": "ai-pipeline/escalations.md#questions-and-the-resolve-checkbox"
+      "doc": "ai-pipeline/escalations.md#questions-and-the-resolve-checkbox",
+      "phase": "publish",
+      "action": "answer"
     },
     {
       "id": "prcIncomplete",
@@ -3479,15 +4531,17 @@
       ],
       "remains": {
         "branch": "pushed",
-        "ticket": "the findings; card in Failed",
+        "ticket": "the findings. Card in Failed",
         "pr": "none"
       },
-      "continue": "Resolve on the ticket; requeue or run again.",
+      "continue": "Resolve on the ticket. requeue or run again.",
       "desc": "The PR check did not finish, or a unit's check ended escalated or with findings at prCheck.fixMinSeverity or worse.",
       "settings": [
         "epicPrCheck"
       ],
-      "doc": "ai-pipeline/escalations.md#outcomes"
+      "doc": "ai-pipeline/escalations.md#outcomes",
+      "phase": "publish",
+      "action": "fix"
     },
     {
       "id": "ciRed",
@@ -3507,19 +4561,21 @@
       ],
       "remains": {
         "branch": "pushed, CI evidence on it",
-        "ticket": "the failing checks and what the fix round did; card in Failed",
+        "ticket": "the failing checks and what the fix round did. Card in Failed",
         "pr": "none"
       },
-      "continue": "A person decides from the ticket's questions; requeue or run again after the fix.",
+      "continue": "A person decides from the ticket's questions. requeue or run again after the fix.",
       "desc": "CI on the branch head is red, passed only with retries, cannot be read, conflicts, or the fix round escalated.",
       "settings": [
         "ciMaxFixRounds"
       ],
-      "doc": "ai-pipeline/implement.md#the-pr-opens-finished"
+      "doc": "ai-pipeline/implement.md#the-pr-opens-finished",
+      "phase": "publish",
+      "action": "fix"
     },
     {
       "id": "videoBlocked",
-      "label": "demo-video-blocked",
+      "label": "Bug not shown before the fix",
       "kind": "exit",
       "lane": "Failed",
       "layout": {
@@ -3531,7 +4587,7 @@
       ],
       "remains": {
         "branch": "pushed and CI-proven",
-        "ticket": "why the bug could not be shown before the fix (DEMO-NO-REPRO / API-NO-REPRO); card in Failed",
+        "ticket": "why the bug could not be shown before the fix (DEMO-NO-REPRO / API-NO-REPRO). Card in Failed",
         "pr": "none"
       },
       "continue": "Fix the reproduction case (or turn requireBefore off) and run the ticket again.",
@@ -3539,11 +4595,13 @@
       "settings": [
         "requireBefore"
       ],
-      "doc": "ai-pipeline/pr-demo-video.md#bugs-before-and-after-the-fix"
+      "doc": "ai-pipeline/pr-demo-video.md#bugs-before-and-after-the-fix",
+      "phase": "evidence",
+      "action": "fix"
     },
     {
       "id": "gateAssessFailed",
-      "label": "gate-assessment-failed",
+      "label": "Gate could not rate the fix",
       "kind": "exit",
       "lane": "Failed",
       "layout": {
@@ -3554,18 +4612,20 @@
         "gate-assessment-failed"
       ],
       "remains": {
-        "branch": "pushed; CI-proven unless the proof was bypassed (draft-first or ci.wait.enabled off)",
-        "ticket": "the finding GATE-ASSESS-FAILED; card in Failed",
-        "pr": "no new PR; a re-delivered PR stays open on hold"
+        "branch": "pushed. CI-proven unless the proof was bypassed (draft-first or ci.wait.enabled off)",
+        "ticket": "the finding GATE-ASSESS-FAILED. Card in Failed",
+        "pr": "no new PR. A re-delivered PR, or one whose rating was not published, stays open on hold"
       },
-      "continue": "Fix the gate CLI or the triage agent (or turn the gate off). A PR that never opened: the next run or implement resume replays the delivery from the analysis gate and push, even under needs-human, and rates again before the open. A held re-delivery resumes at the rating too, on hold, and then updates the same PR; no agent stage runs again unless the branch moved since CI proved it.",
-      "desc": "The review gate is on and could not produce the bug-triage assessment before the open: no new PR opens. A re-delivered PR stays open on hold.",
+      "continue": "Fix the gate CLI or the triage agent (or turn the gate off). A PR that never opened: the next run or implement resume replays the delivery from the analysis gate and push, even under needs-human, and rates again before the open. A held re-delivery resumes at the rating too, on hold, and then updates the same PR. No agent stage runs again unless the branch moved since CI proved it.",
+      "desc": "The review gate is on and could not produce the bug-triage assessment before the open, or could not publish it on the open PR: no new PR opens, and an open PR stays on hold.",
       "settings": [],
-      "doc": "ai-pipeline/escalations.md#outcomes"
+      "doc": "ai-pipeline/escalations.md#outcomes",
+      "phase": "evidence",
+      "action": "fix"
     },
     {
       "id": "prRefused",
-      "label": "pr-refused",
+      "label": "Host refused the PR text",
       "kind": "exit",
       "lane": "Failed",
       "layout": {
@@ -3577,15 +4637,17 @@
       ],
       "remains": {
         "branch": "pushed and CI-proven",
-        "ticket": "the refusal; card in Failed",
-        "pr": "none; the title and body are saved"
+        "ticket": "the refusal. Card in Failed",
+        "pr": "none. The title and body are saved"
       },
-      "continue": "implement resume runs the delivery again from the saved title and body: no implementation, review or test agent; the analysis gate, the CI proof, the demo-video step (narrator) and triage (when no rating was saved) can run again.",
+      "continue": "implement resume runs the delivery again from the saved title and body: no implementation, review or test agent. The analysis gate, the CI proof, the demo-video step (narrator) and triage (when no rating was saved) can run again.",
       "desc": "The code host refused the PR's text even with the shortest body.",
       "settings": [
         "host"
       ],
-      "doc": "ai-pipeline/implement-reference.md#a-host-that-refuses-the-prs-text"
+      "doc": "ai-pipeline/implement-reference.md#a-host-that-refuses-the-prs-text",
+      "phase": "pullRequest",
+      "action": "fix"
     },
     {
       "id": "heldFailed",
@@ -3605,20 +4667,21 @@
       ],
       "remains": {
         "branch": "pushed",
-        "ticket": "the CI findings; tickets in Failed",
-        "pr": "open; on hold when a hold was applied; the gate requires a person"
+        "ticket": "the CI findings. Tickets in Failed",
+        "pr": "open. On hold when a hold was applied. The gate requires a person"
       },
-      "continue": "A person fixes it on the branch or decides; implement resume --stopped continues a stopped CI wait.",
+      "continue": "A person fixes it on the branch or decides. implement resume --stopped continues a stopped CI wait.",
       "desc": "A check failed after the open and no fixing round is left (every ci.maxFixRounds round used), or CI could not be read or conflicts.",
       "settings": [
-        "ciMaxFixRounds",
         "ciMaxFixRounds"
       ],
-      "doc": "ai-pipeline/implement.md#after-the-open"
+      "doc": "ai-pipeline/implement.md#after-the-open",
+      "phase": "pullRequest",
+      "action": "decide"
     },
     {
       "id": "holdFailed",
-      "label": "hold-failed",
+      "label": "Hold not confirmed",
       "kind": "exit",
       "lane": "Failed",
       "layout": {
@@ -3630,19 +4693,21 @@
       ],
       "remains": {
         "branch": "pushed",
-        "ticket": "the finding PR-HOLD-FAILED; card in Failed",
-        "pr": "open; it may already be in draft or labelled; no agent ran"
+        "ticket": "the finding PR-HOLD-FAILED. Card in Failed",
+        "pr": "open. It may already be in draft or labelled. No agent ran"
       },
-      "continue": "Check the PR on the host, then tick Resolved: after the open the run resumes at the CI wait; a reopened ticket keeps its reopened label and is held again first.",
-      "desc": "The code host did not confirm the hold, so no agent works on the PR (also for a reopened ticket, an epic unit joined again, and a ticket whose last record left an open PR).",
+      "continue": "Check the PR on the host, then tick Resolved: after the open the run resumes at the CI wait. A reopened ticket keeps its reopened label and is held again first.",
+      "desc": "The code host did not confirm the hold, so no agent works on the PR (also for a reopened ticket, an epic unit joined again, a ticket whose last record left an open PR, and a PR whose rating could not be published).",
       "settings": [
         "afterOpen"
       ],
-      "doc": "ai-pipeline/implement.md#after-the-open"
+      "doc": "ai-pipeline/implement.md#after-the-open",
+      "phase": "pullRequest",
+      "action": "decide"
     },
     {
       "id": "releaseUnconf",
-      "label": "release-unconfirmed",
+      "label": "Release not confirmed",
       "kind": "exit",
       "lane": "Failed",
       "layout": {
@@ -3654,15 +4719,17 @@
       ],
       "remains": {
         "branch": "pushed, checks green",
-        "ticket": "the finding PR-RELEASE-UNCONFIRMED; card in Failed",
-        "pr": "open, possibly still on hold; no ready time recorded"
+        "ticket": "the finding PR-RELEASE-UNCONFIRMED. Card in Failed",
+        "pr": "open, possibly still on hold. No ready time recorded"
       },
       "continue": "Tick Resolved and the CI-wait resume releases every hold not yet released, or mark the PR ready by hand.",
       "desc": "Checks were green but the code host did not confirm releasing the PR from hold.",
       "settings": [
         "afterOpen"
       ],
-      "doc": "ai-pipeline/escalations.md#outcomes"
+      "doc": "ai-pipeline/escalations.md#outcomes",
+      "phase": "pullRequest",
+      "action": "decide"
     }
   ],
   "decisions": [
@@ -3709,8 +4776,12 @@
           "label": "gate-assessment-failed, no PR opened"
         },
         {
-          "id": "adopted",
-          "label": "PR opened, not recorded"
+          "id": "adopted-draft",
+          "label": "PR opened as a draft, not recorded"
+        },
+        {
+          "id": "adopted-ready",
+          "label": "PR opened ready, not recorded"
         },
         {
           "id": "ci-wait",
@@ -3795,6 +4866,22 @@
       ]
     },
     {
+      "id": "questionRound",
+      "at": "questionRound",
+      "label": "Owner review due?",
+      "outcomes": [
+        {
+          "id": "clear",
+          "label": "no rule in the area, or the owner approved",
+          "default": true
+        },
+        {
+          "id": "review",
+          "label": "review due: the ticket is reviewed as written, card to Backlog"
+        }
+      ]
+    },
+    {
       "id": "plan",
       "at": "plan",
       "label": "Plan accepted?",
@@ -3807,6 +4894,13 @@
         {
           "id": "rejected",
           "label": "rejected or blocked"
+        },
+        {
+          "id": "rules",
+          "label": "the plan owns files in a rule's area the ticket did not name",
+          "when": {
+            "is": "rules"
+          }
         }
       ]
     },
@@ -3960,6 +5054,10 @@
           "label": "not verified"
         },
         {
+          "id": "crashed",
+          "label": "the run crashed or timed out"
+        },
+        {
           "id": "owner",
           "label": "owner question (council)",
           "when": {
@@ -4110,6 +5208,10 @@
         {
           "id": "base-moved",
           "label": "base moved"
+        },
+        {
+          "id": "none",
+          "label": "no pipeline runs on the push: the PR opens as a draft"
         }
       ]
     },
@@ -4233,6 +5335,14 @@
         {
           "id": "missing",
           "label": "not readable: not assessed, no agent"
+        },
+        {
+          "id": "unpublished",
+          "label": "not published: the PR held for a person"
+        },
+        {
+          "id": "unheld",
+          "label": "not published and the hold not confirmed"
         }
       ]
     },
@@ -4421,9 +5531,18 @@
     },
     {
       "from": "resume",
-      "to": "checks",
-      "outcome": "adopted",
-      "label": "PR adopted"
+      "to": "gatePublish",
+      "outcome": "adopted-draft",
+      "label": "draft PR adopted: rating published, held until green",
+      "set": {
+        "heldPr": true
+      }
+    },
+    {
+      "from": "resume",
+      "to": "gatePublish",
+      "outcome": "adopted-ready",
+      "label": "ready PR adopted: rating published"
     },
     {
       "from": "resume",
@@ -4518,7 +5637,7 @@
     },
     {
       "from": "entry",
-      "to": "plan",
+      "to": "questionRound",
       "when": {
         "is": "singleFlow"
       },
@@ -4545,13 +5664,25 @@
     },
     {
       "from": "foundation",
-      "to": "plan",
+      "to": "questionRound",
       "outcome": "ok"
     },
     {
       "from": "foundation",
       "to": "epicFailed",
       "outcome": "failed"
+    },
+    {
+      "from": "questionRound",
+      "to": "plan",
+      "outcome": "clear"
+    },
+    {
+      "from": "questionRound",
+      "to": "storyWriting",
+      "outcome": "review",
+      "lane": "Backlog",
+      "label": "the existing ticket is reviewed as written and waits in Backlog for its owner"
     },
     {
       "from": "plan",
@@ -4562,6 +5693,13 @@
       "from": "plan",
       "to": "implFailed",
       "outcome": "rejected"
+    },
+    {
+      "from": "plan",
+      "to": "storyWriting",
+      "outcome": "rules",
+      "lane": "Backlog",
+      "label": "the plan reaches a rule's area: the ticket is reviewed as written and waits in Backlog for its owner"
     },
     {
       "from": "pairs",
@@ -4578,7 +5716,7 @@
       "outcome": "finding",
       "loop": {
         "budget": "analysisBounces",
-        "text": "fix loop: lint 2, analysis {analysisBounces}; no review round spent"
+        "text": "fix loop: lint 2, analysis {analysisBounces}, no review round spent"
       }
     },
     {
@@ -4592,8 +5730,8 @@
       "to": "pairs",
       "outcome": "changes",
       "loop": {
-        "budget": "implementMaxCouncilRounds",
-        "text": "loop, at most {implementMaxCouncilRounds} pair rounds"
+        "budget": "implement.maxCouncilRounds",
+        "text": "loop, at most {implement.maxCouncilRounds} pair rounds"
       }
     },
     {
@@ -4611,7 +5749,7 @@
       "to": "pairs",
       "outcome": "block",
       "loop": {
-        "budget": "architectureReviewMaxCouncilRounds",
+        "budget": "architectureReview.maxCouncilRounds",
         "text": "loop, a review round"
       }
     },
@@ -4626,8 +5764,8 @@
       "to": "pairs",
       "outcome": "changes",
       "loop": {
-        "budget": "architectureReviewMaxCouncilRounds",
-        "text": "loop, at most {architectureReviewMaxCouncilRounds} review rounds"
+        "budget": "architectureReview.maxCouncilRounds",
+        "text": "loop, at most {architectureReview.maxCouncilRounds} review rounds"
       }
     },
     {
@@ -4688,13 +5826,18 @@
       "lane": "In Progress",
       "loop": {
         "budget": "maxBugFixReturns",
-        "text": "loop, at most {maxBugFixReturns} bug-fix returns; card to In Progress"
+        "text": "loop, at most {maxBugFixReturns} bug-fix returns, card to In Progress"
       }
     },
     {
       "from": "fv",
       "to": "fvFailed",
       "outcome": "failed"
+    },
+    {
+      "from": "fv",
+      "to": "fvCrashed",
+      "outcome": "crashed"
     },
     {
       "from": "unit",
@@ -4739,7 +5882,7 @@
       "lane": "In Progress",
       "loop": {
         "budget": "maxReturns",
-        "text": "return, at most {maxReturns}; {minSeverity} or worse; card to In Progress"
+        "text": "return (at most {maxReturns}, {minSeverity} or worse), card to In Progress"
       }
     },
     {
@@ -4852,6 +5995,15 @@
         }
       },
       "label": "ci.maxFixRounds 0: a person decides"
+    },
+    {
+      "from": "branchCi",
+      "to": "bug",
+      "outcome": "none",
+      "label": "no pipeline ran: opens as a draft",
+      "set": {
+        "draftOpened": true
+      }
     },
     {
       "from": "branchCi",
@@ -4969,7 +6121,25 @@
       "from": "open",
       "to": "gatePublish",
       "outcome": "opened",
-      "lane": "Pending Review"
+      "lane": "Pending Review",
+      "when": {
+        "not": {
+          "is": "bugUnit"
+        }
+      }
+    },
+    {
+      "from": "open",
+      "to": "gatePublish",
+      "outcome": "opened",
+      "lane": "Pending Review",
+      "when": {
+        "is": "bugUnit"
+      },
+      "label": "opens held until its rating is out",
+      "set": {
+        "ratingHold": true
+      }
     },
     {
       "from": "open",
@@ -5003,6 +6173,16 @@
       "outcome": "missing"
     },
     {
+      "from": "gatePublish",
+      "to": "gateAssessFailed",
+      "outcome": "unpublished"
+    },
+    {
+      "from": "gatePublish",
+      "to": "holdFailed",
+      "outcome": "unheld"
+    },
+    {
       "from": "checks",
       "to": "ready",
       "outcome": "green",
@@ -5013,6 +6193,12 @@
           },
           {
             "is": "heldPr"
+          },
+          {
+            "is": "draftOpened"
+          },
+          {
+            "is": "ratingHold"
           }
         ]
       },
@@ -5030,6 +6216,12 @@
             },
             {
               "is": "heldPr"
+            },
+            {
+              "is": "draftOpened"
+            },
+            {
+              "is": "ratingHold"
             }
           ]
         }
@@ -5061,7 +6253,10 @@
     {
       "from": "hold",
       "to": "holdFix",
-      "outcome": "confirmed"
+      "outcome": "confirmed",
+      "set": {
+        "fixHold": true
+      }
     },
     {
       "from": "hold",
@@ -5286,7 +6481,7 @@
       "to": "claim",
       "outcome": "approved",
       "lane": "Ready",
-      "label": "card to Ready; implement run claims it"
+      "label": "card to Ready, implement run claims it"
     },
     {
       "from": "storyWriting",
@@ -5310,12 +6505,11 @@
         "ticket": "ui-bug",
         "changes": "both",
         "pr": true,
-        "council.pairVerify": true,
-        "council.pairUiVerify": true,
-        "council.architectureReview": true,
-        "council.testPlan": true,
-        "council.testAutomation": true,
-        "council.prCheck": true,
+        "implement.councilMembers": 3,
+        "architectureReview.councilMembers": 3,
+        "testPlan.councilMembers": 3,
+        "testAutomation.councilMembers": 3,
+        "prCheck.councilMembers": 3,
         "analysis": true,
         "demoVideo": true,
         "requireBefore": true
@@ -5329,6 +6523,16 @@
         "entry": "single",
         "ticket": "feature",
         "pr": true
+      }
+    },
+    {
+      "id": "rules-on",
+      "label": "Feature, proven rules on",
+      "values": {
+        "entry": "single",
+        "ticket": "feature",
+        "pr": true,
+        "rules": true
       }
     },
     {
@@ -5390,7 +6594,7 @@
   "spineGroups": [
     {
       "id": "failed",
-      "label": "Failed: no PR, or the PR held; card to Failed with up to three questions",
+      "label": "Failed: no PR, or the PR held. Card to Failed with up to three questions",
       "members": [
         "skipped",
         "epicFailed",
@@ -5398,6 +6602,7 @@
         "rulesFailed",
         "reviewFailed",
         "fvFailed",
+        "fvCrashed",
         "unitFailed",
         "unresolved",
         "notDelivered",

@@ -116,7 +116,7 @@ Which subagents' `SubagentStop` triggers the check (main-session stops always do
 
 ```mermaid
 flowchart TD
-  IN["Verified head of the branch<br/>before any PR exists"] --> C["Critics in parallel, or council members<br/>acceptance, flow, design, style, video"]
+  IN["Verified head of the branch<br/>before any PR exists"] --> C["Critics in parallel, or council members<br/>acceptance, flow, design, style, video,<br/>and the clean-code seat, always"]
   C --> D["Defender answers each finding<br/>concede, rebut or partial"]
   D --> R["Critics answer the rebuttals<br/>maintain, amend or withdraw"]
   R -->|"debate turns left"| D
@@ -128,8 +128,12 @@ flowchart TD
   RT -->|"test gap"| TP["Required case for test planning<br/>and automation, then a new check"]
   RT -->|"records, PR text, docs, style, minors"| F["Fixer fixes them<br/>script commits"]
   F -->|"next round, fresh agents"| C
-  RT -->|"owner question"| QQ["Asked on the ticket, no PR"]
-  S -->|"stalled, out of rounds or returns"| E["ESCALATED: no PR"]
+  RT -->|"owner question"| QQ["Back to delivery: asked on the ticket,<br/>needs-decision, no PR"]
+  IM -->|"out of returns, or a return addressed nothing"| UN["unresolved: the ticket stops<br/>before delivery, no PR"]
+  TP -->|"out of returns, or a return addressed nothing"| UN
+  S -->|"the delivery fixer stalled or ran out of rounds"| E["ESCALATED: the fixer's verdict goes to delivery"]
+  E -->|"a ticket"| EP["The PR opens with the verdict<br/>and the open findings"]
+  E -->|"an epic unit's fix-mode check"| EU["pr-check-escalated, no PR"]
 ```
 
 Every agent call is a new headless process, so each round starts with a clean context. Critics see the previous round's upheld findings and re-raise any that are not fixed, under the same id.
@@ -158,6 +162,8 @@ Every agent call is a new headless process, so each round starts with a clean co
 - The PR's score is the lowest lens score; it passes at `prCheck.councilPassScore` with no blocking finding upheld.
 
 The loop escalates (`.factory/state/escalations/<id>-pr-check.md`) when the round limit is reached, when the same finding is upheld three rounds in a row, when the fixer says it can't fix any upheld finding without a human decision, or when the fixer changes nothing two rounds in a row.
+
+Returns end differently. Once `prCheck.returnToImplementation.maxReturns` returns are spent and the check still upholds production or test findings, or when a return addressed nothing it was sent for, the ticket stops as `unresolved` before delivery and no PR opens. Only the delivery fixer's escalation hands its verdict to delivery.
 
 ## Videos
 

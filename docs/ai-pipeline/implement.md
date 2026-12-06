@@ -27,14 +27,17 @@ factory implement decisions [--story KEY] [--json]   # how the orchestrator's ch
 
 ```mermaid
 flowchart TD
-  S["Ticket"] --> W["Worktree and branch"]
+  S["Ticket"] --> QR{"Rules owner<br/>review due?"}
+  QR -->|"no, or proven rules off"| W["Worktree and branch"]
+  QR -->|"its files touch rules<br/>the owner has not reviewed"| QB[["skipped: the owner reviews the rules,<br/>card to Backlog"]]
   W --> P["Orchestrator: PLAN, read-only"]
   P --> V{"Plan valid?"}
+  V -->|"its files touch rules<br/>the owner has not reviewed"| QB
   V -->|"invalid: asked once more"| P
   V -->|"still invalid"| F1[["plan-rejected"]]
-  V -->|"self"| SP["Orchestrator implements;<br/>a fresh verifier or council checks"]
+  V -->|"self"| SP["Orchestrator implements,<br/>the verifier council checks"]
   V -->|"delegate"| D["Subtask worktrees,<br/>up to maxConcurrentPairs at once"]
-  D --> PR["Pair round: pair-implementer, harness checks,<br/>then a fresh pair-verifier or council"]
+  D --> PR["Pair round: pair-implementer, harness checks,<br/>then the verifier council:<br/>pair-verifier and the clean-code seat"]
   PR -->|"changes requested, rounds left"| PR
   PR -->|"rounds used or blocked"| E["Orchestrator: rewrite or take over, once"]
   E --> PR
@@ -42,11 +45,19 @@ flowchart TD
   PR -->|"approved"| M["Merge into the story branch"]
   M --> I["Orchestrator: INTEGRATE"]
   SP --> H
-  I --> H["Harness checks: language server errors,<br/>diff hygiene, lint, analysis fix loop"]
-  H --> R["Architecture review, feature verification,<br/>PR check on the branch"]
-  R -->|"findings for the code"| FX["Orchestrator fixes;<br/>a fresh verifier checks the change"]
+  I --> H["Harness checks: language server errors,<br/>diff hygiene, changed-line lint, analysis fix loop"]
+  H --> RU["Proof stage, proven rules on:<br/>the rules the story touches are proved"]
+  RU -->|"a rule not proved"| F3[["rule-unproved"]]
+  RU --> R["Architecture review, feature verification,<br/>PR check on the branch"]
+  R -->|"findings for the code"| FX["Orchestrator fixes,<br/>a fresh verifier checks the change"]
   FX --> H
-  R --> DL["Delivery: the PR opens finished"]
+  R --> CP["CI parity: the repository's CI<br/>run locally, when ci.parity is on<br/>(a bug-epic group: always)"]
+  CP --> PU["Push"]
+  PU -->|"branch pipelines ran"| BC["CI green on the branch head"]
+  PU -->|"the CI has no branch pipelines,<br/>or none ran on the push"| DF["Draft first: ready once<br/>the PR's own checks are green"]
+  PU -->|"implement.ci.wait.enabled: false"| DL
+  BC --> DL["Delivery: the PR opens finished"]
+  DF --> DL
 ```
 
 1. **Tickets.** Every key is fetched from its issue into the ticket cache (`.factory/state/board/<KEY>/`). A
@@ -64,20 +75,23 @@ flowchart TD
    [static analysis fix loop](#static-analysis-in-the-pair-rounds); then a fresh, read-only `pair-verifier` (or
    `pair-ui-verifier` for UI subtasks, [UI verification](#ui-verification)) returns `APPROVED` or
    `CHANGES_REQUESTED` with findings tied to file and line. Language server errors in changed files block approval
-   whatever the verdict. With `implement.councilMembers` (or `council.members`) above one, a [council](council.md) of that many sits instead.
+   whatever the verdict. The verifier is a [council](council.md): with `implement.councilMembers` (or `council.members`) above one, that many
+   members sit, and the clean-code seat always sits beside them, uncounted.
 5. **Escalation.** A pair that uses its rounds or reports blocked goes back to the orchestrator, which rewrites
    the subtask (a fresh pair runs it once), takes it over (at most `maxTakeovers`) or gives up. A second failure
    ends the ticket `pair-exhausted`.
 6. **Merge and integrate.** Approved subtasks merge into the story branch in dependency order; a conflict goes to
    the orchestrator, and an unresolved one ends the ticket `merge-conflict`. In delegate mode the orchestrator
    then integrates: build, unit tests, Implementation Notes.
-7. **Review, tests, PR check.** The runner calls `factory done`: the [architecture review](review.md) loops with
+7. **Review, tests, PR check.** With [proven rules](proven-rules.md#the-proof-stage) on, the proof stage runs
+   first: a rule in the story's area that is not proved ends the ticket `rule-unproved`. The runner then calls `factory done`: the [architecture review](review.md) loops with
    the orchestrator until approved, [feature verification](feature-verification.md) writes and verifies the test
    plan and the automated tests (a product bug goes back to the orchestrator, up to `implement.maxBugFixReturns` times), and
    the [PR check](pr-check.md) holds the change to its ticket. The PR check sends production findings back
    through the whole stack and test gaps to feature verification
    ([routing](pr-check.md#findings-about-the-production-change-go-back-to-implementation)).
-8. **Delivery.** With `--pr`, the PR opens finished (below). Without it, the run ends after the PR check with the
+8. **Delivery.** With `--pr`, CI parity runs the repository's CI locally (`implement.ci.parity.enabled`), the
+   branch is pushed and its CI must be green on that head, then the PR opens finished (below). Without it, the run ends after the PR check with the
    work committed on the branch.
 
 The board follows the run: In Progress when the run claims the card, Testing when the review approves, back to
@@ -269,6 +283,7 @@ bug group whose PR is still open always joins that group again and is re-deliver
 flowchart TD
   E["implement run --epic EPIC"] --> P["Orchestrator: EPIC PLAN<br/>every ticket and mockup"]
   P --> N[["epic design note: contracts, owns,<br/>build order, journeys, PR groups"]]
+  P -->|"plan rejected, or the foundation fails"| EF[["no ticket runs"]]
   N --> SH{"shape"}
   SH -->|"one PR"| W["epic/slug from the base,<br/>optional foundation pair"]
   SH -->|"story, groups or bug groups"| G["one unit per group,<br/>stacked on the groups it needs"]

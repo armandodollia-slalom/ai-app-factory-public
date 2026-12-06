@@ -8,17 +8,21 @@ The stage CLI is `factory board` (`scripts/board/board.mjs` in the factory). Its
 
 ```mermaid
 flowchart LR
-  B["Backlog<br/>not ready"] -->|"you move it when ready"| T["Ready"]
+  SW["factory story write<br/>story council"] -->|"creates the card,<br/>owner review with needs-human"| B
+  B["Backlog<br/>not ready"] -->|"you move it when ready,<br/>or the owner approves the story review"| T["Ready"]
+  T -.->|"question round, proven rules on: the story touches<br/>rules its owner has not reviewed, owner review"| B
+  P -.->|"question round after the plan:<br/>the plan's files touch such rules"| B
   T -->|"implement run or factory start<br/>claims it"| P["In Progress<br/>implementer, review"]
   P -->|"review approved,<br/>feature verification starts"| Q["Testing<br/>tests written and verified, PR check"]
   Q -->|"product bug, or the PR check<br/>sends the change back"| P
-  Q -->|"CI green on the branch,<br/>PR opened once"| R["Pending Review<br/>PR + evidence"]
+  Q -->|"PR opened once: CI green on the branch,<br/>a draft first when no branch pipeline runs,<br/>or unproven with ci.wait off"| R["Pending Review<br/>PR + evidence"]
   R -->|"PR merged, board sync"| D["Done"]
   R -.->|"bug fix sent back by a person:<br/>review gate, board sync"| P
   D -.->|"bug fix reopened:<br/>review gate, board sync"| P
   P -.->|"pipeline stops, no PR"| F["Failed<br/>needs-human, reason and questions"]
   Q -.->|"pipeline stops, no PR"| F
   R -.->|"checks still red after the hold"| F
+  R -.->|"a bug PR's rating not published:<br/>held, gate-assessment-failed"| F
   F -.->|"you answer the questions and tick Resolved:<br/>escalation-resolved, board sync"| T
 ```
 
