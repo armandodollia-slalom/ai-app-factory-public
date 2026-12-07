@@ -531,36 +531,35 @@ test('auto-merge: only a bug PR, Low, high confidence, with autoMerge.enabled; o
   assert.equal(missing.filter((id) => node(id).kind === 'agent' && missing.indexOf(id) > missing.indexOf('open')).length, 0, 'no agent after the open');
 });
 
-test('epic shapes: explicit grouping first, then a strict bug majority, then --pr-split; --delivery story bypasses units', async () => {
-  const { deliveryShape } = await mod('scripts/implement/lib/epic-plan.mjs');
-  const feats = [{ key: 'A-1', type: 'story' }, { key: 'A-2', type: 'story' }];
-  const bugs = [{ key: 'B-1', type: 'bug' }, { key: 'B-2', type: 'bug' }, { key: 'B-3', type: 'story' }];
-  const cases = [
-    [{ entry: 'feature-epic' }, deliveryShape(feats, 'auto', 'epic'), 'shapeEpic'],
-    [{ entry: 'feature-epic', prSplit: 'story' }, deliveryShape(feats, 'auto', 'story'), 'shapeFeatureGroups'],
-    [{ entry: 'feature-epic', prSplit: 'groups' }, deliveryShape(feats, 'auto', 'groups'), 'shapeFeatureGroups'],
-    [{ entry: 'feature-epic', grouping: 'ticket', prSplit: 'story' }, deliveryShape(feats, 'ticket', 'story'), 'shapeBugGroups'],
-    [{ entry: 'bug-epic', prSplit: 'story' }, deliveryShape(bugs, 'auto', 'story'), 'shapeBugGroups'],
-    [{ entry: 'bug-epic', grouping: 'epic' }, deliveryShape(bugs, 'epic', 'epic'), 'shapeEpic'],
-  ];
-  for (const [input, shape, fact] of cases) {
-    const e = ev({ ...input, pr: true });
-    assert.equal(e.facts[fact], true, `${JSON.stringify(input)} -> ${fact}`);
-    assert.equal(shape.kind === 'epic', fact === 'shapeEpic', JSON.stringify(input));
-    assert.equal(Boolean(shape.feature), fact === 'shapeFeatureGroups', JSON.stringify(input));
+test('epic shapes: --prs over a bug epic and a feature epic, the same as the code; --no-plan bypasses units', async () => {
+  const { EPIC_PRS, deliveryShape } = await mod('scripts/implement/lib/epic-plan.mjs');
+  const tickets = { 'feature-epic': [{ key: 'A-1', type: 'story' }, { key: 'A-2', type: 'story' }], 'bug-epic': [{ key: 'B-1', type: 'bug' }, { key: 'B-2', type: 'bug' }, { key: 'B-3', type: 'story' }] };
+  const factOf = (shape) => (shape.kind === 'epic' ? 'shapeEpic' : shape.feature ? 'shapeFeatureGroups' : 'shapeBugGroups');
+  for (const entry of Object.keys(tickets)) {
+    for (const prs of EPIC_PRS) {
+      const shape = deliveryShape(tickets[entry], prs);
+      const e = ev({ entry, prs, pr: true });
+      assert.equal(e.facts[factOf(shape)], true, `${entry}, ${prs} -> ${factOf(shape)}`);
+      for (const other of ['shapeEpic', 'shapeFeatureGroups', 'shapeBugGroups'].filter((f) => f !== factOf(shape))) assert.equal(e.facts[other], false, `${entry}, ${prs}: not ${other}`);
+      // The planner runs unless the orchestrator neither groups nor writes a design note (a bug epic, one PR per ticket).
+      const plans = shape.kind === 'epic' || shape.planned || shape.feature;
+      assert.equal(e.nodes.epicPlan.state === 'active', Boolean(plans), `${entry}, ${prs}: the epic plan`);
+    }
   }
-  const story = ev({ entry: 'feature-epic', prSplit: 'story', pr: true });
-  assert.equal(story.nodes.epicPlan.state, 'active', 'a story split still plans the design note');
-  assert.equal(story.nodes.prCheck.state, 'off', 'units skip the per-ticket PR check');
-  assert.ok(['unit', 'journeys', 'unitPrCheck', 'parity', 'branchCi', 'open'].every((id) => pathOf(story).includes(id)));
-  assert.equal(story.facts.bugUnit, false, 'feature groups are feature PRs: no rating');
-  assert.equal(ev({ entry: 'feature-epic', grouping: 'ticket', pr: true }).nodes.epicPlan.state, 'skipped', 'grouping ticket: no planner');
+  const perTicket = ev({ entry: 'feature-epic', prs: 'per-ticket', pr: true });
+  assert.equal(perTicket.nodes.epicPlan.state, 'active', 'one PR per ticket on a feature epic still plans the design note');
+  assert.equal(perTicket.nodes.prCheck.state, 'off', 'units skip the per-ticket PR check');
+  assert.ok(['unit', 'journeys', 'unitPrCheck', 'parity', 'branchCi', 'open'].every((id) => pathOf(perTicket).includes(id)), 'the journeys are verified');
+  assert.equal(perTicket.facts.bugUnit, false, 'feature groups are feature PRs: no rating');
+  assert.equal(ev({ entry: 'bug-epic', prs: 'per-ticket', pr: true }).nodes.epicPlan.state, 'skipped', 'a bug epic, one PR per ticket: no planner');
   assert.equal(ev({ entry: 'bug-epic', pr: true }).facts.bugUnit, true, 'bug groups are rated');
   // As the code runs it (epic.mjs runParity) and ci-parity.md says: a feature epic delivered as one PR runs parity first.
-  assert.ok(pathOf(ev({ entry: 'feature-epic', prSplit: 'epic', pr: true })).includes('parity'), 'the feature epic\'s one PR runs parity before it opens (other-34)');
-  const perStory = ev({ entry: 'feature-epic', delivery: 'story', pr: true });
-  assert.equal(perStory.facts.epicRun, false);
-  assert.ok(pathOf(perStory).includes('prCheck'));
+  assert.ok(pathOf(ev({ entry: 'feature-epic', prs: 'auto', pr: true })).includes('parity'), 'the feature epic\'s one PR runs parity before it opens (other-34)');
+  for (const prs of EPIC_PRS) {
+    const perStory = ev({ entry: 'feature-epic', planEpic: false, prs, pr: true });
+    assert.equal(perStory.facts.epicRun, false, `--no-plan with --prs ${prs}: no units`);
+    assert.ok(pathOf(perStory).includes('prCheck'));
+  }
   assert.equal(ev({ entry: 'bug-epic', pr: true }, { journeys: 'failed' }).walk.end, 'unitFailed');
 });
 
@@ -876,14 +875,19 @@ test('step details: the outcomes and destinations are those of the walk\'s visit
 });
 
 test('the configuration round-trips through the URL hash, and the command line matches it', () => {
-  const input = { entry: 'feature-epic', prSplit: 'story', pr: true, 'architectureReview.councilMembers': 3, 'prCheck.councilPassScore': 8.5, maxReturns: 3 };
+  const input = { entry: 'feature-epic', prs: 'per-ticket', pr: true, 'architectureReview.councilMembers': 3, 'prCheck.councilPassScore': 8.5, maxReturns: 3 };
   const hash = F.encodeHash(flow, input, { prCheck: 'light' }, { view: 'remove' });
   const back = F.decodeHash(flow, hash);
   assert.deepEqual(F.resolve(flow, back.input).values, F.resolve(flow, input).values);
   assert.deepEqual(back.choices, { prCheck: 'light' });
   assert.equal(back.view.view, 'remove');
-  assert.equal(F.decodeHash(flow, '#prSplit=nonsense&prCheck=bogus').input.prSplit, 'epic', 'invalid values fall back');
-  assert.equal(F.cliCommand(flow, input), 'factory implement run --epic <EPIC> --pr-split story --pr');
+  assert.equal(F.decodeHash(flow, '#prs=nonsense&prCheck=bogus').input.prs, 'auto', 'invalid values fall back');
+  assert.equal(F.cliCommand(flow, input), 'factory implement run --epic <EPIC> --prs per-ticket --pr');
+  // --no-plan: a boolean flag on its own, and --prs is left out (it is not used then).
+  assert.equal(F.cliCommand(flow, { ...input, planEpic: false }), 'factory implement run --epic <EPIC> --no-plan --pr');
+  assert.equal(F.cliCommand(flow, { prs: 'one', pr: true }), 'factory implement run <KEY> --pr', 'a single ticket takes no --prs');
+  assert.deepEqual(F.configFragment(flow, { entry: 'feature-epic', prs: 'per-ticket', planEpic: false }), { '.factory/config.json': { implement: { epic: { plan: false } } } });
+  assert.deepEqual(F.configFragment(flow, { entry: 'feature-epic', prs: 'per-ticket' }), { '.factory/config.json': { implement: { epic: { prs: 'per-ticket' } } } });
   assert.equal(F.cliCommand(flow, { pr: true, ciMaxFixRounds: 0 }), 'PIPELINE_CI_FIX_ROUNDS=0 factory implement run <KEY> --pr');
   for (const p of flow.presets) assert.ok(F.cliCommand(flow, p.values).startsWith('factory implement '), p.id);
 });

@@ -127,3 +127,12 @@ These are described here once. A pack's own `$comment` on them says only what is
 ## Releases
 
 The version is in `package.json`. Repositories pin it in `.factory/factory.json` and fetch it by tag (`v<version>`), so tag every release.
+
+## Finishing a change
+
+A change is done only when all of these are true:
+
+1. **Docs and charts match it.** Every page that describes the changed behaviour or setting, the settings table in [configuration.md](configuration.md), the Mermaid charts (the pipeline map in [ai-pipeline/README.md](ai-pipeline/README.md#the-pipeline-map) and any stage page's chart) and the explorer's data (`docs/pipeline-flow.json`, then `node scripts/docs/build-explorer.mjs`, `--check` green) are updated in the same branch.
+2. **It is released.** Bump `package.json` and its lock and `factoryVersion` in `docs/pipeline-flow.json`, rebuild the explorer, commit `Release X.Y.Z`, and add an annotated tag `vX.Y.Z`.
+3. **It is on `main` in the private repository.** `main` (and `dogfood/eshop`) fast-forward to the release commit, and the branches and the tag are pushed to `armandodollia-slalom/ai-app-factory`.
+4. **It is on `main` in the public repository.** `armandodollia-slalom/ai-app-factory-public` gets one new commit on `main`, "AI app factory generator, snapshot of release X.Y.Z": the tree of `git archive vX.Y.Z` laid over its last snapshot, after a secret scan of every changed file (`redactText` and `genericHits` from `scripts/pipeline/lib/redact.mjs`, plus a grep for home folders, IP addresses and token shapes). Never push history or branches from the private repository to the public one. Its GitHub Pages site serves `docs/` from `main`, so the published explorer updates with it.

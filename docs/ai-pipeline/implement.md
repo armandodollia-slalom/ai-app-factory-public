@@ -265,12 +265,17 @@ resumes them; `implement run <KEY> --force` starts a ticket afresh.
 
 | Mode | Command | Branches | PRs |
 | --- | --- | --- | --- |
-| **epic** (default) | `implement run --epic <EPIC>` | `epic/<slug>` (or one branch per PR group), each ticket on its own branch from it, merged back once verified | one PR per unit: the epic, or one per group ([split](#how-an-epic-is-split-into-prs)) |
-| **story** | `implement run --epic <EPIC> --delivery story`, or `implement run <KEY>...` | a branch per ticket, stacked on its blockers | one PR per ticket, with no epic plan and no journeys |
+| **epic units** (default, `implement.epic.plan: true`) | `implement run --epic <EPIC>` | `epic/<slug>` for a feature epic as one PR, otherwise one branch per PR group, each ticket on its own branch from it, merged back once verified | one PR per unit: the epic, or one per group (`--prs`, [split](#how-an-epic-is-split-into-prs)) |
+| **no epic plan** (`implement.epic.plan: false`) | `implement run --epic <EPIC> --no-plan`, or `implement run <KEY>...` | a branch per ticket, stacked on its blockers | one PR per ticket, with no epic plan and no journeys |
 
-`--delivery story` and `--pr-split story` both give one PR per story. `--delivery story` runs the tickets as
-separate single-ticket runs; `--pr-split story` keeps the epic plan, its shared design note and the cross-story
-journey tests.
+With `implement.epic.plan` on, the orchestrator plans the epic once (the [epic plan](#epic-delivery): the design
+note, and the PR groups when it groups them). A bug epic whose PRs the harness fixes (`--prs one` or `per-ticket`)
+skips that call: no design note, the harness makes the groups.
+
+`--no-plan` and `--prs per-ticket` both give one PR per ticket. `--no-plan` runs the tickets as separate
+single-ticket runs, and `implement.epic.prs` is ignored then (the run says so when it is set). `--prs per-ticket`
+runs them as one epic run. On a feature epic it keeps the shared design note and the cross-story journey tests. On
+a bug epic the orchestrator is not called: one bug group per ticket, each rated by the review gate.
 
 A single ticket keeps its own branch and PR. If it belongs to an epic whose epic run is in progress, it **joins**
 that run instead: it runs from the epic or group branch, merges back into it and goes to Pending Review naming
@@ -282,11 +287,13 @@ bug group whose PR is still open always joins that group again and is re-deliver
 ```mermaid
 flowchart TD
   E["implement run --epic EPIC"] --> P["Orchestrator: EPIC PLAN<br/>every ticket and mockup"]
+  E -->|"bug epic, --prs one or per-ticket"| H["Harness: fixed bug groups<br/>no orchestrator call, no design note"]
+  H --> SH
   P --> N[["epic design note: contracts, owns,<br/>build order, journeys, PR groups"]]
   P -->|"plan rejected, or the foundation fails"| EF[["no ticket runs"]]
   N --> SH{"shape"}
-  SH -->|"one PR"| W["epic/slug from the base,<br/>optional foundation pair"]
-  SH -->|"story, groups or bug groups"| G["one unit per group,<br/>stacked on the groups it needs"]
+  SH -->|"feature epic, one PR"| W["epic/slug from the base,<br/>optional foundation pair"]
+  SH -->|"per-ticket, grouped, or any bug epic"| G["one unit per group,<br/>stacked on the groups it needs"]
   W --> S["Per unit: tickets in Blocked-by order,<br/>never two with overlapping owns at once"]
   G --> S
   S --> ST["Per ticket: the usual flow on its own branch<br/>(its own PR check is skipped)"]
@@ -305,6 +312,7 @@ flowchart TD
    note**: shared contracts with one owner each, an optional **foundation**, each ticket's `owns` and extra
    `dependsOn`, the build order, the cross-story **journeys** and, when the epic is split, its PR groups. The
    harness validates it and asks once more with the errors; a rejected plan ends the run before any ticket starts.
+   A bug epic delivered as one PR or one PR per ticket skips it: the harness writes the groups, with no design note.
 2. **Foundation.** Shared groundwork (a migration, a DTO) runs first as one verifier pair on the epic branch. A
    failed foundation ends the run. Split epics have no foundation; the first group that needs the groundwork owns it.
 3. **Tickets.** Each runs the ticket flow on its own branch from the unit branch, up to `--parallel` at once, and
@@ -325,22 +333,31 @@ from its saved phase (`plan`, `foundation`, `units`, `summary`, `finished`).
 
 ### How an epic is split into PRs
 
-The harness picks the shape before the plan is written, in this order (`scripts/implement/lib/epic-plan.mjs`):
+The harness picks the shape before the plan is written (`deliveryShape` in `scripts/implement/lib/epic-plan.mjs`).
+One setting says how many PRs: `--prs` (`implement.epic.prs`).
 
-1. `--grouping epic` (`implement.epic.grouping`): one PR. `--grouping ticket`: one PR per ticket, with no grouping
-   by the orchestrator.
-2. More than half the tickets are bugs (type `bug` or `BUG-*` keys): **bug groups** the orchestrator chooses.
-3. Otherwise `--pr-split` (`implement.epic.prSplit`): `epic` (default) one PR; `story` one PR per story;
-   `groups` PR groups the orchestrator chooses.
+| `--prs` | PRs |
+| --- | --- |
+| `auto` (default) | a bug epic: PR groups the orchestrator chooses. Any other epic: one PR. |
+| `one` | one PR for the epic (a bug epic's is one bug group, rated by the review gate) |
+| `per-ticket` | one PR per ticket, in Blocked-by order, with no grouping by the orchestrator |
+| `grouped` | PR groups the orchestrator chooses, at most `implement.epic.maxTicketsPerGroup` tickets each |
+
+Whether the groups are bug groups or feature groups is never a setting. It follows from the tickets: a **bug epic**
+(more than half the tickets are bugs, type `bug` or `BUG-*` keys) gets bug groups, any other epic (an epic exactly
+half bugs too) gets feature groups. A feature epic's groups keep its design note, and its cross-story journeys are
+verified once, on one group.
 
 | Shape | Branches | Who groups | Rated by the review gate |
 | --- | --- | --- | --- |
-| one PR | `epic/<slug>` | none | no (a feature PR) |
-| `--pr-split story` | `feat/<slug>--<story>` | the harness, one group per story | no |
-| `--pr-split groups` | `feat/<slug>--<group>` | the orchestrator, at most `implement.epic.maxTicketsPerGroup` per group | no |
-| bug groups | `bugfix/<slug>/<group>` | the orchestrator, at most `implement.epic.maxTicketsPerGroup` per group | yes, each group PR |
+| one PR, a feature epic | `epic/<slug>` | none | no (a feature PR) |
+| feature groups, `per-ticket` | `feat/<slug>--<story>` | the harness, one group per ticket | no |
+| feature groups, `grouped` | `feat/<slug>--<group>` | the orchestrator, at most `implement.epic.maxTicketsPerGroup` per group | no |
+| bug groups, `auto` or `grouped` | `bugfix/<slug>/<group>` | the orchestrator, at most `implement.epic.maxTicketsPerGroup` per group | yes, each group PR |
+| bug groups, `per-ticket` | `bugfix/<slug>/<ticket>` | the harness, one group per ticket, with no orchestrator call (no design note) | yes, each PR |
+| one bug group, `one` | `bugfix/<slug>/all` | the harness, one group of every ticket, with no orchestrator call (no design note) | yes, the PR |
 
-`--pr-split story` and `groups`, and epics with several groups, are proven by fixture tests only
+A feature epic's `per-ticket` and `grouped`, and epics with several groups, are proven by fixture tests only
 ([proof](../../README.md#what-has-been-proven)).
 
 The harness checks a grouping: every ticket in exactly one group, a ticket's Blocked-by and `dependsOn` tickets

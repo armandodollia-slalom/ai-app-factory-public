@@ -2,7 +2,7 @@
 
 **Who reads this:** C and D, comparing delivery modes on a real epic.
 
-Does delivering an epic on one branch (an epic plan, stories merged into the epic branch, one PR) cost less and produce better code than a branch and PR per story? `factory experiment` runs the same epic both ways from the same base commit, grades every result with the same tests and the same PR check, and reports the numbers side by side. See [implement](implement.md#delivery-modes) for the two modes. The feature-epic PR split (`--pr-split story|groups`) is not an experiment mode: an epic arm runs with the repository's `implement.epic.prSplit`, and no arm pushes or opens a PR.
+Does delivering an epic on one branch (an epic plan, stories merged into the epic branch, one PR) cost less and produce better code than a branch and PR per story? `factory experiment` runs the same epic both ways from the same base commit, grades every result with the same tests and the same PR check, and reports the numbers side by side. See [implement](implement.md#delivery-modes) for the two modes. The number of PRs (`--prs`) is not an experiment mode: an epic arm runs with the repository's `implement.epic.prs`, and no arm pushes or opens a PR.
 
 ```bash
 factory experiment run --epic checkout --modes epic,story [--repeat 2] [--sequential]
@@ -22,7 +22,7 @@ factory experiment report <id> [--json]
 
 ## How an arm runs
 
-Each arm is `implement run --epic <EPIC> --delivery <mode>` in its own worktree (`../<repo>-experiments/<id>-<mode>-<n>`) on its own branch `exp/<id>-<mode>-<n>`, created at the same base commit, with the epic's tickets copied into its ticket cache. Its story, epic and bug-group branches are prefixed `exp/<id>/<mode>-<n>/feat-`, `.../epic-` and `.../bugfix-` (`IMPLEMENT_BRANCH_PREFIX`, `IMPLEMENT_EPIC_BRANCH_PREFIX`, `IMPLEMENT_BUGFIX_BRANCH_PREFIX`), so arms never share a branch. The arm's environment:
+Each arm is `implement run --epic <EPIC>` with `--plan` (mode `epic`) or `--no-plan` (mode `story`) in its own worktree (`../<repo>-experiments/<id>-<mode>-<n>`) on its own branch `exp/<id>-<mode>-<n>`, created at the same base commit, with the epic's tickets copied into its ticket cache. Its story, epic and bug-group branches are prefixed `exp/<id>/<mode>-<n>/feat-`, `.../epic-` and `.../bugfix-` (`IMPLEMENT_BRANCH_PREFIX`, `IMPLEMENT_EPIC_BRANCH_PREFIX`, `IMPLEMENT_BUGFIX_BRANCH_PREFIX`), so arms never share a branch. The arm's environment:
 
 | Variable | Effect |
 | --- | --- |

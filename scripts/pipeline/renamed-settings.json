@@ -160,5 +160,8 @@
   "implement.orchestrate": { "removed": "the implement stage's orchestrator decides: it implements the ticket itself or plans subtasks for pairs (implement.orchestrator.model sets its pool entry)" },
   "implement.orchestrator.enabled": { "removed": "the implement stage's orchestrator decides: it implements the ticket itself or plans subtasks for pairs" },
   "env:IMPLEMENT_ORCHESTRATE": { "removed": "the implement stage's orchestrator decides whether it implements the ticket itself" },
-  "models.agents.implementer": { "to": "implement.orchestrator.model", "note": "the implementer is the implement stage's orchestrator" }
+  "models.agents.implementer": { "to": "implement.orchestrator.model", "note": "the implementer is the implement stage's orchestrator" },
+  "implement.delivery": "implement.epic.plan",
+  "implement.epic.grouping": "implement.epic.prs",
+  "implement.epic.prSplit": "implement.epic.prs"
 }

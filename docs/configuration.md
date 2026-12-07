@@ -268,6 +268,9 @@ After changing the pin or the overlay, run `factory render`. Every file it write
 | `implement.orchestrator.enabled` | removed: the implement stage's orchestrator decides: it implements the ticket itself or plans subtasks for pairs |
 | environment variable `IMPLEMENT_ORCHESTRATE` | removed: the implement stage's orchestrator decides whether it implements the ticket itself |
 | `models.agents.implementer` | `implement.orchestrator.model` (the implementer is the implement stage's orchestrator) |
+| `implement.delivery` | `implement.epic.plan` |
+| `implement.epic.grouping` | `implement.epic.prs` |
+| `implement.epic.prSplit` | `implement.epic.prs` |
 <!-- /generated:renamed-settings -->
 
 ### Upgrading from 0.2.96
@@ -750,12 +753,11 @@ the allowed values, and a name not listed here.
 | --- | --- | --- | --- | --- | --- |
 | `implement.worktreeDir` | Where ticket and subtask worktrees go, relative to the repository root (`{repo}` is the checkout's folder name). | text | a folder, with `{repo}` | `../{repo}-worktrees` | `IMPLEMENT_WORKTREE_DIR` |
 | `implement.branchPrefix` | The prefix of a ticket's branch name (subtasks: `<prefix><key>--<id>`). | text | text | `feat/` | `IMPLEMENT_BRANCH_PREFIX` |
-| `implement.delivery` | How an epic run delivers: one PR for the epic, or one per ticket. | choice | `epic`, `story` | `epic` | none |
 | `implement.epic.branchPrefix` | The prefix of an epic's branch name. | text | text | `epic/` | `IMPLEMENT_EPIC_BRANCH_PREFIX` |
 | `implement.epic.bugfixPrefix` | The prefix of a bug group's branch name. | text | text | `bugfix/` | `IMPLEMENT_BUGFIX_BRANCH_PREFIX` |
-| `implement.epic.grouping` | How an epic's tickets are grouped into pull requests. | choice | `auto`, `epic`, `ticket` | `auto` | none |
+| `implement.epic.prs` | How many pull requests an epic becomes: auto (one, or for a bug epic PRs of bugs the orchestrator groups), one, per-ticket, or grouped (the orchestrator groups the tickets). Whether the PRs are bug fixes follows from the tickets: a bug epic's PRs, one included, are bug groups rated by the review gate, and a feature epic's PRs always verify its cross-story journeys once. Ignored when implement.epic.plan is false. | choice | `auto`, `one`, `per-ticket`, `grouped` | `auto` | none |
+| `implement.epic.plan` | Delivers an epic in units (one epic branch, or a branch per PR group), planned once by the orchestrator before its tickets run (design note, and PR groups when it groups them). A bug epic whose PRs are fixed (implement.epic.prs one or per-ticket) skips the orchestrator. false: no epic plan, each ticket gets its own branch and PR. | on/off | `true`, `false` | `true` | none |
 | `implement.epic.featureVerification` | Runs test planning and test writing for an epic's tickets. | on/off | `true`, `false` | `true` | none |
-| `implement.epic.prSplit` | How a feature epic is split into pull requests. | choice | `epic`, `story`, `groups` | `epic` | none |
 | `implement.maxSubtasks` | The most subtasks a plan may have. | whole number | whole number of 1 or more | `4` | none |
 | `implement.selfModeMaxFiles` | Guidance for the planner: implement the ticket itself up to about this many files. | whole number | whole number of 1 or more | `6` | none |
 | `implement.maxConcurrentPairs` | The most verifier pairs of one ticket running at once. | whole number | whole number of 1 or more | `2` | `IMPLEMENT_MAX_PAIRS` |

@@ -2,13 +2,12 @@
   "implement": {
     "worktreeDir": "../{repo}-worktrees",
     "branchPrefix": "feat/",
-    "delivery": "epic",
     "epic": {
       "branchPrefix": "epic/",
       "bugfixPrefix": "bugfix/",
-      "grouping": "auto",
+      "prs": "auto",
+      "plan": true,
       "featureVerification": true,
-      "prSplit": "epic",
       "maxTicketsPerGroup": null
     },
     "maxSubtasks": 4,

@@ -178,29 +178,174 @@ test('implement run: each story gets a worktree and branch, loops with the revie
   assert.match(pipeline(['resume']).stdout, /\[implement\]\nNo interrupted implement run\./);
 });
 
-test('implement run --epic: epic delivery by default (one epic branch), --delivery story keeps a branch per story; --dry-run starts nothing', () => {
+// The feature epic of the epic PR tests (DEMO-8 blocked by DEMO-7), and a dry run of it.
+const seedPromos = () => {
   seedTicket(repo, { key: 'epic-promos', type: 'epic', text: '# Epic: Promos\n' });
   seedTicket(repo, { key: 'DEMO-7', slug: 'DEMO-7-banner', parent: 'epic-promos', text: '# DEMO-7 Banner\n\nRule.\n' });
   seedTicket(repo, { key: 'DEMO-8', slug: 'DEMO-8-promo-page', parent: 'epic-promos', text: '# DEMO-8 Promo page\n\n* **Blocked by:** [DEMO-7](DEMO-7-banner.md)\n\nRule.\n' });
-  const epic = pipeline(['implement', 'run', '--epic', 'promos', '--dry-run', '--parallel', '1']);
+};
+const dryEpic = (epic, ...args) => pipeline(['implement', 'run', '--epic', epic, ...args, '--dry-run', '--parallel', '1']);
+// The repository's own settings (.factory/config.json) for one test.
+const withSettings = (t, settings) => {
+  write(repo, '.factory/config.json', JSON.stringify(settings));
+  t.after(() => fs.rmSync(path.join(repo, '.factory/config.json'), { force: true }));
+};
+const EPIC_LINE = /Delivery: epic\. One branch epic\/promos and one PR for epic-promos\./;
+const PER_STORY = /2\. DEMO-8 +feat\/demo-8-promo-page <- feat\/demo-7-banner/;
+
+test('implement run --epic: epic delivery by default (one epic branch); --plan forces it; --dry-run starts nothing', () => {
+  seedPromos();
+  const epic = dryEpic('promos');
   assert.equal(epic.status, 0, epic.stderr);
-  assert.match(epic.stdout, /Delivery: epic\. One branch epic\/promos and one PR for epic-promos\./);
+  assert.match(epic.stdout, EPIC_LINE);
   assert.match(epic.stdout, /2\. DEMO-8 +feat\/demo-8-promo-page <- the epic's branch {2}\(blocked by DEMO-7\)/);
-  const perStory = pipeline(['implement', 'run', '--epic', 'promos', '--delivery', 'story', '--dry-run', '--parallel', '1']);
-  assert.equal(perStory.status, 0, perStory.stderr);
-  assert.match(perStory.stdout, /2\. DEMO-8 +feat\/demo-8-promo-page <- feat\/demo-7-banner/);
-  assert.equal(pipeline(['implement', 'run', '--epic', 'promos', '--delivery', 'nope', '--dry-run']).status, 2);
+  assert.match(dryEpic('promos', '--plan').stdout, EPIC_LINE);
 });
 
-test('implement run --epic on a bug epic: the dry run names group delivery, not the epic branch', () => {
-  seedTicket(repo, { key: 'epic-fixes', type: 'epic', text: '# Epic: Fixes\n' });
-  seedTicket(repo, { key: 'BUG-71', slug: 'BUG-71-paging', type: 'bug', parent: 'epic-fixes', text: '# BUG-71 Paging\n\nRule.\n' });
-  seedTicket(repo, { key: 'BUG-72', slug: 'BUG-72-auth', type: 'bug', parent: 'epic-fixes', text: '# BUG-72 Auth\n\nRule.\n' });
-  const r = pipeline(['implement', 'run', '--epic', 'fixes', '--dry-run', '--parallel', '1']);
+// implement.epic.plan false (--no-plan) is the old delivery "story": no epic plan, a branch and PR per ticket. --prs is
+// ignored then, and the run says so.
+test('implement run --epic --no-plan: a branch per story, --prs ignored and the run says so', () => {
+  seedPromos();
+  const perStory = dryEpic('promos', '--no-plan');
+  assert.equal(perStory.status, 0, perStory.stderr);
+  assert.doesNotMatch(perStory.stdout, /Delivery:/);
+  assert.match(perStory.stdout, PER_STORY);
+  assert.doesNotMatch(perStory.stderr, /is ignored/, 'nothing to say without --prs');
+  const ignored = dryEpic('promos', '--no-plan', '--prs', 'grouped');
+  assert.equal(ignored.status, 0, ignored.stderr);
+  assert.match(ignored.stderr, /implement\.epic\.prs \(grouped\) is ignored: the epic plan is off/);
+  assert.equal(ignored.stdout, perStory.stdout, 'the same plan as without --prs');
+});
+
+test('implement run --epic --prs on a feature epic: per-ticket splits it into feature PRs, one keeps the epic PR', () => {
+  seedPromos();
+  assert.match(dryEpic('promos', '--prs', 'per-ticket').stdout, /Delivery: feature epic split into PRs \(one per ticket\)\. Each PR group gets its own branch and PR; the cross-story journeys are verified on one of them\./);
+  assert.match(dryEpic('promos', '--prs', 'grouped').stdout, /Delivery: feature epic split into PRs \(groups the orchestrator chooses\)\./);
+  assert.match(dryEpic('promos', '--prs', 'one').stdout, EPIC_LINE);
+});
+
+test('implement run --epic: an unknown --prs value, or --plan with --no-plan, exits 2', () => {
+  seedPromos();
+  const bad = dryEpic('promos', '--prs', 'nope');
+  assert.equal(bad.status, 2);
+  assert.match(bad.stderr, /--prs must be one of auto, one, per-ticket, grouped\./);
+  assert.equal(dryEpic('promos', '--plan', '--no-plan').status, 2);
+});
+
+// The two settings set in the repository's own settings file, not through flags.
+test('implement.epic.plan false in .factory/config.json: a branch per story, no Delivery line', (t) => {
+  seedPromos();
+  withSettings(t, { implement: { epic: { plan: false } } });
+  const r = dryEpic('promos');
   assert.equal(r.status, 0, r.stderr);
-  assert.match(r.stdout, /Delivery: bug groups\. Bug epic: the orchestrator groups the tickets into PRs\./);
-  assert.match(r.stdout, /BUG-71 +feat\/bug-71-paging <- its group branch/);
+  assert.doesNotMatch(r.stdout, /Delivery:/);
+  assert.match(r.stdout, PER_STORY);
+  assert.doesNotMatch(r.stderr, /is ignored/, 'implement.epic.prs left at auto: nothing to say');
+});
+
+test('implement.epic.plan false with a configured implement.epic.prs: the run says the prs setting is ignored', (t) => {
+  seedPromos();
+  withSettings(t, { implement: { epic: { plan: false, prs: 'grouped' } } });
+  const r = dryEpic('promos');
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stderr, /implement\.epic\.prs \(grouped\) is ignored: the epic plan is off/);
+  assert.match(r.stdout, PER_STORY);
+});
+
+test('--plan overrides implement.epic.plan false in .factory/config.json', (t) => {
+  seedPromos();
+  withSettings(t, { implement: { epic: { plan: false } } });
+  assert.match(dryEpic('promos', '--plan').stdout, EPIC_LINE);
+});
+
+test('implement.epic.prs per-ticket in .factory/config.json, with no flag: the feature epic is split into one PR per ticket', (t) => {
+  seedPromos();
+  withSettings(t, { implement: { epic: { prs: 'per-ticket' } } });
+  assert.match(dryEpic('promos').stdout, /Delivery: feature epic split into PRs \(one per ticket\)\./);
+  assert.match(dryEpic('promos', '--prs', 'one').stdout, EPIC_LINE, 'the flag wins over the setting');
+});
+
+// A bug epic whose tickets are typed bug but not keyed BUG-n: the Delivery line reads the typed tickets, the same as the
+// run (council r1 correctness F1: plan stories carry no type).
+const seedShopFix = () => {
+  seedTicket(repo, { key: 'epic-shopfix', type: 'epic', text: '# Epic: Shop fixes\n' });
+  seedTicket(repo, { key: 'SHOP-91', slug: 'SHOP-91-paging', type: 'bug', parent: 'epic-shopfix', text: '# SHOP-91 Paging\n\nRule.\n' });
+  seedTicket(repo, { key: 'SHOP-92', slug: 'SHOP-92-auth', type: 'bug', parent: 'epic-shopfix', text: '# SHOP-92 Auth\n\nRule.\n' });
+};
+const BUG_LINES = {
+  auto: /Delivery: bug groups\. Bug epic: the orchestrator groups the tickets into PRs\./,
+  grouped: /Delivery: bug groups\. Bug epic: the orchestrator groups the tickets into PRs\./,
+  'per-ticket': /Delivery: bug groups \(one per ticket\)\. Bug epic: one PR per ticket, in Blocked-by order\./,
+  one: /Delivery: bug group \(one for every ticket\)\. Bug epic: one bug-fix PR for every ticket, rated by the review gate\./,
+};
+
+test('implement run --epic on a bug epic: the dry run names its bug groups for every --prs, never the epic branch', () => {
+  seedShopFix();
+  const r = dryEpic('shopfix');
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, BUG_LINES.auto);
+  assert.match(r.stdout, /SHOP-91 +feat\/shop-91-paging <- its group branch/);
   assert.doesNotMatch(r.stdout, /the epic's branch/);
+  for (const prs of ['grouped', 'per-ticket', 'one']) {
+    const out = dryEpic('shopfix', '--prs', prs).stdout;
+    assert.match(out, BUG_LINES[prs], prs);
+    assert.doesNotMatch(out, /Delivery: epic|feature epic/, prs);
+  }
+});
+
+// A resumed epic run: the batch record of the interrupted run, every ticket already done (so the resume prints its plan
+// and starts nothing), and optionally the epic run's saved state.
+const resumeShopFix = (t, { epic, state = null }) => {
+  seedShopFix();
+  const runs = path.join(repo, '.factory/state/implement');
+  const files = ['SHOP-91', 'SHOP-92'].map((k) => path.join(runs, `${k}.json`));
+  const stateFile = path.join(runs, 'epics', 'epic-shopfix.json');
+  const batchPath = path.join(runs, 'batch.json');
+  const savedBatch = fs.existsSync(batchPath) ? fs.readFileSync(batchPath, 'utf8') : null;
+  t.after(() => {
+    for (const f of [...files, stateFile]) fs.rmSync(f, { force: true });
+    if (savedBatch === null) fs.rmSync(batchPath, { force: true });
+    else fs.writeFileSync(batchPath, savedBatch);
+  });
+  for (const [i, k] of ['SHOP-91', 'SHOP-92'].entries()) write(repo, path.relative(repo, files[i]), JSON.stringify({ key: k, status: 'finished', outcome: 'done', branch: 'main' }));
+  if (state) write(repo, path.relative(repo, stateFile), JSON.stringify({ epic: 'epic-shopfix', units: {}, stories: {}, ...state }));
+  const inputs = ['SHOP-91', 'SHOP-92'].map((k) => path.join(repo, CACHE, k, 'story.md'));
+  write(repo, path.relative(repo, batchPath), JSON.stringify({ inputs, extraSources: [], base: 'main', parallel: 1, pr: false, keep: false, delivery: 'epic', epic, pid: 2 ** 22 + 7, startedAt: '2026-01-01T00:00:00Z', finishedAt: null }));
+  const r = pipeline(['implement', 'resume']);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /SHOP-91 +skip: done in a previous run/);
+  return r.stdout;
+};
+
+// The batch record a run saves before its epic starts carries --prs, so a resume runs with it. The run stops before any
+// agent (its base does not exist), leaving the batch unfinished as a crash would.
+test('implement run --epic saves its --prs in the batch record for a resume', (t) => {
+  seedPromos();
+  const runs = path.join(repo, '.factory/state/implement');
+  const batchPath = path.join(runs, 'batch.json');
+  const savedBatch = fs.existsSync(batchPath) ? fs.readFileSync(batchPath, 'utf8') : null;
+  t.after(() => {
+    fs.rmSync(path.join(runs, 'epics', 'epic-promos.json'), { force: true });
+    if (savedBatch === null) fs.rmSync(batchPath, { force: true });
+    else fs.writeFileSync(batchPath, savedBatch);
+  });
+  const callsBefore = fs.existsSync(`${scriptFile}.calls.json`) ? calls() : {};
+  const r = pipeline(['implement', 'run', '--epic', 'promos', '--prs', 'one', '--base', 'no-such-base', '--parallel', '1']);
+  assert.notEqual(r.status, 0, 'the missing base stops the run');
+  assert.deepEqual(fs.existsSync(`${scriptFile}.calls.json`) ? calls() : {}, callsBefore, 'no agent ran');
+  const batch = JSON.parse(fs.readFileSync(batchPath, 'utf8'));
+  assert.deepEqual([batch.epic, batch.finishedAt], [{ key: 'epic-promos', only: null, prs: 'one' }, null]);
+});
+
+test('implement resume of an epic run uses the prs its batch saved, not the setting', (t) => {
+  assert.match(resumeShopFix(t, { epic: { key: 'epic-shopfix', only: null, prs: 'per-ticket' } }), BUG_LINES['per-ticket']);
+});
+
+// The epic run's saved shape says what a resumed run delivers (runEpic keeps it, epic.test.mjs), and the Delivery line
+// says the same, whatever implement.epic.prs says now: here a run started with --prs one on a bug epic.
+test('implement resume of an epic run: the Delivery line follows the shape the epic run saved', (t) => {
+  const out = resumeShopFix(t, { epic: { key: 'epic-shopfix', only: null, prs: null }, state: { shape: { kind: 'groups', planned: false, one: true } } });
+  assert.match(out, BUG_LINES.one);
 });
 
 test('a reused worktree takes what landed on its base since the branch was made (a factory fix and pin on main; dogfood step 5)', async () => {

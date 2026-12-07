@@ -71,13 +71,16 @@ export function prepareArm(config, arm, { baseSha, ticketDirs }) {
   }
 }
 
-// Runs one arm: `implement run --epic <EPIC> --delivery <mode>` in the arm worktree. Resolves with the
-// exit code; the log goes to the experiment folder.
+// The arm's run: `implement run --epic <EPIC>` with the epic plan forced on (mode epic) or off (mode story, one branch
+// and PR per ticket), whatever the arm checkout's implement.epic.plan says.
+export const armRunArgs = (exp, arm) => ['run', '--epic', exp.epic, arm.mode === 'story' ? '--no-plan' : '--plan', '--base', arm.branch, '--parallel', String(exp.parallel ?? 'auto')];
+
+// Runs one arm (armRunArgs) in the arm worktree. Resolves with the exit code; the log goes to the experiment folder.
 function runArmProcess(config, exp, arm) {
   const logFile = path.join(experimentDir(config, exp.id), `${arm.name}.log`);
   fs.mkdirSync(path.dirname(logFile), { recursive: true });
   const fd = fs.openSync(logFile, 'a');
-  const args = [IMPLEMENT_CLI, 'run', '--epic', exp.epic, '--delivery', arm.mode, '--base', arm.branch, '--parallel', String(exp.parallel ?? 'auto')];
+  const args = [IMPLEMENT_CLI, ...armRunArgs(exp, arm)];
   const child = spawn(process.execPath, args, { cwd: arm.worktree, stdio: ['ignore', fd, fd], env: armEnv(exp, arm), windowsHide: true });
   fs.closeSync(fd);
   return new Promise((resolve) => child.on('exit', (code) => resolve({ code, log: path.relative(config.root, logFile) })));

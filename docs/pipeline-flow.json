@@ -1,7 +1,7 @@
 {
   "$comment": "Single source of truth for docs/pipeline-explorer.html and the Mermaid spine (scripts/docs/build-explorer.mjs). It models what the runner's rules say will happen for a configuration; it does not run anything. Settings name their real config path or CLI flag and say where the code keeps their default and allowed values (`checks`, verified by scripts/docs/test/pipeline-flow.test.mjs). Conditions are data: {\"eq\":[ref,value]}, {\"in\":[ref,[values]]}, {\"is\":ref}, {\"not\":c}, {\"all\":[c]}, {\"any\":[c]}, {\"gt\":[ref,n]}; a ref is a setting id or a fact id. A fact is a condition (\"is\"), a lookup (\"select\") or the first value that is set ({\"first\":[refs]}: a stage's council members, else council.members). Every node sits in one of the ordered phases, every exit names the stopAction it asks of the owner, and todo lists what the owner does per moment (scripts/docs/lib/flow-eval.mjs: phaseView, stopsByAction, todoFor). A fact with \"walk\": true starts false and is set by the edges the walk takes ({\"set\":{fact:true}}). A result is what a path achieves, apart from what the settings allow: it holds only when the walk visits one of its \"by\" steps with one of that step's success outcomes (and its \"when\" holds right after that visit), and is listed only when its \"applies\" holds at the end of the walk, so \"the route in full\" never reports a result the path did not reach (flow-eval.mjs routeFacts). An outcome with cyclesLeft or cyclesUsed (a setting id) is offered only before, or once, that many visits of its step. Doc links are relative to docs/.",
   "version": 1,
-  "factoryVersion": "0.2.116",
+  "factoryVersion": "0.2.117",
   "kinds": {
     "agent": {
       "label": "Agent",
@@ -497,111 +497,71 @@
       }
     },
     {
-      "id": "delivery",
+      "id": "planEpic",
       "group": "delivery",
-      "label": "Delivery",
+      "label": "Plan the epic",
       "kind": "config",
-      "config": "implement.delivery",
-      "flag": "--delivery",
-      "type": "enum",
-      "values": [
-        "epic",
-        "story"
-      ],
-      "default": "epic",
-      "help": "One plan for the epic: the orchestrator plans the epic and delivers it in units. Each ticket on its own: every ticket of the epic gets its own branch and PR, with no epic plan.",
+      "config": "implement.epic.plan",
+      "flag": "--no-plan",
+      "type": "boolean",
+      "default": true,
+      "help": "On: the epic is delivered in units (one epic branch, or a branch per PR group). The orchestrator plans it once first (design note, and the PR groups when it groups them), except for a bug epic whose PRs are fixed (one PR, or one per ticket). Off: every ticket of the epic gets its own branch and PR, with no epic plan, and the number of pull requests is not used.",
       "doc": "ai-pipeline/implement.md#delivery-modes",
       "checks": [
         {
           "json": "scripts/implement/config.json",
-          "path": "implement.delivery"
+          "path": "implement.epic.plan"
         },
         {
           "usage": "scripts/implement/implement.mjs",
-          "flagValues": "--delivery"
+          "includes": "[--no-plan|--plan]"
         },
         {
           "code": "scripts/implement/implement.mjs",
-          "includes": "['epic', 'story'].includes(delivery)"
+          "includes": "setting(config, 'implement.epic.plan')"
         }
-      ],
-      "valueLabels": {
-        "epic": "One plan for the epic",
-        "story": "Each ticket on its own"
-      }
+      ]
     },
     {
-      "id": "grouping",
+      "id": "prs",
       "group": "delivery",
-      "label": "Grouping",
+      "label": "Pull requests",
       "kind": "config",
-      "config": "implement.epic.grouping",
-      "flag": "--grouping",
+      "config": "implement.epic.prs",
+      "flag": "--prs",
       "type": "enum",
       "values": [
         "auto",
-        "epic",
-        "ticket"
+        "one",
+        "per-ticket",
+        "grouped"
       ],
       "default": "auto",
-      "help": "An explicit grouping wins: one PR for the epic, or one PR per ticket with no planner. Automatic: a strict bug majority makes bug groups, otherwise the PR split decides.",
+      "onlyWhen": {
+        "is": "planEpic"
+      },
+      "help": "How many PRs the epic becomes. Automatic: bug groups the orchestrator chooses for a bug epic, otherwise one PR. Or one PR, one PR per ticket, or PRs of tickets the orchestrator groups. Whether the PRs are bug fixes follows from the tickets, never from this setting: a bug epic's PRs are bug groups rated by the gate, one PR included. A feature epic's PRs are feature PRs, and its cross-story journeys are verified once.",
       "doc": "ai-pipeline/implement.md#how-an-epic-is-split-into-prs",
       "checks": [
         {
           "json": "scripts/implement/config.json",
-          "path": "implement.epic.grouping"
+          "path": "implement.epic.prs"
         },
         {
           "module": "scripts/implement/lib/epic-plan.mjs",
-          "export": "GROUPINGS",
+          "export": "EPIC_PRS",
           "values": true
         },
         {
           "usage": "scripts/implement/implement.mjs",
-          "flagValues": "--grouping"
+          "flagValues": "--prs"
         }
       ],
       "valueLabels": {
         "auto": "Automatic",
-        "epic": "One PR for the epic",
-        "ticket": "One PR per ticket"
-      }
-    },
-    {
-      "id": "prSplit",
-      "group": "delivery",
-      "label": "PR split",
-      "kind": "config",
-      "config": "implement.epic.prSplit",
-      "flag": "--pr-split",
-      "type": "enum",
-      "values": [
-        "epic",
-        "story",
-        "groups"
-      ],
-      "default": "epic",
-      "help": "One PR, one PR per story, or PRs of stories the orchestrator groups. Applies only when the epic is not mostly bugs and grouping is automatic.",
-      "doc": "ai-pipeline/implement.md#how-an-epic-is-split-into-prs",
-      "checks": [
-        {
-          "json": "scripts/implement/config.json",
-          "path": "implement.epic.prSplit"
-        },
-        {
-          "module": "scripts/implement/lib/epic-plan.mjs",
-          "export": "PR_SPLITS",
-          "values": true
-        },
-        {
-          "usage": "scripts/implement/implement.mjs",
-          "flagValues": "--pr-split"
-        }
-      ],
-      "valueLabels": {
-        "epic": "One PR",
-        "story": "One PR per story",
-        "groups": "PRs by group"
+        "one": "One PR",
+        "per-ticket": "One PR per ticket",
+        "grouped": "PRs by group"
       }
     },
     {
@@ -1910,10 +1870,7 @@
             "is": "isEpicEntry"
           },
           {
-            "eq": [
-              "delivery",
-              "epic"
-            ]
+            "is": "planEpic"
           }
         ]
       }
@@ -1929,42 +1886,25 @@
     },
     {
       "id": "shapeEpic",
-      "label": "one epic branch and one PR",
+      "label": "one epic branch and one PR (a feature epic)",
       "is": {
         "all": [
           {
             "is": "epicRun"
           },
           {
-            "any": [
-              {
-                "eq": [
-                  "grouping",
-                  "epic"
-                ]
-              },
-              {
-                "all": [
-                  {
-                    "eq": [
-                      "grouping",
-                      "auto"
-                    ]
-                  },
-                  {
-                    "eq": [
-                      "entry",
-                      "feature-epic"
-                    ]
-                  },
-                  {
-                    "eq": [
-                      "prSplit",
-                      "epic"
-                    ]
-                  }
-                ]
-              }
+            "eq": [
+              "entry",
+              "feature-epic"
+            ]
+          },
+          {
+            "in": [
+              "prs",
+              [
+                "one",
+                "auto"
+              ]
             ]
           }
         ]
@@ -1980,22 +1920,16 @@
           },
           {
             "eq": [
-              "grouping",
-              "auto"
-            ]
-          },
-          {
-            "eq": [
               "entry",
               "feature-epic"
             ]
           },
           {
             "in": [
-              "prSplit",
+              "prs",
               [
-                "story",
-                "groups"
+                "per-ticket",
+                "grouped"
               ]
             ]
           }
@@ -2004,7 +1938,7 @@
     },
     {
       "id": "shapeBugGroups",
-      "label": "bug groups (strict bug majority, or grouping ticket)",
+      "label": "bug groups (a bug epic, more than half bugs)",
       "is": {
         "all": [
           {
@@ -2033,9 +1967,22 @@
           },
           {
             "not": {
-              "eq": [
-                "grouping",
-                "ticket"
+              "all": [
+                {
+                  "eq": [
+                    "entry",
+                    "bug-epic"
+                  ]
+                },
+                {
+                  "in": [
+                    "prs",
+                    [
+                      "per-ticket",
+                      "one"
+                    ]
+                  ]
+                }
               ]
             }
           }
@@ -2853,7 +2800,7 @@
       "settings": [
         "entry",
         "pr",
-        "delivery"
+        "planEpic"
       ],
       "doc": "ai-pipeline/implement.md#what-happens",
       "phase": "start"
@@ -2902,10 +2849,10 @@
         "row": 2,
         "col": 1
       },
-      "desc": "A ticket delivers its own PR. An epic run (implement.delivery epic) is delivered in units. --delivery story runs an epic's tickets one PR each, with no epic plan.",
+      "desc": "A ticket delivers its own PR. An epic run is delivered in units (implement.epic.plan, on by default), planned once by the orchestrator unless a bug epic's PRs are fixed (one PR, or one per ticket). --no-plan runs an epic's tickets one PR each, with no epic plan.",
       "settings": [
         "entry",
-        "delivery"
+        "planEpic"
       ],
       "doc": "ai-pipeline/implement.md#delivery-modes",
       "phase": "start"
@@ -2976,10 +2923,9 @@
       "when": {
         "is": "epicPlanner"
       },
-      "desc": "The orchestrator writes the epic's design note (contracts, journeys) and, for planned groups, the PR groups the harness validates. Grouping ticket skips it.",
+      "desc": "The orchestrator writes the epic's design note (contracts, journeys) and, for planned groups, the PR groups the harness validates. A bug epic delivered as one PR, or one PR per ticket, skips it: the harness fixes its groups.",
       "settings": [
-        "grouping",
-        "prSplit"
+        "prs"
       ],
       "doc": "ai-pipeline/implement.md#epic-delivery",
       "phase": "implement"
@@ -2996,11 +2942,10 @@
       "when": {
         "is": "epicRun"
       },
-      "desc": "The units the epic is delivered in: one epic branch, or PR groups (one per story, planned groups, or bug groups) stacked on the groups they depend on.",
+      "desc": "The units the epic is delivered in: one epic branch (a feature epic as one PR), or PR groups (one per ticket, planned groups, bug groups, or one bug group of every ticket) stacked on the groups they depend on.",
       "settings": [
-        "grouping",
-        "prSplit",
-        "delivery"
+        "prs",
+        "planEpic"
       ],
       "doc": "ai-pipeline/implement.md#delivery-modes",
       "phase": "implement"
@@ -6561,11 +6506,11 @@
     },
     {
       "id": "feature-epic-story",
-      "label": "Feature epic, one PR per story",
-      "help": "--epic with --pr-split story.",
+      "label": "Feature epic, one PR per ticket",
+      "help": "--epic with --prs per-ticket.",
       "values": {
         "entry": "feature-epic",
-        "prSplit": "story",
+        "prs": "per-ticket",
         "pr": true
       }
     },

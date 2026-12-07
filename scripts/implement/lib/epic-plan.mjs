@@ -5,7 +5,7 @@
 import { globsOverlap } from './plan.mjs';
 import { dedupeFollowUps, followUpLine } from './follow-ups.mjs';
 import { sideEffectsSection } from './side-effects.mjs';
-import { defaultSettings } from '../../pipeline/lib/settings.mjs';
+import { allowedValues, defaultSettings } from '../../pipeline/lib/settings.mjs';
 
 const fence = (text, lang = '') => `\`\`\`\`${lang}\n${String(text ?? '').replace(/\r\n/g, '\n').trimEnd()}\n\`\`\`\``;
 const ID = /^[a-z0-9][a-z0-9-]{0,39}$/;
@@ -45,26 +45,30 @@ export function epicTestKey(epicKey, number = null) {
 // Bug epics: PR groups
 // ---------------------------------------------------------------------------------------------
 
-export const GROUPINGS = ['auto', 'epic', 'ticket'];
 export const isBugTicket = (t) => t?.type === 'bug' || /^BUG-\d+$/i.test(t?.key ?? '');
-
-// How an epic is delivered: "epic" (one branch and one PR) or "groups" (bug epics: the orchestrator
-// groups the tickets into PRs). `grouping` auto picks groups when most tickets are bugs; "ticket" is one
-// PR per ticket without asking the orchestrator; "epic" forces one PR.
-//
-// A feature epic (not mostly bugs) is split by `prSplit` (implement.epic.prSplit, `--pr-split`): "epic" (default) one PR
-// for the epic; "story" one PR per story; "groups" PRs of stories the orchestrator groups (validated by the harness as
-// bug-epic groups are, at most implement.epic.maxTicketsPerGroup tickets each). Its groups are feature units
-// (`feature: true`): feature branches, no bug-fix rating, cross-story journeys verified on one group (journeyGroup).
-export const PR_SPLITS = ['epic', 'story', 'groups'];
-export function deliveryShape(tickets, grouping = defaultSettings().implement.epic.grouping, prSplit = defaultSettings().implement.epic.prSplit) {
-  if (grouping === 'epic') return { kind: 'epic' };
-  if (grouping === 'ticket') return { kind: 'groups', planned: false };
+// A strict bug majority (more than half the tickets are bugs): the epic is delivered in bug units.
+const isBugEpic = (tickets) => {
   const bugs = tickets.filter(isBugTicket).length;
-  if (bugs > 0 && bugs * 2 > tickets.length) return { kind: 'groups', planned: true };
-  if (prSplit === 'story') return { kind: 'groups', planned: false, feature: true };
-  if (prSplit === 'groups') return { kind: 'groups', planned: true, feature: true };
-  return { kind: 'epic' };
+  return bugs > 0 && bugs * 2 > tickets.length;
+};
+
+// How many PRs an epic becomes (implement.epic.prs, `--prs`, its values in scripts/implement/settings.json): "auto"
+// (default) bug groups the orchestrator chooses when the epic is a bug epic, otherwise one PR; "one" one PR for the epic;
+// "per-ticket" one PR per ticket in Blocked-by order, with no grouping by the orchestrator; "grouped" PRs of tickets the
+// orchestrator groups (validated by the harness, at most implement.epic.maxTicketsPerGroup tickets each).
+//
+// Bug units versus feature units is never a setting: it follows from the tickets. A bug epic's units are bug groups
+// (bugfix branches, rated by the review gate), "one" included: a single group of every ticket (`one: true`). A feature
+// epic's "one" is the epic branch (`kind: 'epic'`), and its groups are feature units (`feature: true`): feature branches,
+// no bug-fix rating, its design note planned once, and the cross-story journeys verified on one group (journeyGroup).
+// `planned` says whether the orchestrator chooses the groups.
+export const EPIC_PRS = allowedValues('implement.epic.prs');
+export function deliveryShape(tickets, prs = defaultSettings().implement.epic.prs) {
+  const feature = !isBugEpic(tickets);
+  if (prs === 'one') return feature ? { kind: 'epic' } : { kind: 'groups', planned: false, one: true };
+  if (prs === 'auto') return feature ? { kind: 'epic' } : { kind: 'groups', planned: true };
+  const planned = prs === 'grouped';
+  return feature ? { kind: 'groups', planned, feature: true } : { kind: 'groups', planned };
 }
 
 // The group that verifies the epic's cross-story journeys when a feature epic is split into PRs: the last group in
@@ -101,8 +105,10 @@ export function journeyGroup(groups, deps, journeys) {
 }
 
 // One PR per ticket, in Blocked-by order: the fallback when the orchestrator's grouping stays invalid,
-// and `--grouping ticket`.
+// and `--prs per-ticket`.
 export const singleGroups = (stories) => stories.map((s) => ({ id: s.key.toLowerCase(), title: s.title ?? s.key, tickets: [s.key], reason: 'one PR per ticket', risk: null }));
+// One PR for every ticket of a bug epic (`--prs one`): a single bug group, rated by the review gate like any other.
+export const oneGroup = (stories, title) => [{ id: 'all', title, tickets: stories.map((s) => s.key), reason: 'one PR for the epic', risk: null }];
 
 // A ticket's in-epic prerequisites for grouping: its Blocked-by tickets plus the design note's dependsOn.
 const prerequisites = (story, note) => [...new Set([...(story?.blockedBy ?? []), ...((note?.stories ?? []).find((n) => n.key === story?.key)?.dependsOn ?? [])])];

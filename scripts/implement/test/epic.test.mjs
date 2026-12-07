@@ -14,8 +14,8 @@ import { loadTicket, resetTicketMemo } from '../../pipeline/lib/tickets.mjs';
 import { readJsonl } from '../../pipeline/lib/util.mjs';
 import { recordOutage } from '../../pipeline/lib/outage.mjs';
 import { ticketDir } from '../../board/lib/source.mjs';
-import { defaultDeps, epicToJoin, loadEpicRun, runEpic, saveEpicRun } from '../lib/epic.mjs';
-import { deliveryShape, featureGroupTitle, epicDeps, epicPrBody, groupDeps, journeyGroup, nextStories, ownsConflict, singleGroups, validateGroups, validateNote } from '../lib/epic-plan.mjs';
+import { defaultDeps, epicShape, epicToJoin, loadEpicRun, runEpic, saveEpicRun } from '../lib/epic.mjs';
+import { EPIC_PRS, deliveryShape, featureGroupTitle, epicDeps, epicPrBody, groupDeps, journeyGroup, nextStories, ownsConflict, singleGroups, validateGroups, validateNote } from '../lib/epic-plan.mjs';
 import { groupRow, labelDecisions } from '../lib/decisions.mjs';
 import { failedResults } from '../lib/board-events.mjs';
 import { planTask } from '../lib/tasks.mjs';
@@ -229,13 +229,23 @@ test("bug groups honour the design note's dependsOn like Blocked-by: ordering is
   assert.deepEqual(v.noteErrors, [], 'only the grouping is wrong, so the run can fall back to one PR per ticket');
 });
 
-test('deliveryShape: bug epics are grouped when most tickets are bugs; --grouping overrides', () => {
+// implement.epic.prs over every kind of epic: a strict bug majority gives bug units (one included: a single bug group),
+// anything else (a feature epic, or an epic exactly half bugs) feature units. The kind of unit is never a setting.
+test('deliveryShape: every prs value over a bug epic, a feature epic and an epic exactly half bugs', () => {
   const bug = (k) => ({ key: k, type: 'bug' });
   const st = (k) => ({ key: k, type: 'story' });
-  assert.deepEqual(deliveryShape([bug('BUG-1'), bug('BUG-2'), st('X-1')]), { kind: 'groups', planned: true });
-  assert.deepEqual(deliveryShape([bug('BUG-1'), st('X-1')]), { kind: 'epic' });
-  assert.deepEqual(deliveryShape([st('X-1')], 'ticket'), { kind: 'groups', planned: false });
-  assert.deepEqual(deliveryShape([bug('BUG-1')], 'epic'), { kind: 'epic' });
+  const epics = { bugs: [bug('BUG-1'), bug('BUG-2'), st('X-1')], features: [st('X-1'), st('X-2')], half: [bug('BUG-1'), st('X-1')] };
+  const want = {
+    auto: { bugs: { kind: 'groups', planned: true }, features: { kind: 'epic' }, half: { kind: 'epic' } },
+    one: { bugs: { kind: 'groups', planned: false, one: true }, features: { kind: 'epic' }, half: { kind: 'epic' } },
+    'per-ticket': { bugs: { kind: 'groups', planned: false }, features: { kind: 'groups', planned: false, feature: true }, half: { kind: 'groups', planned: false, feature: true } },
+    grouped: { bugs: { kind: 'groups', planned: true }, features: { kind: 'groups', planned: true, feature: true }, half: { kind: 'groups', planned: true, feature: true } },
+  };
+  assert.deepEqual(Object.keys(want), EPIC_PRS);
+  for (const prs of EPIC_PRS) for (const [kind, tickets] of Object.entries(epics)) assert.deepEqual(deliveryShape(tickets, prs), want[prs][kind], `${prs}, ${kind}`);
+  // The default is auto: today's shapes (a bug epic in groups the orchestrator chooses, anything else one PR).
+  for (const tickets of Object.values(epics)) assert.deepEqual(deliveryShape(tickets), deliveryShape(tickets, 'auto'));
+  assert.deepEqual(deliveryShape([{ key: 'BUG-1' }, { key: 'BUG-2' }]), { kind: 'groups', planned: true }, 'BUG-* keys count as bugs');
 });
 
 test('nextStories: dependencies merged first, overlapping owns never run together, failed blockers skip dependents', () => {
@@ -1013,21 +1023,81 @@ test('openPr never opens or pushes to a PR that is already open', async () => {
   await assert.rejects(openPr({ worktree: os.tmpdir(), branch: 'bugfix/shop/cart', prBase: 'main' }, { title: 't', body: 'b', existing: 'https://github.com/example/repo/pull/7' }), /already open; it is re-delivered on hold/);
 });
 
+test('bug epic, prs per-ticket: no epic plan, one bug unit and PR per ticket in Blocked-by order, each rated by the gate', async () => {
+  const env = makeRepo({ bugs: true });
+  const f = fakeDeps(twoGroups(), { startWorker: fakeWorker().startWorker });
+  const r = await epicRun(env, f, { prs: 'per-ticket' });
+  assert.equal(r.epic.outcome, 'done', JSON.stringify(r.epic));
+  assert.deepEqual(loadEpicRun(env.config, env.epic.key).shape, { kind: 'groups', planned: false });
+  assert.equal(f.agentCalls.length, 0, 'no orchestrator grouping');
+  assert.deepEqual(f.prs.map((p) => p.branch).sort(), ['bugfix/shop/bug-1', 'bugfix/shop/bug-2', 'bugfix/shop/bug-3']);
+  assert.equal(f.gates.length, 3, 'every bug PR goes through the review gate');
+  const decisions = readJsonl(path.join(env.repo, '.factory/metrics/decisions.jsonl'));
+  assert.ok(decisions.some((d) => d.decision === 'pr-groups' && /prs "per-ticket"/.test(d.reason)));
+});
+
+// The owner's ruling on `one` (council r1, acceptance F1): bug versus feature units is never a setting, so one PR for a
+// bug epic is one bug unit the review gate rates, not an epic/<slug> feature PR.
+test('bug epic, prs one: one bug group of every ticket, no orchestrator call, one bugfix PR rated by the gate', async () => {
+  const env = makeRepo({ bugs: true });
+  const f = fakeDeps(twoGroups(), { startWorker: fakeWorker().startWorker });
+  const r = await epicRun(env, f, { prs: 'one' });
+  assert.equal(r.epic.outcome, 'done', JSON.stringify(r.epic));
+  assert.deepEqual(loadEpicRun(env.config, env.epic.key).shape, { kind: 'groups', planned: false, one: true });
+  assert.equal(f.agentCalls.length, 0, 'the harness fixes the group: no orchestrator call');
+  assert.deepEqual(f.prs.map((p) => [p.branch, p.title]), [['bugfix/shop/all', 'Fix BUG-1, BUG-2, BUG-3: Shop']]);
+  assert.deepEqual(unitState(env, 'all').kind, 'group');
+  assert.equal(unitState(env, 'all').feature, undefined, 'a bug unit');
+  assert.ok(f.order.some((o) => o[0] === 'assess' && o[1] === 'BUG-1,BUG-2,BUG-3'), 'the PR is rated as a bug fix');
+  assert.deepEqual(f.gates.map((g) => g.keys), [['BUG-1', 'BUG-2', 'BUG-3']], 'the rating goes through the review gate');
+  const decisions = readJsonl(path.join(env.repo, '.factory/metrics/decisions.jsonl'));
+  assert.ok(decisions.some((d) => d.decision === 'pr-groups' && /prs "one"/.test(d.reason)));
+});
+
+test('bug epic, prs one: tickets added after the plan share one new group, with no orchestrator call', async () => {
+  const env = makeRepo({ bugs: true });
+  const worker = fakeWorker();
+  const first = fakeDeps(twoGroups(), { startWorker: worker.startWorker });
+  await epicRun({ ...env, tickets: env.tickets.filter((t) => t.key === 'BUG-1') }, first, { prs: 'one' });
+  const second = fakeDeps(twoGroups(), { startWorker: worker.startWorker });
+  const r = await epicRun(env, second, { prs: 'one' });
+  assert.equal(r.epic.outcome, 'done', JSON.stringify(r.epic));
+  assert.equal(second.agentCalls.length, 0, 'the harness groups the added tickets: no orchestrator call');
+  assert.deepEqual(second.prs.map((p) => p.branch), ['bugfix/shop/all-2'], 'one new PR for both added tickets, beside the kept one');
+  assert.deepEqual(unitState(env, 'all-2').keys, ['BUG-2', 'BUG-3']);
+});
+
+// The setting itself (not the `prs` argument the CLI passes): a run started with no --prs follows implement.epic.prs.
+test('runEpic follows implement.epic.prs from the settings when no prs is passed', async () => {
+  const env = makeRepo({ bugs: true });
+  env.config.implement.epic.prs = 'per-ticket';
+  const f = fakeDeps(twoGroups(), { startWorker: fakeWorker().startWorker });
+  const r = await epicRun(env, f);
+  assert.equal(r.epic.outcome, 'done', JSON.stringify(r.epic));
+  assert.deepEqual(loadEpicRun(env.config, env.epic.key).shape, { kind: 'groups', planned: false });
+  assert.equal(f.prs.length, 3);
+});
+
+// A resumed epic run keeps the shape it saved when it started, whatever the settings say now: a bug epic started with
+// --prs per-ticket (saved shape: one PR per ticket, no orchestrator) resumes the same under prs auto.
+test('epicShape: a resumed epic run delivers the shape it saved, not the current implement.epic.prs', async () => {
+  const env = makeRepo({ bugs: true });
+  assert.deepEqual(epicShape(env.config, env.epic.key, env.tickets), { kind: 'groups', planned: true }, 'no saved run: the tickets under the setting');
+  saveEpicRun(env.config, env.epic.key, { shape: { kind: 'groups', planned: false } });
+  assert.deepEqual(epicShape(env.config, env.epic.key, env.tickets, 'one'), { kind: 'groups', planned: false });
+  const f = fakeDeps(twoGroups(), { startWorker: fakeWorker().startWorker });
+  const r = await epicRun(env, f, { prs: 'auto' });
+  assert.equal(r.epic.outcome, 'done', JSON.stringify(r.epic));
+  assert.equal(f.agentCalls.length, 0, 'no orchestrator grouping, as the saved shape says');
+  assert.deepEqual(f.prs.map((p) => p.branch).sort(), ['bugfix/shop/bug-1', 'bugfix/shop/bug-2', 'bugfix/shop/bug-3']);
+});
+
 // ---------------------------------------------------------------------------------------------
-// A feature epic's PR split (implement.epic.prSplit, --pr-split): one PR for the epic (default), one per story, or
+// A feature epic's PRs (implement.epic.prs, --prs): one PR for the epic (auto, the default, or one), one per ticket, or
 // groups the orchestrator chooses (validated like bug-epic groups, capped by implement.epic.maxTicketsPerGroup). Every
 // PR still opens once, after every agent stage, on a CI-proven head (the same delivery); the cross-story journeys are
 // verified on one group, stacked on the others that hold a journey story.
 // ---------------------------------------------------------------------------------------------
-
-test('deliveryShape: a feature epic follows prSplit; a bug epic ignores it; --grouping still overrides', () => {
-  const feats = [{ key: 'A-1' }, { key: 'A-2' }];
-  assert.deepEqual(deliveryShape(feats), { kind: 'epic' }, 'default: one PR');
-  assert.deepEqual(deliveryShape(feats, 'auto', 'story'), { kind: 'groups', planned: false, feature: true });
-  assert.deepEqual(deliveryShape(feats, 'auto', 'groups'), { kind: 'groups', planned: true, feature: true });
-  assert.deepEqual(deliveryShape([{ key: 'BUG-1' }, { key: 'BUG-2' }], 'auto', 'story'), { kind: 'groups', planned: true });
-  assert.deepEqual(deliveryShape(feats, 'epic', 'groups'), { kind: 'epic' });
-});
 
 test('journeyGroup: the last group holding a journey story verifies every journey, stacked on the other holders', () => {
   const groups = [{ id: 'a', tickets: ['K-1'] }, { id: 'b', tickets: ['K-2'] }, { id: 'c', tickets: ['K-3'] }];
@@ -1037,12 +1107,15 @@ test('journeyGroup: the last group holding a journey story verifies every journe
   assert.equal(journeyGroup(groups, deps, []), null);
 });
 
-test('feature epic, prSplit story: the design note is planned once, then one PR per story on feature branches, no bug rating, journeys on one story\'s PR', async () => {
+// The trap of the old settings: one PR per ticket on a feature epic gave bug units, and the cross-story journeys
+// were never verified. --prs per-ticket on a feature epic always gives feature units.
+test('feature epic, prs per-ticket: feature units; the design note is planned once, then one PR per story on feature branches, no bug rating, journeys on one story\'s PR', async () => {
   const env = makeRepo();
   const fvs = [];
   const f = fakeDeps(featureNote, { startWorker: fakeWorker().startWorker, epicFv: async (uenv, { key, note }) => (fvs.push({ unit: uenv.unit.id, key, journeys: note.journeys.map((j) => j.id) }), { status: 'verified', key }) });
-  const r = await epicRun(env, f, { prSplit: 'story' });
+  const r = await epicRun(env, f, { prs: 'per-ticket' });
   assert.equal(r.epic.outcome, 'done', JSON.stringify(r.epic));
+  assert.deepEqual(loadEpicRun(env.config, env.epic.key).shape, { kind: 'groups', planned: false, feature: true });
   assert.equal(f.agentCalls.length, 1);
   assert.match(f.agentCalls[0].task, /delivered as one PR per story/);
   assert.doesNotMatch(f.agentCalls[0].task, /prGroups|bug epic/);
@@ -1056,16 +1129,16 @@ test('feature epic, prSplit story: the design note is planned once, then one PR 
   assert.deepEqual(fvs, [{ unit: 'demo-2', key: 'EPIC-10', journeys: ['browse-to-basket'] }]);
   assert.match(f.prs.find((p) => p.branch === 'feat/shop--demo-1').title, /^Shop: .*\(DEMO-1\)$/);
   const decisions = readJsonl(path.join(env.repo, '.factory/metrics/decisions.jsonl'));
-  assert.ok(decisions.some((d) => d.decision === 'pr-groups' && /prSplit "story"/.test(d.reason)));
+  assert.ok(decisions.some((d) => d.decision === 'pr-groups' && /prs "per-ticket"/.test(d.reason)));
   assert.equal(unitState(env, 'demo-2').journeys, true);
 });
 
-test('feature epic, prSplit groups: the orchestrator groups the stories; a journey across groups is verified on the closing group, stacked on the other', async () => {
+test('feature epic, prs grouped: the orchestrator groups the stories; a journey across groups is verified on the closing group, stacked on the other', async () => {
   const env = makeRepo();
   const fvs = [];
   const note = { ...featureNote, journeys: [{ id: 'catalog-to-order', title: 'Browse then order', stories: ['DEMO-1', 'DEMO-3'], steps: ['open catalog', 'order'], expected: 'order placed' }], prGroups: [{ id: 'browse', title: 'Catalog and basket', tickets: ['DEMO-1', 'DEMO-2'], reason: 'the basket builds on the catalog', risk: 'low' }, { id: 'orders', title: 'Ordering', tickets: ['DEMO-3'], reason: 'another service', risk: 'low' }] };
   const f = fakeDeps(note, { startWorker: fakeWorker().startWorker, epicFv: async (uenv, { key, note: n }) => (fvs.push({ unit: uenv.unit.id, key, journeys: n.journeys.map((j) => j.id) }), { status: 'verified', key }) });
-  const r = await epicRun(env, f, { prSplit: 'groups' });
+  const r = await epicRun(env, f, { prs: 'grouped' });
   assert.equal(r.epic.outcome, 'done', JSON.stringify(r.epic));
   assert.match(f.agentCalls[0].task, /delivered as several PRs[\s\S]*prGroups/);
   assert.deepEqual(f.prs.map((p) => p.branch).sort(), ['feat/shop--browse', 'feat/shop--orders']);
@@ -1078,7 +1151,7 @@ test('feature epic, prSplit groups: the orchestrator groups the stories; a journ
   assert.ok(f.order.filter((o) => o[0] === 'open').length === 2);
 });
 
-test('feature epic, prSplit groups: a group over the cap, or a foundation, is rejected; a grouping rejected twice falls back to one PR per story', async () => {
+test('feature epic, prs grouped: a group over the cap, or a foundation, is rejected; a grouping rejected twice falls back to one PR per story', async () => {
   const keys = ['DEMO-1', 'DEMO-2', 'DEMO-3'];
   const stories = keys.map((key) => ({ key, blockedBy: key === 'DEMO-2' ? ['DEMO-1'] : [] }));
   const big = { stories: [], prGroups: [{ id: 'all', title: 'All', tickets: keys }] };
@@ -1089,7 +1162,7 @@ test('feature epic, prSplit groups: a group over the cap, or a foundation, is re
   const env = makeRepo();
   env.config.implement.epic = { ...env.config.implement.epic, maxTicketsPerGroup: 2 };
   const f = fakeDeps({ ...featureNote, prGroups: big.prGroups }, { startWorker: fakeWorker().startWorker });
-  const r = await epicRun(env, f, { prSplit: 'groups' });
+  const r = await epicRun(env, f, { prs: 'grouped' });
   assert.equal(r.epic.outcome, 'done', JSON.stringify(r.epic));
   assert.equal(f.agentCalls.length, 2, 'asked again once');
   assert.match(f.agentCalls[0].task, /at most 2 stories per group/);
@@ -1104,7 +1177,7 @@ test('epic run: a step that throws after the PR opened leaves a resumable interr
   const env = makeRepo();
   const note = { ...featureNote, journeys: [], prGroups: [{ id: 'all', title: 'Shop: catalog, basket and orders', tickets: ['DEMO-1', 'DEMO-2', 'DEMO-3'], reason: 'one feature', risk: 'low' }] };
   const f = fakeDeps(note, { startWorker: fakeWorker().startWorker, prState: () => { throw new TypeError('host.ownsPr is not a function'); } });
-  await assert.rejects(() => epicRun(env, f, { prSplit: 'groups' }), /ownsPr is not a function/);
+  await assert.rejects(() => epicRun(env, f, { prs: 'grouped' }), /ownsPr is not a function/);
   const state = loadEpicRun(env.config, env.epic.key);
   assert.equal(state.status, 'interrupted');
   assert.equal(state.outcome, 'crashed');
@@ -1119,7 +1192,7 @@ test('epic run: a step that throws after the PR opened leaves a resumable interr
   // The resume (fixed host): the delivered group is not delivered again, no agent runs, the epic ends delivered.
   const agentsBefore = f.agentCalls.length;
   const g = fakeDeps(note, { startWorker: () => { throw new Error('no worker may start on this resume'); }, prState: () => 'OPEN' });
-  const r = await epicRun(env, g, { prSplit: 'groups' });
+  const r = await epicRun(env, g, { prs: 'grouped' });
   assert.equal(r.epic.outcome, 'done', JSON.stringify(r.epic));
   assert.equal(g.agentCalls.length, 0);
   assert.equal(f.agentCalls.length, agentsBefore);
@@ -1145,7 +1218,7 @@ test('epic delivery: a unit PR check that ends escalated in fix mode opens no PR
   const escalated = { status: 'done', mode: 'fix', verdict: 'ESCALATED', score: 8, openFindings: [{ id: 'VID-1', severity: 'major', title: 'UI cases without videos' }, { id: 'VID-4', severity: 'minor', title: 'a caption is terse' }] };
   const fixFlags = [];
   const f = fakeDeps(note, { startWorker: fakeWorker().startWorker, prCheck: async (e, keys, o) => (fixFlags.push(o?.fix), escalated) });
-  const r = await epicRun(env, f, { prSplit: 'groups' });
+  const r = await epicRun(env, f, { prs: 'grouped' });
   assert.deepEqual([...new Set(fixFlags)], [true], 'the unit check follows prCheck.mode (fix)');
   assert.equal(f.prs.length, 0, 'no PR opens');
   assert.ok(!f.order.some((o) => o[0] === 'open'));

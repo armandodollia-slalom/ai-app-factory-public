@@ -38,6 +38,14 @@ test('every old name of the table fails the load and names its new setting (or w
   assert.ok(settingsProblems({}, { env: { FACTORY_EXTERNAL_RETRIES: '3' } }).includes('the environment variable FACTORY_EXTERNAL_RETRIES was renamed: use FACTORY_EXTERNAL_MAX_RETRIES'));
 });
 
+// EPIC-PRS: the three epic PR settings became implement.epic.prs and implement.epic.plan; each old name fails naming its
+// new setting (the every-row test above), the new names load clean.
+test('the old epic PR settings fail the load naming implement.epic.prs or implement.epic.plan; the new ones load', (t) => {
+  assert.throws(() => loadConfig('implement', repoWith(t, { implement: { epic: { prSplit: 'groups' } } })), /implement\.epic\.prSplit was renamed: use implement\.epic\.prs/);
+  assert.deepEqual(settingsProblems({ implement: { epic: { prs: 'per-ticket', plan: false } } }), []);
+  assert.deepEqual(settingsProblems({ implement: { epic: { prs: 'split' } } }).length, 1, 'a value outside implement.epic.prs is refused');
+});
+
 test('a combined row: each reader of the new setting follows it', async (t) => {
   const settings = {
     project: { frontendPaths: ['ui/'], testRoots: ['checks'] },

@@ -56,7 +56,7 @@ test('a misspelt name fails the load and names the closest setting', () => {
 
 test('a value outside a setting\'s allowed ones fails the load listing them, in the words the reference shows', (t) => {
   const cases = [
-    [{ implement: { delivery: 'sometimes' } }, 'implement.delivery'],
+    [{ implement: { epic: { prs: 'sometimes' } } }, 'implement.epic.prs'],
     [{ implement: { maxCouncilRounds: 0 } }, 'implement.maxCouncilRounds'],
     [{ prCheck: { councilPassScore: 11 } }, 'prCheck.councilPassScore'],
     // Council r1 (sol-03): more decimals than allowed in any notation, and a member count no council can seat.

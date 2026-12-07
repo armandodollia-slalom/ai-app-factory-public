@@ -19,8 +19,8 @@ import { DECISIONS_FILE, OUTCOMES_FILE, PR_CHECKS_FILE, SUBTASK_RUNS_FILE, forma
 import { listSubtaskWorktrees, removeWorktree } from './lib/gitops.mjs';
 import { board, boardEvent, claimStories, failedResults, skipRefused, syncBoard } from './lib/board-events.mjs';
 import { autoPrune } from '../factory/lib/prune.mjs';
-import { epicBranchFor, epicToJoin, formatEpicStatus, listEpicRuns, loadEpicRun, runEpic, saveEpicRun } from './lib/epic.mjs';
-import { GROUPINGS, PR_SPLITS, deliveryShape } from './lib/epic-plan.mjs';
+import { epicBranchFor, epicShape, epicToJoin, formatEpicStatus, listEpicRuns, loadEpicRun, runEpic, saveEpicRun } from './lib/epic.mjs';
+import { EPIC_PRS } from './lib/epic-plan.mjs';
 import { applyEnv, backgroundResumeArgs, batchFile, cleanDeliveredBatch, markHistoryUnknown, describePlan, recoverDeadRun, formatSummary, implementStory, loadRun, plan, recordUnrun, runBatch, runsDir, saveRun, startResolvedReruns } from './lib/implement.mjs';
 import { parallelFor } from './lib/resources.mjs';
 import { requeue } from './lib/requeue.mjs';
@@ -45,7 +45,7 @@ const runLogged = (config, logFile, script, args) =>
 
 const USAGE = `Usage: node scripts/implement/implement.mjs <command> [options]
 
-  run <KEY...> | --epic <EPIC> [--delivery epic|story] [--grouping auto|epic|ticket] [--pr-split epic|story|groups] [--standalone]
+  run <KEY...> | --epic <EPIC> [--prs auto|one|per-ticket|grouped] [--no-plan|--plan] [--standalone]
         [--parallel N|auto] [--base <ref>] [--pr] [--keep] [--force] [--takeover] [--dry-run]
         implement the given board tickets (fetched into .factory/state/board/; a cached story.md or a
         <KEY>-<title>.md file works too), or every story of an epic in Blocked-by order: each gets a
@@ -57,13 +57,16 @@ const USAGE = `Usage: node scripts/implement/implement.mjs <command> [options]
         With prune.afterDelivery (alpha, off by default), once a ticket or unit is delivered and the remote
         confirms it, the worktree and local branch its run created are removed (docs/ai-pipeline/disk.md);
         --keep (or prune.keepLocal) keeps them for debugging.
-        Delivery (implement.delivery, default epic): with --epic, the epic is planned once (design note),
-        its stories run from one epic branch and merge into it, and the epic gets ONE PR (a bug epic: one
-        PR per group of bugs the orchestrator chose; --grouping). A feature epic: --pr-split (implement.epic.prSplit)
-        epic (one PR, default), story (one PR per story) or groups (PRs of stories the orchestrator groups, at most
-        implement.epic.maxTicketsPerGroup each). --delivery story keeps a branch and PR
-        per story. A single ticket of an epic with an epic run in progress joins that epic's branch
-        unless --standalone.
+        With --epic, the epic is planned once (design note; a bug epic with --prs one or per-ticket has none), its tickets run from one epic branch (or one
+        branch per PR group) and merge into it. --prs (implement.epic.prs) says how many PRs:
+          auto        one PR, or for a bug epic (more than half bugs) PRs of bugs the orchestrator groups (default)
+          one         one PR for the epic
+          per-ticket  one PR per ticket, in Blocked-by order
+          grouped     PRs of tickets the orchestrator groups, at most implement.epic.maxTicketsPerGroup each
+        A feature epic's PRs always verify its cross-story journeys once. --no-plan (implement.epic.plan false)
+        skips the epic plan: each ticket gets its own branch and PR, and --prs is ignored. --plan forces the
+        plan on. A single ticket of an epic with an epic run in progress joins that epic's branch unless
+        --standalone.
   resume [KEY] [--parallel N] [--pr] [--keep] [--background] [--stopped]
                                  continue the last run that did not finish: stories it finished are
                                  kept, interrupted ones resume in their worktree, the rest run.
@@ -111,6 +114,14 @@ const interruptedBatch = (config) => {
   return batch && !batch.finishedAt && !isProcessAlive(batch.pid, batch.boot) ? batch : null;
 };
 
+// The Delivery line of an epic run, from the shape the run delivers (epicShape): what the units are, and how.
+function deliveryLine(config, epic, shape) {
+  if (shape.kind === 'epic') return ['epic', `One branch ${epicBranchFor(config, epic.key)} and one PR for ${epic.key}.`];
+  if (shape.feature) return [`feature epic split into PRs (${shape.planned ? 'groups the orchestrator chooses' : 'one per ticket'})`, 'Each PR group gets its own branch and PR; the cross-story journeys are verified on one of them.'];
+  if (shape.one) return ['bug group (one for every ticket)', 'Bug epic: one bug-fix PR for every ticket, rated by the review gate.'];
+  return shape.planned ? ['bug groups', 'Bug epic: the orchestrator groups the tickets into PRs.'] : ['bug groups (one per ticket)', 'Bug epic: one PR per ticket, in Blocked-by order.'];
+}
+
 async function runStories(config, inputs, { base, force = false, takeover = false, parallel, pr = false, keep = false, dryRun = false, extraSources = [], epicRun = null, delivery = 'story', resumeStopped = false }) {
   // --keep: what a delivered run made on this machine stays (for debugging); every process of the run reads it.
   if (keep) process.env.FACTORY_KEEP_LOCAL = '1';
@@ -137,9 +148,10 @@ async function runStories(config, inputs, { base, force = false, takeover = fals
   if (epicRun) {
     const { epic, only } = epicRun;
     const join = only ? ` (joining the in-progress run of ${epic.key})` : '';
-    const split = deliveryShape(stories, epicRun.grouping ?? setting(config, 'implement.epic.grouping'), epicRun.prSplit ?? setting(config, 'implement.epic.prSplit'));
-    console.log(`Delivery: ${epicRun.groups ? (split.feature ? `feature epic split into PRs (${split.planned ? 'groups the orchestrator chooses' : 'one per story'})` : 'bug groups') : 'epic'}${join}. ${epicRun.groups ? (split.feature ? 'Each PR group gets its own branch and PR; the cross-story journeys are verified on one of them.' : 'Bug epic: the orchestrator groups the tickets into PRs.') : `One branch ${epicBranchFor(config, epic.key)} and one PR for ${epic.key}.`}`);
-    console.log(stories.map((s, i) => `${String(i + 1).padStart(2)}. ${s.key.padEnd(10)} ${s.skip ? `skip: ${s.skip}` : `${s.branch} <- ${epicRun.groups ? 'its group branch' : "the epic's branch"}`}${s.blockedBy.length ? `  (blocked by ${s.blockedBy.join(', ')})` : ''}`).join('\n'));
+    const [what, how] = deliveryLine(config, epic, epicRun.shape);
+    console.log(`Delivery: ${what}${join}. ${how}`);
+    const groups = epicRun.shape.kind === 'groups';
+    console.log(stories.map((s, i) => `${String(i + 1).padStart(2)}. ${s.key.padEnd(10)} ${s.skip ? `skip: ${s.skip}` : `${s.branch} <- ${groups ? 'its group branch' : "the epic's branch"}`}${s.blockedBy.length ? `  (blocked by ${s.blockedBy.join(', ')})` : ''}`).join('\n'));
   } else console.log(describePlan(stories));
   if (dryRun) return 0;
   if (stories.every((s) => s.skip)) {
@@ -174,7 +186,7 @@ async function runStories(config, inputs, { base, force = false, takeover = fals
       process.env.FACTORY_DISK_WORKTREES = path.resolve(config.root, config.implement.worktreeDir.replace('{repo}', path.basename(config.root)));
     }
   }
-  const batch = { inputs: inputs.map((p) => path.resolve(p)), extraSources, base, parallel, pr, keep: Boolean(keep), delivery, epic: epicRun ? { key: epicRun.epic.key, only: epicRun.only ?? null, grouping: epicRun.grouping ?? null, prSplit: epicRun.prSplit ?? null } : null, ...selfProcess(), startedAt: nowIso(), finishedAt: null };
+  const batch = { inputs: inputs.map((p) => path.resolve(p)), extraSources, base, parallel, pr, keep: Boolean(keep), delivery, epic: epicRun ? { key: epicRun.epic.key, only: epicRun.only ?? null, prs: epicRun.prs ?? null } : null, ...selfProcess(), startedAt: nowIso(), finishedAt: null };
   writeJson(batchFile(config), batch);
   let results;
   let epicSummary = null;
@@ -236,7 +248,7 @@ function resumeInBackground(config, key, { keep = false } = {}) {
 
 async function main() {
   const [command, ...rest] = process.argv.slice(2);
-  const { positional, flags } = parseArgs(rest, new Set(['parallel', 'base', 'since', 'file', 'branch', 'worktree', 'result', 'merge', 'story', 'epic', 'delivery', 'grouping', 'pr-split', 'epic-note', 'epic-branch']));
+  const { positional, flags } = parseArgs(rest, new Set(['parallel', 'base', 'since', 'file', 'branch', 'worktree', 'result', 'merge', 'story', 'epic', 'prs', 'epic-note', 'epic-branch']));
   if (!command || command === 'help' || flags.help) {
     console.log(USAGE);
     return 0;
@@ -267,21 +279,20 @@ async function main() {
       if (!flags['dry-run']) await recoverDeadRun(config);
       // --epic <EPIC> stands for the epic's stories on the board (its sub-issues), fetched into the cache.
       let epicDir = null;
-      const delivery = String(flags.delivery ?? setting(config, 'implement.delivery'));
-      if (!['epic', 'story'].includes(delivery)) {
-        console.error(`--delivery must be epic or story, not "${delivery}".`);
+      if (flags.plan && flags['no-plan']) {
+        console.error('Give --plan or --no-plan, not both.');
         return 2;
       }
-      const grouping = typeof flags.grouping === 'string' ? flags.grouping : null;
-      if (grouping && !GROUPINGS.includes(grouping)) {
-        console.error(`--grouping must be one of ${GROUPINGS.join(', ')}.`);
+      // implement.epic.plan false (--no-plan): no epic plan, each ticket its own branch and PR (delivery "story" in the records).
+      const planned = flags['no-plan'] ? false : flags.plan ? true : setting(config, 'implement.epic.plan') !== false;
+      const delivery = planned ? 'epic' : 'story';
+      if (flags.prs !== undefined && !EPIC_PRS.includes(flags.prs)) {
+        console.error(`--prs must be one of ${EPIC_PRS.join(', ')}.`);
         return 2;
       }
-      const prSplit = typeof flags['pr-split'] === 'string' ? flags['pr-split'] : null;
-      if (prSplit && !PR_SPLITS.includes(prSplit)) {
-        console.error(`--pr-split must be one of ${PR_SPLITS.join(', ')}.`);
-        return 2;
-      }
+      const prs = typeof flags.prs === 'string' ? flags.prs : null;
+      const configuredPrs = setting(config, 'implement.epic.prs');
+      if (!planned && (prs || configuredPrs !== 'auto')) log(`implement.epic.prs (${prs ?? configuredPrs}) is ignored: the epic plan is off (implement.epic.plan false or --no-plan), so each ticket gets its own branch and PR.`);
       let epicRun = null;
       if (typeof flags.epic === 'string') {
         const stories = epicTickets(config, flags.epic);
@@ -293,7 +304,10 @@ async function main() {
         if (epic) epicDir = config.abs(epic.dir);
         console.log(`Epic ${epic?.key ?? flags.epic}${epic ? ` (${epic.title})` : ''}: ${stories.map((s) => s.key).join(', ')}`);
         positional.push(...stories.map((s) => s.key).filter((k) => !positional.includes(k)));
-        if (delivery === 'epic') epicRun = { epic: epicInfo(epic, stories[0].epic ?? flags.epic), tickets: stories, grouping, prSplit, groups: deliveryShape(stories, grouping ?? setting(config, 'implement.epic.grouping'), prSplit ?? setting(config, 'implement.epic.prSplit')).kind === 'groups' };
+        if (planned) {
+          const info = epicInfo(epic, stories[0].epic ?? flags.epic);
+          epicRun = { epic: info, tickets: stories, prs, shape: epicShape(config, info.key, stories, prs) };
+        }
       }
       if (!positional.length) {
         console.error(`Give story keys, --epic <EPIC>, or story files.\n\n${USAGE}`);
@@ -315,14 +329,14 @@ async function main() {
       }
       // A single ticket (or a few) of an epic whose epic run is in progress joins that epic's branch
       // (or its PR group's branch) instead of getting a branch and PR of its own, unless --standalone.
-      if (!epicRun && delivery === 'epic' && given.length === positional.length) {
+      if (!epicRun && planned && given.length === positional.length) {
         // A reopened bug fix of a delivered bug epic joins its PR group again while that PR is open.
         const reopen = given.some((t) => isReopened(config, t));
         const join = epicToJoin(config, given, { standalone: Boolean(flags.standalone), reopen, prOpen: (url) => prIsOpen(config, url) === true });
         if (join) {
           const epic = loadTicket(config, join.state.epic, { fetch: false });
           if (epic) epicDir = config.abs(epic.dir);
-          epicRun = { epic: epicInfo(epic, join.state.epic), tickets: given, only: given.map((t) => t.key), groups: join.unit.kind === 'group' };
+          epicRun = { epic: epicInfo(epic, join.state.epic), tickets: given, only: given.map((t) => t.key), shape: join.state.shape };
         }
       }
       if (!flags['dry-run'] && config.baseRef.startsWith('origin/') && git(config.root, ['fetch', '-q', 'origin']).status !== 0) log('git fetch origin failed; using the local refs.');
@@ -364,7 +378,8 @@ async function main() {
       if (batch.epic?.key) {
         const epic = loadTicket(config, batch.epic.key, { fetch: false });
         const tickets = collectStories(inputs).map((s) => loadTicket(config, s.key, { fetch: false })).filter(Boolean);
-        epicRun = { epic: epicInfo(epic, batch.epic.key), tickets, only: batch.epic.only ?? null, grouping: batch.epic.grouping ?? null, prSplit: batch.epic.prSplit ?? null, groups: deliveryShape(tickets, batch.epic.grouping ?? setting(config, 'implement.epic.grouping'), batch.epic.prSplit ?? setting(config, 'implement.epic.prSplit')).kind === 'groups' };
+        const prs = batch.epic.prs ?? null;
+        epicRun = { epic: epicInfo(epic, batch.epic.key), tickets, only: batch.epic.only ?? null, prs, shape: epicShape(config, batch.epic.key, tickets, prs) };
       }
       return runStories(config, inputs, { base: batch.base, parallel, pr: Boolean(flags.pr ?? batch.pr), keep: Boolean(flags.keep ?? batch.keep), extraSources: batch.extraSources ?? [], epicRun, delivery: batch.delivery ?? 'story', resumeStopped: Boolean(flags.stopped) });
     }

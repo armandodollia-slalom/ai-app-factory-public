@@ -7,7 +7,7 @@ every page that explains a step.
 ## The pipeline map
 
 Every flow is on this map: a single ticket, a bug fix (with the UI and backend evidence branches), a feature
-epic (one PR, or split with `--pr-split`), a bug epic, a resume after a crash, and the requeue after a person
+epic (one PR, or split with `--prs`), a bug epic, a resume after a crash, and the requeue after a person
 answers a stopped ticket. Diamonds are decision points. Blue boxes are agents, grey boxes are the harness, red
 is a stop that waits for a person. Each node's id leads to its row in the table below.
 The [pipeline explorer](../pipeline-explorer.html) (open the file in a browser) draws the same map, with the
@@ -168,14 +168,14 @@ no card moves, and `factory implement resume` continues the unfinished batch onc
 | Id | Step | Agent or harness | Settings | Page |
 | --- | --- | --- | --- | --- |
 | `storyWriting` | Story council and owner review: approved, changed, rejected | `stage-orchestrator`, `story-writer`, `story-verifier` | `storyWriting.councilMembers`, `storyWriting.maxCouncilRounds`, `rules.enabled`, `storyWriting.councilPassScore`, `council.members` | [story-writing.md](story-writing.md) |
-| `run` | Start the run | harness | `--pr`, `implement.delivery` | [implement.md](implement.md#what-happens) |
+| `run` | Start the run | harness | `--pr`, `implement.epic.plan` | [implement.md](implement.md#what-happens) |
 | `resume` | implement resume / requeue: implementing, approved, refused, gate-failed, adopted-draft, adopted-ready, ci-wait, held, resolved, reopened | harness | none | [implement.md](implement.md#resume-and-interrupted-runs) |
 | `claim` | Sync the board, claim the card: claimed, skipped | harness | `tracker.type` | [board.md](board.md#the-state-machine) |
-| `entry` | One ticket or an epic? | harness | `implement.delivery` | [implement.md](implement.md#delivery-modes) |
+| `entry` | One ticket or an epic? | harness | `implement.epic.plan` | [implement.md](implement.md#delivery-modes) |
 | `reopenHold` | Hold the open PR: confirmed, unconfirmed | harness | `implement.preOpen.afterOpen` | [review-gate.md](review-gate.md#human-reopens) |
 | `requeue` | A person resolves or reopens it | person | none | [escalations.md](escalations.md#questions-and-the-resolve-checkbox) |
-| `epicPlan` | Epic plan: ok, failed | `implementer` | `implement.epic.grouping`, `implement.epic.prSplit` | [implement.md](implement.md#epic-delivery) |
-| `shape` | Delivery units | harness | `implement.epic.grouping`, `implement.epic.prSplit`, `implement.delivery` | [implement.md](implement.md#delivery-modes) |
+| `epicPlan` | Epic plan: ok, failed | `implementer` | `implement.epic.prs` | [implement.md](implement.md#epic-delivery) |
+| `shape` | Delivery units | harness | `implement.epic.prs`, `implement.epic.plan` | [implement.md](implement.md#delivery-modes) |
 | `foundation` | Foundation pair: ok, failed | `pair-implementer`, `pair-verifier` | none | [implement.md](implement.md#epic-delivery) |
 | `questionRound` | Question round: rules of the area: clear, review | harness | `rules.enabled` | [proven-rules.md](proven-rules.md#the-question-round) |
 | `plan` | Orchestrator plans: planned, rejected, rules | `implementer` | `rules.enabled` | [implement.md](implement.md#plan) |

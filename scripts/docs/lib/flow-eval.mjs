@@ -452,18 +452,20 @@ export function configFragment(flow, input = {}) {
   return files;
 }
 
-// The command line that starts this configuration.
+// The command line that starts this configuration. A boolean setting's flag stands for its value other than the default
+// (`--no-plan`); a setting that applies only to another configuration (onlyWhen) is left out.
 export function cliCommand(flow, input = {}) {
-  const { values } = resolve(flow, input);
+  const { values, facts } = resolve(flow, input);
   const entry = flow.settings.find((s) => s.id === 'entry');
   const parts = [entry.cli[values.entry]];
   const epic = values.entry === 'feature-epic' || values.entry === 'bug-epic';
   for (const s of flow.settings) {
     if (!s.flag || s.id === 'pr') continue;
     if (values[s.id] === s.default) continue;
-    if (!epic && ['grouping', 'prSplit'].includes(s.id)) continue;
+    if (!epic && s.id === 'prs') continue;
+    if (s.onlyWhen && !test(s.onlyWhen, { values, facts })) continue;
     if (values.entry === 'resume') continue;
-    parts.push(`${s.flag} ${values[s.id]}`);
+    parts.push(s.type === 'boolean' ? s.flag : `${s.flag} ${values[s.id]}`);
   }
   if (values.pr) parts.push('--pr');
   const env = flow.settings.filter((s) => s.env && values[s.id] !== s.default).map((s) => `${s.env}=${values[s.id]}`);

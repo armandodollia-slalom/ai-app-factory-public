@@ -38,7 +38,7 @@ test('--mermaid prints the marked spine and the node-to-page table', () => {
 });
 
 // The seven flows the docs promise stay visible in the compact spine: single ticket, bug fix, UI bug, backend bug,
-// feature epic with --pr-split, bug epic, resume or requeue.
+// feature epic with --prs, bug epic, resume or requeue.
 test('the compact spine keeps all seven flows visible', () => {
   const ids = mermaidIds(mermaidSpine(flow));
   const edges = spineEdges(flow).map((e) => `${e.from}>${e.to}`);

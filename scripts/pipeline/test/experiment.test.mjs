@@ -9,7 +9,7 @@ import { test } from 'node:test';
 import { seedTicket } from './fixtures/tickets.mjs';
 import { loadConfig } from '../lib/config.mjs';
 import { decisionRecord } from '../lib/decisions.mjs';
-import { armEnv, bucketOf, experimentReport, formatReport, loadExperiment, parseLog, pooledName, reworkRate, runExperiment, summarizeArm } from '../lib/experiment.mjs';
+import { armEnv, armRunArgs, bucketOf, experimentReport, formatReport, loadExperiment, parseLog, pooledName, reworkRate, runExperiment, summarizeArm } from '../lib/experiment.mjs';
 import { boardDisabled, lessonsDisabled, runTags } from '../lib/run-tags.mjs';
 import { resetTicketMemo } from '../lib/tickets.mjs';
 import { usageRecords } from '../lib/usage.mjs';
@@ -47,6 +47,12 @@ test('run tags: usage and decision records carry experiment_id, experiment_arm a
     assert.deepEqual([d.experiment_id, d.delivery], ['x1', 'epic']);
     assert.deepEqual(runTags(), { delivery: 'epic', experiment_id: 'x1', experiment_arm: 'epic-1' });
   });
+});
+
+test('an arm runs the epic with the epic plan forced on (mode epic) or off (mode story)', () => {
+  const exp = { epic: 'promos', parallel: 2 };
+  assert.deepEqual(armRunArgs(exp, { mode: 'epic', branch: 'exp/x-epic-1' }), ['run', '--epic', 'promos', '--plan', '--base', 'exp/x-epic-1', '--parallel', '2']);
+  assert.deepEqual(armRunArgs(exp, { mode: 'story', branch: 'exp/x-story-1' }), ['run', '--epic', 'promos', '--no-plan', '--base', 'exp/x-story-1', '--parallel', '2']);
 });
 
 test('board and lessons are off in an experiment: board events spawn nothing, lessons write nothing', async () => {

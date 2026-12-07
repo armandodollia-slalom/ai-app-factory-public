@@ -1,7 +1,8 @@
 // Epic delivery (`implement run --epic <EPIC>`, delivery "epic"). An epic is delivered in **units**:
 //   - a feature epic is one unit: the epic branch `epic/<slug>` and one long-lived epic worktree;
-//   - a bug epic (most tickets are bugs, or --grouping ticket) is one unit per PR group the
-//     orchestrator chose: `bugfix/<slug>/<group>` from the base (stacked on the groups it depends on).
+//   - a bug epic (most tickets are bugs) is one unit per PR group the orchestrator chose (or one per ticket with
+//     --prs per-ticket): `bugfix/<slug>/<group>` from the base (stacked on the groups it depends on);
+//   - a feature epic split into PRs (--prs per-ticket or grouped) is one feature unit per group.
 // The flow: EPIC PLAN (orchestrator, read mode: the design note, and for bug epics the PR groups) ->
 // epic foundation (feature epics, optional) -> per unit: each ticket through the usual per-story flow
 // on a story branch from the unit branch, merged into it once its tests verify (serial, Blocked-by
@@ -31,7 +32,7 @@ import { worktreeFor } from './batch.mjs';
 import { boardEvent } from './board-events.mjs';
 import { OUTCOMES_FILE } from './decisions.mjs';
 import { councilRecords, councilReviewSection, withCouncilReview } from '../../pipeline/lib/council.mjs';
-import { EPIC_PLAN_STAGE, featureGroupTitle, deliveryShape, epicDeps, journeyGroup, epicPlanDecision, epicPlanTask, epicPrBody, epicSlug, epicTestKey, groupDeps, groupOutcome, groupsDecision, journeyTicket, nextStories, noteMarkdown, singleGroups, validateNote } from './epic-plan.mjs';
+import { EPIC_PLAN_STAGE, featureGroupTitle, deliveryShape, epicDeps, journeyGroup, epicPlanDecision, epicPlanTask, epicPrBody, epicSlug, epicTestKey, groupDeps, groupOutcome, groupsDecision, journeyTicket, nextStories, noteMarkdown, oneGroup, singleGroups, validateNote } from './epic-plan.mjs';
 import { parityGate, paritySection } from './ci-parity.mjs';
 import { ciFixBudget } from './ci-wait.mjs';
 import { HARNESS_EXCLUDES, commitAll, commitEnv, commitRecords, headSha, mergeInProgress, stackedRef, unmergedFiles } from './gitops.mjs';
@@ -63,6 +64,10 @@ export function saveEpicRun(config, epicKey, patch) {
 }
 const saveStory = (config, epicKey, key, patch) => saveEpicRun(config, epicKey, (cur) => ({ ...cur, stories: { ...cur.stories, [key]: { ...(cur.stories?.[key] ?? {}), ...patch } } }));
 const saveUnit = (config, epicKey, id, patch) => saveEpicRun(config, epicKey, (cur) => ({ ...cur, units: { ...cur.units, [id]: { ...(cur.units?.[id] ?? {}), ...patch } } }));
+
+// How an epic is delivered (deliveryShape): the shape its run saved when it started (a resumed or joined run keeps it,
+// whatever the settings say now), else the tickets' shape under `prs` (implement.epic.prs when null).
+export const epicShape = (config, epicKey, tickets, prs = null) => loadEpicRun(config, epicKey)?.shape ?? deliveryShape(tickets, prs ?? config.implement.epic?.prs);
 
 export const listEpicRuns = (config) => (fs.existsSync(epicsDir(config)) ? fs.readdirSync(epicsDir(config)).filter((f) => f.endsWith('.json') && !f.endsWith('.note.json')).map((f) => readJson(path.join(epicsDir(config), f), null)).filter((s) => s?.epic) : []);
 
@@ -160,7 +165,7 @@ export async function planEpic(env, opts = {}) {
 async function planEpicOnce(env, { attempts = 2 } = {}) {
   const { planConfig, cwd, epic, stories, deps, log, groups } = env;
   const keys = stories.map((s) => s.key);
-  // A feature epic split into PRs (prSplit story or groups): no foundation, feature wording; the cap is its own.
+  // A feature epic split into PRs (prs per-ticket or grouped): no foundation, feature wording; the cap is its own.
   const featureGroups = Boolean(env.shape?.feature);
   const maxPerGroup = planConfig.implement.epic.maxTicketsPerGroup ?? null;
   let errors = null;
@@ -458,14 +463,14 @@ async function cleanDeliveredUnits(config, epicKey, deps) {
 }
 
 // Runs (or continues) an epic. `tickets` are the epic's ticket objects (key, title, type, epic, issue,
-// blockedBy, file), `inputs` their story files. `grouping` is auto, epic or ticket (bug epics). `only`
+// blockedBy, file), `inputs` their story files. `prs` is how many PRs the epic becomes (implement.epic.prs). `only`
 // runs just those tickets in their existing unit (a single ticket joining an in-progress epic): no epic
 // plan, foundation, feature verification, PR check or PR then. Returns { results, epic: summary }.
-export async function runEpic(config, { epic, tickets, inputs, base, parallel = 1, pr = false, force = false, only = null, grouping = null, prSplit = null, script, deps: injected = {}, log: rawLog = defaultLog }) {
+export async function runEpic(config, { epic, tickets, inputs, base, parallel = 1, pr = false, force = false, only = null, prs = null, script, deps: injected = {}, log: rawLog = defaultLog }) {
   const log = (m) => rawLog(`${epic.key}: ${m}`);
   const E = config.implement.epic ?? {};
   const prior = loadEpicRun(config, epic.key);
-  const shape = prior?.shape ?? deliveryShape(tickets, grouping ?? E.grouping, prSplit ?? E.prSplit);
+  const shape = epicShape(config, epic.key, tickets, prs);
   const epicBase = prior?.base ?? base;
   const deps = { ...defaultDeps(config, log), ...injected };
   const stories = tickets.map((t) => ({ key: t.key, title: t.title, type: t.type, number: t.issue?.number ?? null, blockedBy: t.blockedBy ?? [], text: readText(config.abs(t.file)) }));
@@ -501,6 +506,11 @@ export async function runEpic(config, { epic, tickets, inputs, base, parallel = 
   }
 }
 
+// Why the harness, not the orchestrator, fixed an epic's PR groups (the decision log's fallback reason).
+const PER_TICKET = 'prs "per-ticket": one PR per ticket';
+const ONE_PR = 'prs "one": one PR for the epic';
+const epicTitleOf = (epic) => (epic.title ?? epic.key).replace(/^Epic:\s*/i, '');
+
 async function epicFlow(env) {
   const { config, epic, stories, tickets, deps, log, noteFile, noteJson, epicBase, only, shape } = env;
   const feature = shape.kind === 'epic';
@@ -523,8 +533,10 @@ async function epicFlow(env) {
   let note = state.plan?.ok && fs.existsSync(noteJson) ? readJson(noteJson, null) : null;
   if (!note && !only) {
     if (!feature && !shape.planned && !shape.feature) {
-      note = { summary: '', contracts: [], migrations: [], components: [], events: [], foundation: null, stories: stories.map((s) => ({ key: s.key, owns: [], dependsOn: [], notes: null })), buildOrder: [], journeys: [], risks: [], prGroups: singleGroups(stories) };
-      logDecision(config, groupsDecision({ epic, groups: note.prGroups, fallback: 'grouping "ticket": one PR per ticket' }));
+      // A bug epic whose groups the harness fixes (one per ticket, or one for every ticket): no orchestrator call.
+      const prGroups = shape.one ? oneGroup(stories, epicTitleOf(epic)) : singleGroups(stories);
+      note = { summary: '', contracts: [], migrations: [], components: [], events: [], foundation: null, stories: stories.map((s) => ({ key: s.key, owns: [], dependsOn: [], notes: null })), buildOrder: [], journeys: [], risks: [], prGroups };
+      logDecision(config, groupsDecision({ epic, groups: note.prGroups, fallback: shape.one ? ONE_PR : PER_TICKET }));
     } else {
       // A feature epic split one PR per story still gets its design note (shared contracts, journeys); its groups are
       // fixed by the harness, one per story.
@@ -534,7 +546,7 @@ async function epicFlow(env) {
       const planned = await deps.planEpic({ ...env, planConfig, cwd: feature ? epicUnit.worktree : config.root, groups: !feature && !storySplit });
       if (planned.ok && storySplit) {
         planned.note.prGroups = singleGroups(stories);
-        logDecision(config, groupsDecision({ epic, groups: planned.note.prGroups, decisionId: planned.decisionId ?? null, fallback: 'prSplit "story": one PR per story' }));
+        logDecision(config, groupsDecision({ epic, groups: planned.note.prGroups, decisionId: planned.decisionId ?? null, fallback: PER_TICKET }));
       }
       if (!planned.ok) return failAll(planned.outcome, planned.reason, planned.findings);
       note = planned.note;
@@ -558,7 +570,7 @@ async function epicFlow(env) {
         if (!planned.ok) return failAll(planned.outcome, `planning the tickets added since the epic's plan failed: ${planned.reason}`, planned.findings);
         added = planned.note.prGroups?.length ? planned.note.prGroups : singleGroups(fresh);
         note.stories = [...(note.stories ?? []), ...(planned.note.stories ?? []).filter((x) => fresh.some((s) => s.key === x.key))];
-      } else added = singleGroups(fresh);
+      } else added = shape.one ? oneGroup(fresh, epicTitleOf(epic)) : singleGroups(fresh);
       const ids = new Set(note.prGroups.map((g) => g.id));
       for (const g of added) {
         let id = g.id;
@@ -976,7 +988,7 @@ async function deliverUnit(env, unit, units, epicWt) {
     log(`every ticket verified and merged into ${unit.branch}${env.pr ? ' (PRs disabled)' : '; --pr opens the PR'}`);
     return finish('done', { prBody: body });
   }
-  const epicTitle = (epic.title ?? epic.key).replace(/^Epic:\s*/i, '');
+  const epicTitle = epicTitleOf(epic);
   const title = feature ? `Epic: ${epicTitle}` : unit.feature ? featureGroupTitle(epicTitle, unit.group.title, unit.keys) : `Fix ${unit.keys.join(', ')}: ${unit.group.title}`;
   // The unit's PR opens finished, through the same delivery as a standalone ticket's (implement.mjs deliverFinished):
   // every agent stage done, CI proven on the branch head, the PR opened once with its full body, and after the open only
