@@ -1,7 +1,7 @@
 {
   "$comment": "Single source of truth for docs/pipeline-explorer.html and the Mermaid spine (scripts/docs/build-explorer.mjs). It models what the runner's rules say will happen for a configuration; it does not run anything. Settings name their real config path or CLI flag and say where the code keeps their default and allowed values (`checks`, verified by scripts/docs/test/pipeline-flow.test.mjs). Conditions are data: {\"eq\":[ref,value]}, {\"in\":[ref,[values]]}, {\"is\":ref}, {\"not\":c}, {\"all\":[c]}, {\"any\":[c]}, {\"gt\":[ref,n]}; a ref is a setting id or a fact id. A fact is a condition (\"is\"), a lookup (\"select\") or the first value that is set ({\"first\":[refs]}: a stage's council members, else council.members). Every node sits in one of the ordered phases, every exit names the stopAction it asks of the owner, and todo lists what the owner does per moment (scripts/docs/lib/flow-eval.mjs: phaseView, stopsByAction, todoFor). A fact with \"walk\": true starts false and is set by the edges the walk takes ({\"set\":{fact:true}}). A result is what a path achieves, apart from what the settings allow: it holds only when the walk visits one of its \"by\" steps with one of that step's success outcomes (and its \"when\" holds right after that visit), and is listed only when its \"applies\" holds at the end of the walk, so \"the route in full\" never reports a result the path did not reach (flow-eval.mjs routeFacts). An outcome with cyclesLeft or cyclesUsed (a setting id) is offered only before, or once, that many visits of its step. Doc links are relative to docs/.",
   "version": 1,
-  "factoryVersion": "0.2.117",
+  "factoryVersion": "0.2.118",
   "kinds": {
     "agent": {
       "label": "Agent",

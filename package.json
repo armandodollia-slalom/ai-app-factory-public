@@ -1,9 +1,9 @@
 {
   "name": "ai-app-factory",
-  "version": "0.2.117",
+  "version": "0.2.118",
   "description": "An AI development pipeline generator: point it at a codebase in any language and it sets up implementation, review, feature verification and PR-check agents, code intelligence, a scenario-seeded test stack and a retro that improves the factory itself.",
   "type": "module",
-  "license": "ISC",
+  "license": "MIT",
   "engines": {
     "node": ">=20"
   },

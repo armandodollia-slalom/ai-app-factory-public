@@ -3,7 +3,7 @@
   "tools": {
     "repeated-values-python": {
       "description": "a fallback that repeats a configured default, or a literal that repeats a named constant (evidence for the clean-code reviewer; the patterns and file extensions are this pack's repeats.json, the configuration sources project.configSources)",
-      "licence": "ISC",
+      "licence": "MIT",
       "run": ["node", "{packs}/security/analysis/repeated-values.mjs", "python", "{files}"],
       "parse": "lines",
       "scope": "changed-lines",

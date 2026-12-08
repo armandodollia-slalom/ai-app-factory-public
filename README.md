@@ -135,3 +135,8 @@ python3 -m unittest discover architecture-policy/tests    # the policy engine
 ```
 
 [contributing.md](docs/contributing.md) has the layout, the rules and the checks.
+
+## Licence
+
+MIT ([LICENSE](LICENSE)). The tools the factory runs keep their own licences, listed in
+[analysis.md](docs/ai-pipeline/analysis.md#licences-and-paid-client-work).

@@ -132,7 +132,7 @@ Per stack, enabled by file presence (`when`):
 | dotnet | `nuget-audit` | MIT | `dotnet list package --vulnerable --include-transitive --format json`: a report separate from restore's NU1901–NU1904 warnings, so a `NoWarn` of those codes (the eShop sample has one in `Directory.Build.props`) does not silence it. `NuGetAuditSuppress` items still apply and are listed as suppressions. Added to the `dependencies` job |
 | typescript | `eslint-security` | Apache-2.0 | eslint-plugin-security (4.x; 3.x does not run on ESLint 10) from the repository's own `node_modules`, with the factory's ESLint and TypeScript parser; reported as not installed where the repository does not have it |
 | python | `bandit` | Apache-2.0 | declared, parser tested against recorded output; **not exercised end to end** |
-| dotnet, typescript, python | `repeated-values-<pack>` | ISC (the factory's) | the [repeated-values check](#repeated-values): a fallback or literal that repeats a value with one source. Evidence for the clean-code reviewer, never blocking on its own. Pair, story level and PR check |
+| dotnet, typescript, python | `repeated-values-<pack>` | MIT (the factory's) | the [repeated-values check](#repeated-values): a fallback or literal that repeats a value with one source. Evidence for the clean-code reviewer, never blocking on its own. Pair, story level and PR check |
 | go | `gosec` | Apache-2.0 | declared, SARIF; **not exercised end to end** |
 | java | `spotbugs-findsecbugs` | LGPL-2.1 / LGPL-3.0 (run only) | needs a build; off by default; **not exercised end to end** |
 | rust | `cargo-deny` | MIT OR Apache-2.0 | declared, parser tested against recorded output; **not exercised end to end** |
