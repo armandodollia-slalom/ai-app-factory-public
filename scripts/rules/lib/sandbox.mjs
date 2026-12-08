@@ -12,7 +12,6 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { INSTALL_ROOT } from '../../pipeline/lib/config.mjs';
 import { CHILD_ENV, expandHome, isInside, onPath } from '../../pipeline/lib/util.mjs';
-import { credentialNames } from '../../pipeline/lib/redact.mjs';
 
 export class SandboxError extends Error {}
 
@@ -99,16 +98,6 @@ function sandboxed(cmd, args, { writable, network = false, hidden = [], readable
 // of where the tools are and how text is read. A pack or a kernel names its own toolchain's (`sandbox.keep`); nothing
 // else (no token, key or credential of the gate's, whatever its name) reaches the step.
 const KEPT = [...CHILD_ENV, 'LANGUAGE', 'TERM', 'TZ', 'USER', 'LOGNAME', 'SHELL', 'WINDIR'];
-
-// No process may hold a credential in its environment while a step of the gate runs (council round 7): on macOS a step
-// reads the environment any process of the user started with (sysctl KERN_PROCARGS2). A credential is what redaction
-// calls one (redact.mjs isCredential, the one definition, R7-CC-1). `env` without its credentials, and them alone.
-const split = (env, keep) => {
-  const held = new Set(credentialNames(env));
-  return Object.fromEntries(Object.entries(env).filter(([k]) => held.has(k) === keep));
-};
-export const withoutCredentials = (env) => split(env, false);
-export const credentialsOf = (env) => split(env, true);
 
 // The allow-listed variables of the gate's environment for a step with the sandbox `own` (its `keep`).
 export const gateEnv = (own = {}) => {

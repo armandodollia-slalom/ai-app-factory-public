@@ -167,7 +167,7 @@ In a CLI: Claude Code `/mcp` (or `claude mcp get lsp`), Copilot `copilot mcp get
 | CLI | Config | Notes |
 | :- | :- | :- |
 | Claude Code (interactive) | `.mcp.json`, approved by `enabledMcpjsonServers: ["lsp"]` in `.claude/settings.json` | Project approvals apply once the folder is trusted; trust covers all worktrees of the repo. |
-| `claude -p` | same `.mcp.json` | Connects without approval. MCP tools still need permission: list them in `--allowedTools`. |
+| `claude -p` (the pipeline's agents) | `--mcp-config` and `--strict-mcp-config` on the command line, with no other server | Needs no `.mcp.json`. The template's `enabledMcpjsonServers` has no effect. MCP tools still need permission: list them in `--allowedTools`. |
 | GitHub Copilot CLI | reads the same `.mcp.json` (workspace config) | Workspace MCP servers load only in a trusted folder; `-p` in an untrusted worktree needs `--trust-folder`. |
 | Codex | `.codex/config.toml` `[mcp_servers.lsp]` | Project config loads only for trusted projects; otherwise pass the server with `-c` (below). |
 

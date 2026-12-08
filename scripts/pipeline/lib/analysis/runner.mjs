@@ -16,6 +16,7 @@ import { findingLine, matchedSecret } from './secrets.mjs';
 import { acquire } from '../../../implement/lib/semaphore.mjs';
 import { PRECHECK_TOOL, resolveAnalysis } from './config.mjs';
 import { dedupe, expandSecretEnv, severityOf, triageOf } from './commercial.mjs';
+import { repoEnv } from '../isolation.mjs';
 import { classify, identify, stripRulePrefix, toolGitEnv, toolSandbox } from './baseline.mjs';
 import { parserFor, parseLines } from './parsers.mjs';
 import { addedSuppressions } from './suppressions.mjs';
@@ -167,7 +168,9 @@ export async function runTool(config, tool, { cwd, files = [], base = null, merg
   const secrets = expandSecretEnv(Object.fromEntries(Object.entries(tool.env ?? {}).map(([k, v]) => [k, expand(String(v), vars)])));
   if (secrets.missing.length) return done({ status: 'missing', error: `${tool.id}: ${secrets.missing.join(', ')} ${secrets.missing.length > 1 ? 'are' : 'is'} not set (the scanner's credentials; set ${secrets.missing.length > 1 ? 'them' : 'it'} in the environment)` });
   // The repository's hooks never run in a worktree the tool makes for itself; one it leaves behind is removed.
-  const box = toolSandbox({ ...process.env, ...secrets.env });
+  // Built from the isolated base: the harness's credentials are not in it, the tool's own (expanded above, from the real
+  // environment) are on top.
+  const box = toolSandbox(repoEnv(config, secrets.env));
   let r;
   try {
     r = await exec(cmd, args, { cwd, timeoutSec: tool.timeoutSec, signal, env: box.env });
@@ -223,7 +226,7 @@ async function runPrecheck(config, tool, { cwd, files, exec, signal, t0 }) {
     }
     ran = true;
     const argv = expand(template, { files: matching, root: cwd });
-    const r = await exec(argv[0], argv.slice(1), { cwd, timeoutSec: tool.timeoutSec, signal });
+    const r = await exec(argv[0], argv.slice(1), { cwd, timeoutSec: tool.timeoutSec, signal, env: repoEnv(config) });
     if (r.status === 0) continue;
     const output = `${r.stdout ?? ''}${r.stderr ?? ''}`;
     if (r.status === 127) {
@@ -250,7 +253,7 @@ export async function autoFix(config, ids, { cwd, files, exec = runAsync, signal
         const matching = lintable(config, files).filter((f) => f.endsWith(ext) && fs.existsSync(path.join(cwd, f)));
         if (!matching.length || !template?.length) continue;
         const argv = expand(template, { files: matching, root: cwd });
-        await exec(argv[0], argv.slice(1), { cwd, timeoutSec: tool.timeoutSec, signal });
+        await exec(argv[0], argv.slice(1), { cwd, timeoutSec: tool.timeoutSec, signal, env: repoEnv(config) });
         ran.push(`${id}${ext}`);
       }
       continue;
@@ -259,7 +262,7 @@ export async function autoFix(config, ids, { cwd, files, exec = runAsync, signal
     const mine = tool.scope === 'repo' ? files : files.filter((f) => matchesExt(tool, f) && fs.existsSync(path.join(cwd, f)));
     if (tool.scope !== 'repo' && !mine.length) continue;
     const [cmd, args] = argvOf(expand(tool.fix, { files: mine, root: cwd, bin: pinnedBin(config, tool) }));
-    await exec(cmd, args, { cwd, timeoutSec: tool.timeoutSec, signal, env: toolGitEnv({ ...process.env, ...tool.env }) });
+    await exec(cmd, args, { cwd, timeoutSec: tool.timeoutSec, signal, env: toolGitEnv(repoEnv(config, tool.env)) });
     ran.push(id);
   }
   return ran;

@@ -11,41 +11,54 @@
 //                `factory-key-<KEY>` and is found by it
 //   epic links   Cloud: the `parent` field; Data Center: the Epic Link field (`tracker.fields.epicLink`,
 //                a custom field id), else `parent` (sub-tasks)
-//   lanes        statuses (`tracker.lanes`, default the board.columns names); a move is a transition
+//   lanes        statuses (`tracker.lanes`, default the board.columns names); a move is a transition. A lane can be a
+//                label on a status (`{ "label", "status" }`: failed as In Progress plus a label), for a workflow
+//                that has no status of its own for it; the label is added or removed with the move
 //   fields       custom fields (`tracker.fields.severity` = "customfield_10050", ...); select lists take
 //                Low/Medium/High/Severe, the others numbers
 //   metadata     the issue property `factory.ticket` ({ meta, body, descriptionHash }): it survives a
 //                person editing the description; the description itself is the Markdown converted
 //   markers      hidden `<!-- ... -->` markers of comments go to the comment property `factory.markers`
 //   attachments  issue attachments; a pull request link is a remote link
+//   scope        the project may be shared with other teams: every list and search is ANDed with the board's
+//                scope (`tracker.scope`, else the saved filter of `tracker.board.id`), and every write checks
+//                its ticket is inside it first (TrackerError 'scope'). A ticket asked for by its Jira key is
+//                read wherever it is (a story's parent epic on another board).
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { adfToMd, mdToAdf, mdToWiki, wikiToMd } from './markdown.mjs';
 import { basicAuth, bearerAuth, restClient } from './http.mjs';
-import { LANES, LEVELS, NUMBER_FIELDS, SELECT_FIELDS, TrackerError, UnsupportedError, boardItem, expandEnv, fieldNames, joinMarkers, keyFromLabels, keyLabel, laneNames, laneOf, safeKey, splitMarkers, ticket as normalise, typeNames, typeOf } from './shared.mjs';
+import { LANES, LEVELS, NUMBER_FIELDS, SELECT_FIELDS, TrackerError, UnsupportedError, boardItem, expandEnv, fieldNames, joinMarkers, keyFromLabels, keyLabel, laneLabel, laneNames, laneOf, safeKey, splitMarkers, ticket as normalise, typeNames, typeOf } from './shared.mjs';
 import { metaFor } from '../ticket-format.mjs';
+import { sleepSync } from '../../../pipeline/lib/util.mjs';
 
 export const JIRA_TYPES = { epic: 'Epic', story: 'Story', bug: 'Bug', spike: 'Task' };
 export const META_PROPERTY = 'factory.ticket';
 export const MARKER_PROPERTY = 'factory.markers';
 // Jira rejects descriptions over 32,767 characters (wiki); keep a margin.
 export const JIRA_BODY_LIMIT = 32_000;
+const CREATE_SCOPE_ATTEMPTS = 5;
+const CREATE_SCOPE_PAUSE_MS = 2000;
 const sha = (s) => createHash('sha256').update(typeof s === 'string' ? s : JSON.stringify(s)).digest('hex');
 
 // What Jira can do for the harness (providers/contracts.mjs CAPABILITIES.tracker). No archive (a closed ticket stays in
 // its column); the description history is the changelog.
 export const CAPABILITIES = { boardLanes: true, customFields: true, parentChild: true, attachments: true, commentEdit: true, bodyHistory: true, archive: false, labels: true, assignees: true };
 
-export function jiraTracker(config, { send } = {}) {
+export function jiraTracker(config, { send, sleep = sleepSync } = {}) {
   const t = config.tracker ?? {};
   if (!t.url) throw new TrackerError('config', 'tracker.url is not set: the Jira site (https://<site>.atlassian.net) or Data Center base URL');
   if (!t.project) throw new TrackerError('config', 'tracker.project is not set: the Jira project key');
   const base = String(t.url).replace(/\/+$/, '');
   const project = t.project;
   const lanes = () => laneNames(config);
+  const laneLabels = () => LANES.map((l) => laneLabel(config, l)).filter(Boolean);
   const types = () => typeNames(config, JIRA_TYPES);
   const fieldIds = () => fieldNames(config);
+  // A status that belongs to people (`tracker.handsOff`: QA, Ready for Regression): no factory lane, reads as open, never moved.
+  const handsOffNames = () => (t.handsOff ?? []).map((n) => String(n).toLowerCase());
+  const isHandsOff = (status) => status != null && handsOffNames().includes(String(status).toLowerCase());
 
   let deployment = t.deployment ? (/^cloud$/i.test(t.deployment) ? 'cloud' : 'datacenter') : /\.(atlassian\.net|jira\.com|jira-dev\.com)$/i.test(new URL(base).hostname) ? 'cloud' : null;
   let client = null;
@@ -99,7 +112,7 @@ export function jiraTracker(config, { send } = {}) {
       type: meta?.type ?? typeOf(config, JIRA_TYPES, f.issuetype?.name) ?? 'story',
       title: f.summary ?? '',
       body,
-      state: f.status?.statusCategory?.key === 'done' ? 'closed' : 'open',
+      state: f.status?.statusCategory?.key === 'done' && !isHandsOff(f.status?.name) ? 'closed' : 'open',
       stateReason: f.resolution?.name ?? null,
       labels,
       assignees: f.assignee ? [f.assignee.accountId ?? f.assignee.name ?? f.assignee.displayName] : [],
@@ -138,6 +151,67 @@ export function jiraTracker(config, { send } = {}) {
     return out;
   }
 
+  // ---------------------------------------------------------------- board scope
+  // The JQL of the team's tickets: `tracker.scope` in parentheses (an OR in it must not widen the clauses it is
+  // ANDed with; a trailing ORDER BY, as a board's filter has, is dropped), else the board's saved filter (read once), else none.
+  const boardId = t.board?.id ?? null;
+  let scope;
+  function scopeClause() {
+    if (scope !== undefined) return scope;
+    if (t.scope) scope = `(${String(t.scope).replace(/\s+ORDER\s+BY\s[\s\S]*$/i, '')})`;
+    else if (boardId != null) {
+      let id;
+      try {
+        id = http().json('GET', `/rest/agile/1.0/board/${enc(boardId)}/configuration`)?.filter?.id;
+      } catch (error) {
+        throw new TrackerError('config', `tracker.board.id ${boardId}: ${String(error.message).split('\n')[0]}; set tracker.scope or fix the id`);
+      }
+      if (id == null) throw new TrackerError('config', `Jira board ${boardId} (tracker.board.id) has no saved filter; give the board one or set tracker.scope to the JQL of the team's tickets`);
+      scope = `filter = ${id}`;
+    } else scope = null;
+    return scope;
+  }
+
+  // Whether the factory may change a ticket, per key for the adapter's life. A ticket a scoped search returned is
+  // in scope; `create` forgets what it knew of the key it was given (a key asked for before it existed).
+  const scopeOf = new Map();
+  function inScope(key, { fresh = false } = {}) {
+    const clause = scopeClause();
+    if (!clause) return true;
+    const k = String(key).toUpperCase();
+    if (fresh || !scopeOf.has(k)) scopeOf.set(k, search(`${clause} AND key = ${quote(k)}`, { fields: ['summary'], max: 1 }).length > 0);
+    return scopeOf.get(k);
+  }
+  const KEEP_OUT = 'the factory reads it but never changes it';
+  const scopeRefusal = (key) => (inScope(key) ? null : `not on ${boardId != null ? `board ${boardId}` : 'the board'} (tracker.board.id / tracker.scope)`);
+  function assertInScope(key) {
+    const refusal = scopeRefusal(key);
+    if (refusal) throw new TrackerError('scope', `${key} is ${refusal}: ${KEEP_OUT}`);
+    return key;
+  }
+
+  // Why the factory may not change a ticket, or null: it is off the board, or its current status is a hands-off one
+  // (asked fresh each time, a person moves tickets at any moment). Without `tracker.handsOff` it costs no request.
+  function writeRefusal(key) {
+    const refusal = scopeRefusal(key);
+    if (refusal || !handsOffNames().length) return refusal;
+    const current = call('GET', `/issue/${enc(key)}?fields=status`)?.fields?.status?.name;
+    return isHandsOff(current) ? `in ${current}, a hands-off status (tracker.handsOff)` : null;
+  }
+  function assertWritable(key) {
+    const refusal = writeRefusal(key);
+    if (refusal) throw new TrackerError('scope', `${key} is ${refusal}: ${KEEP_OUT}`);
+    return key;
+  }
+
+  // A search of the team's tickets: the scope ANDed in front of `clauses`.
+  function searchScoped(clauses, { order = null, ...opts } = {}) {
+    const clause = scopeClause();
+    const issues = search(`${[clause, ...clauses].filter(Boolean).join(' AND ')}${order ? ` ORDER BY ${order}` : ''}`, opts);
+    if (clause) for (const i of issues) scopeOf.set(i.key, true);
+    return issues;
+  }
+
   function property(key, name = META_PROPERTY) {
     try {
       return call('GET', `/issue/${enc(key)}/properties/${enc(name)}`)?.value ?? null;
@@ -150,7 +224,7 @@ export function jiraTracker(config, { send } = {}) {
   function find(keyOrId) {
     const k = String(keyOrId);
     if (nativeKey.test(k)) return k.toUpperCase();
-    const hit = search(`project = ${quote(project)} AND labels = ${quote(keyLabel(k))}`, { fields: ['summary'], max: 1 })[0];
+    const hit = searchScoped([`project = ${quote(project)}`, `labels = ${quote(keyLabel(k))}`], { fields: ['summary'], max: 1 })[0];
     return hit?.key ?? null;
   }
 
@@ -167,23 +241,29 @@ export function jiraTracker(config, { send } = {}) {
     return fromIssue(issue, { property: property(key) });
   }
 
+  // The JQL for open/closed: a hands-off status reads as open even in the Done category.
+  function stateClauses(state) {
+    const handsOff = (t.handsOff ?? []).map(quote).join(', ');
+    if (state === 'open') return [handsOff ? `(statusCategory != Done OR status in (${handsOff}))` : 'statusCategory != Done'];
+    if (state === 'closed') return ['statusCategory = Done', ...(handsOff ? [`status not in (${handsOff})`] : [])];
+    return [];
+  }
+
   function list({ type = null, state = 'all', parent = null, label = null, updatedSince = null } = {}) {
     const clauses = [`project = ${quote(project)}`];
     if (type) clauses.push(`issuetype = ${quote(types()[type] ?? type)}`);
-    if (state === 'open') clauses.push('statusCategory != Done');
-    if (state === 'closed') clauses.push('statusCategory = Done');
+    clauses.push(...stateClauses(state));
     if (parent) clauses.push(epicLinkField() ? `${quote('Epic Link')} = ${quote(parent)}` : `parent = ${quote(parent)}`);
     if (label) clauses.push(`labels = ${quote(label)}`);
     if (updatedSince) clauses.push(`updated >= ${quote(new Date(updatedSince).toISOString().slice(0, 16).replace('T', ' '))}`);
-    return search(`${clauses.join(' AND ')} ORDER BY key ASC`, { fields: FIELDS().filter((f) => f !== 'description') }).map((i) => fromIssue(i));
+    return searchScoped(clauses, { order: 'key ASC', fields: FIELDS().filter((f) => f !== 'description') }).map((i) => fromIssue(i));
   }
 
   // Tickets whose summary holds `text` (JQL `~` is a word match; the caller compares titles exactly).
   function searchTickets({ text, state = 'open' } = {}) {
     const clauses = [`project = ${quote(project)}`, `summary ~ ${quote(String(text).replace(/[+\-&|!(){}[\]^~*?:\\/]/g, ' '))}`];
-    if (state === 'open') clauses.push('statusCategory != Done');
-    if (state === 'closed') clauses.push('statusCategory = Done');
-    return search(`${clauses.join(' AND ')} ORDER BY key ASC`, { fields: FIELDS().filter((f) => f !== 'description'), max: 200 }).map((i) => fromIssue(i));
+    clauses.push(...stateClauses(state));
+    return searchScoped(clauses, { order: 'key ASC', fields: FIELDS().filter((f) => f !== 'description'), max: 200 }).map((i) => fromIssue(i));
   }
 
   const parentFields = (parent) => (parent ? (epicLinkField() ? { [epicLinkField()]: parent } : { parent: { key: parent } }) : {});
@@ -206,20 +286,59 @@ export function jiraTracker(config, { send } = {}) {
     call('PUT', `/issue/${enc(key)}/properties/${enc(META_PROPERTY)}`, value);
   }
 
+  // The parent is not checked: the new ticket's own field names it, the parent itself does not change. A blocker
+  // link is written on both tickets, so a blocker that is off the board or in a hands-off status gets no link and
+  // no write: the ticket is created without it and the create returns `skippedBlockers` ({ id, reason }). The new ticket
+  // carries `tracker.createFields` (the fields the board's filter selects on; the factory's own fields and the
+  // issue's core fields win over them) and must show up in the board's scope: Jira's search index lags a new
+  // ticket, so it is asked again (fresh, not from the cache) up to 5 times, 2 s apart. One that never does is
+  // closed with a comment (the adapter cleaning up its own ticket, so no scope check) and the create fails.
+  function confirmInScope(key) {
+    let checkError = null;
+    for (let attempt = 1; attempt <= CREATE_SCOPE_ATTEMPTS; attempt++) {
+      try {
+        if (inScope(key, { fresh: true })) return;
+        checkError = null;
+      } catch (error) {
+        checkError = String(error.message).split('\n')[0];
+      }
+      if (attempt < CREATE_SCOPE_ATTEMPTS) sleep(CREATE_SCOPE_PAUSE_MS);
+    }
+    // Each cleanup step is tried on its own (the comment first, so it lands even when the close fails); the scope
+    // error is thrown whatever happens to them.
+    const attempt = (step) => {
+      try {
+        step();
+        return null;
+      } catch (error) {
+        return String(error.message).split('\n')[0];
+      }
+    };
+    attempt(() => writeComment(key, null, `Created by the factory outside board ${boardId ?? '(tracker.scope)'}, closed. Set tracker.createFields to the field the board's filter uses.`));
+    const notClosed = attempt(() => moveTo(key, 'done'));
+    throw new TrackerError('scope', `${key} was created outside ${boardId != null ? `board ${boardId}` : 'the board'} and ${notClosed ? 'could not be closed' : 'closed'}: set tracker.createFields to the field the board's filter selects on${notClosed ? ` (and could not be closed: ${notClosed})` : ''}${checkError ? ` (scope check failed: ${checkError})` : ''}`);
+  }
+
   function create({ type = 'story', key = null, title, body = '', parent = null, labels = [], blockedBy = [], fields = null, meta = null }) {
+    const blockers = [];
+    const skippedBlockers = [];
+    for (const b of blockedBy ?? []) {
+      const blocker = find(b);
+      const refusal = blocker ? writeRefusal(blocker) : 'not found on the board';
+      if (refusal) skippedBlockers.push({ id: blocker ?? String(b), reason: refusal });
+      else blockers.push(blocker);
+    }
     const description = toBody(body);
     const allLabels = [...new Set([...labels, ...(key && !nativeKey.test(key) ? [keyLabel(key)] : [])])].map((l) => l.replace(/\s+/g, '-'));
-    const created = call('POST', '/issue', { fields: { project: { key: project }, summary: title, issuetype: { name: types()[type] ?? type }, description, labels: allLabels, ...parentFields(parent), ...fieldValues(fields) } });
+    const created = call('POST', '/issue', { fields: { ...t.createFields, project: { key: project }, summary: title, issuetype: { name: types()[type] ?? type }, description, labels: allLabels, ...parentFields(parent), ...fieldValues(fields) } });
+    confirmInScope(created.key);
     if (meta || body) writeMeta(created.key, meta, body, description);
-    for (const blocker of blockedBy ?? []) {
-      const b = find(blocker);
-      if (b) call('POST', '/issueLink', { type: { name: 'Blocks' }, outwardIssue: { key: b }, inwardIssue: { key: created.key } });
-    }
-    return normalise({ id: created.key, key: key ?? created.key, type, title, body, labels: allLabels, parent, url: `${base}/browse/${created.key}`, meta });
+    for (const b of blockers) call('POST', '/issueLink', { type: { name: 'Blocks' }, outwardIssue: { key: b }, inwardIssue: { key: created.key } });
+    return { ...normalise({ id: created.key, key: key ?? created.key, type, title, body, labels: allLabels, parent, url: `${base}/browse/${created.key}`, meta }), ...(skippedBlockers.length ? { skippedBlockers } : {}) };
   }
 
   function update(id, { title, body, labels, state, fields, assignees, meta } = {}) {
-    const key = find(id) ?? id;
+    const key = assertWritable(find(id) ?? id);
     const set = {};
     const ops = {};
     if (title != null) set.summary = title;
@@ -249,7 +368,7 @@ export function jiraTracker(config, { send } = {}) {
   }
 
   function setParent(child, parent) {
-    const c = get(child);
+    const c = get(assertWritable(find(child) ?? child));
     const p = find(parent) ?? parent;
     if (c?.parent === p) return false;
     call('PUT', `/issue/${enc(c?.id ?? child)}`, { fields: parentFields(p) });
@@ -283,7 +402,7 @@ export function jiraTracker(config, { send } = {}) {
   }
 
   function comment(id, body, { marker = null } = {}) {
-    const key = find(id) ?? id;
+    const key = assertWritable(find(id) ?? id);
     if (marker) {
       const existing = comments(key).find((c) => (marker instanceof RegExp ? marker.test(c.body) : c.body.includes(marker)));
       if (existing) {
@@ -295,11 +414,11 @@ export function jiraTracker(config, { send } = {}) {
     return { id: cid, url: `${base}/browse/${key}?focusedCommentId=${cid}`, created: true };
   }
 
-  const editComment = (id, commentId, body) => writeComment(find(id) ?? id, commentId, body);
+  const editComment = (id, commentId, body) => writeComment(assertWritable(find(id) ?? id), commentId, body);
 
   // Attachments: multipart upload (X-Atlassian-Token: no-check).
   function attach(id, { name, data, file }) {
-    const key = find(id) ?? id;
+    const key = assertWritable(find(id) ?? id);
     const bytes = data ?? fs.readFileSync(file);
     const filename = name ?? path.basename(file);
     const boundary = `----factory${Date.now().toString(16)}${Math.random().toString(16).slice(2)}`;
@@ -327,7 +446,7 @@ export function jiraTracker(config, { send } = {}) {
   // A pull request on any code host, as a remote link (idempotent through its globalId).
   function link(id, { pr, url, title }) {
     const href = url ?? pr;
-    const key = find(id) ?? id;
+    const key = assertWritable(find(id) ?? id);
     call('POST', `/issue/${enc(key)}/remotelink`, { globalId: `factory-pr=${href}`, object: { url: href, title: title ?? href, icon: { title: 'Pull request' } } });
     return { url: href };
   }
@@ -337,26 +456,47 @@ export function jiraTracker(config, { send } = {}) {
     return call('GET', `/issue/${enc(key)}/transitions`)?.transitions ?? [];
   }
 
-  function move(id, lane) {
-    const key = find(id) ?? id;
+  const move = (id, lane) => moveTo(assertInScope(find(id) ?? id), lane);
+  const editLabels = (key, op, labels) => call('PUT', `/issue/${enc(key)}`, { update: { labels: labels.map((l) => ({ [op]: l })) } });
+
+  // Transitions when the status differs. A labelled lane adds its label when missing, before the transition (the
+  // ticket never reads as the status's own lane in between); any other lane removes every lane label present, after
+  // it (never as the old status's own lane), except a lane on a labelled lane's own status, which removes them first. Returns whether anything changed.
+  function moveTo(key, lane) {
     const target = lanes()[lane];
     if (!target) throw new TrackerError('config', `no status configured for the lane "${lane}" (tracker.lanes.${lane})`);
-    const current = call('GET', `/issue/${enc(key)}?fields=status`)?.fields?.status?.name;
-    if (String(current).toLowerCase() === String(target).toLowerCase()) return false;
-    const tr = transitions(key).find((x) => String(x.to?.name ?? x.name).toLowerCase() === String(target).toLowerCase());
-    if (!tr) throw new TrackerError('config', `Jira has no transition from "${current}" to "${target}" for ${key}; add one to the workflow (every status the factory uses should allow "Any status" transitions) or change tracker.lanes.${lane}`);
-    call('POST', `/issue/${enc(key)}/transitions`, { transition: { id: tr.id } });
-    return true;
+    const fields = call('GET', `/issue/${enc(key)}?fields=status,labels`)?.fields ?? {};
+    const current = fields.status?.name;
+    if (isHandsOff(current)) throw new TrackerError('scope', `${key} is in ${current}, a hands-off status (tracker.handsOff): the factory reads it but never changes it`);
+    const label = laneLabel(config, lane);
+    const present = fields.labels ?? [];
+    const add = label && !present.includes(label) ? [label] : [];
+    const remove = label ? [] : laneLabels().filter((l) => present.includes(l));
+    // A move onto the status of a labelled lane (Ready to In Progress with a stale failed label) drops the label first,
+    // or the ticket reads as failed in between and stays failed when the removal fails.
+    const removeFirst = remove.length > 0 && LANES.some((l) => laneLabel(config, l) && String(lanes()[l]).toLowerCase() === String(target).toLowerCase());
+    if (add.length) editLabels(key, 'add', add);
+    if (removeFirst) editLabels(key, 'remove', remove);
+    const transition = String(current).toLowerCase() !== String(target).toLowerCase();
+    if (transition) {
+      const tr = transitions(key).find((x) => String(x.to?.name ?? x.name).toLowerCase() === String(target).toLowerCase());
+      if (!tr) throw new TrackerError('config', `Jira has no transition from "${current}" to "${target}" for ${key}; add one to the workflow (every status the factory uses should allow "Any status" transitions) or change tracker.lanes.${lane}`);
+      call('POST', `/issue/${enc(key)}/transitions`, { transition: { id: tr.id } });
+    }
+    if (remove.length && !removeFirst) editLabels(key, 'remove', remove);
+    return transition || add.length > 0 || remove.length > 0;
   }
 
+  // `lane`: the tickets in its status, those whose labels make them another lane left out (In Progress without failed).
   function items({ lane = null } = {}) {
     const clauses = [`project = ${quote(project)}`];
     if (lane) clauses.push(`status = ${quote(lanes()[lane])}`);
-    return search(clauses.join(' AND '), { fields: FIELDS().filter((f) => f !== 'description') }).map((issue) => {
+    const all = searchScoped(clauses, { fields: FIELDS().filter((f) => f !== 'description') }).map((issue) => {
       const tk = fromIssue(issue);
       const status = issue.fields?.status?.name ?? null;
-      return boardItem(config, tk, { itemId: issue.key, lane: laneOf(config, status), status, repo: project, fields: readFields(issue.fields) });
+      return boardItem(config, tk, { itemId: issue.key, lane: isHandsOff(status) ? null : laneOf(config, status, tk.labels), handsOff: isHandsOff(status), status, repo: project, fields: readFields(issue.fields) });
     });
+    return lane ? all.filter((i) => i.lane === lane) : all;
   }
 
   function projectStatuses() {
@@ -386,7 +526,13 @@ export function jiraTracker(config, { send } = {}) {
       const name = lanes()[lane];
       if (!statuses.has(String(name).toLowerCase())) todo(`add the status "${name}" (lane ${lane}) to the workflow of ${project} with a transition from any status, or set tracker.lanes.${lane} to an existing status`);
     }
-    say(`lanes checked: ${LANES.map((l) => `${l} -> ${lanes()[l]}`).join(', ')}`);
+    for (const name of t.handsOff ?? []) {
+      if (!statuses.has(String(name).toLowerCase())) todo(`tracker.handsOff names the status "${name}", which ${project} has none of (every list would fail on it): fix the name or remove it`);
+    }
+    for (const lane of LANES) {
+      if (isHandsOff(lanes()[lane])) todo(`the status "${lanes()[lane]}" (lane ${lane}) is also in tracker.handsOff: a hands-off status has no lane and is never moved, so remove it from one of them`);
+    }
+    say(`lanes checked: ${LANES.map((l) => `${l} -> ${lanes()[l]}${laneLabel(config, l) ? ` + label ${laneLabel(config, l)}` : ''}`).join(', ')}`);
     const all = call('GET', '/field') ?? [];
     const ids = fieldIds();
     for (const k of [...SELECT_FIELDS, ...NUMBER_FIELDS]) {
@@ -421,7 +567,7 @@ export function jiraTracker(config, { send } = {}) {
     setupSteps: () => [
       'Credentials: Jira Cloud uses an account e-mail and an API token (id.atlassian.com > Security > API tokens): set `tracker.auth.user` to `${JIRA_EMAIL}` and `tracker.auth.token` to `${JIRA_API_TOKEN}`. Jira Data Center uses a personal access token only (`tracker.auth.token`, Bearer). The account needs Browse projects, Create issues, Edit issues, Transition issues, Add comments and Create attachments on the project.',
       'Set `tracker.url` (the site, https://<name>.atlassian.net, or the Data Center base URL), `tracker.project` (the project key) and `tracker.board.id` (the board the team uses; `factory board guide` cannot list boards without credentials).',
-      'Lanes: map each pipeline lane to an existing workflow status in `tracker.lanes`. A missing status is added to the workflow by a Jira administrator; setup never edits a workflow.',
+      'Lanes: map each pipeline lane to an existing workflow status in `tracker.lanes`, or a lane the workflow has no status for (Failed) to a status plus a label, `{ "label", "status" }`. A missing status is added to the workflow by a Jira administrator; setup never edits a workflow.',
       'Types: `tracker.types` to the project\'s issue types (Epic, Story, Bug, Task). Fields: `tracker.fields` to custom field ids (customfield_10050) for severity, impact, complexity, fixRisk, confidence and reopens; a Jira administrator creates missing ones (setup lists them).',
       '`factory adapter check tracker` reads every operation; `factory board setup --dry-run` lists what is missing.',
     ],
@@ -455,15 +601,24 @@ export function jiraTracker(config, { send } = {}) {
     },
     board: {
       lanes: () => LANES.map((lane) => ({ lane, name: lanes()[lane], id: lanes()[lane] })),
-      lane: (id) => laneOf(config, call('GET', `/issue/${enc(find(id) ?? id)}?fields=status`)?.fields?.status?.name),
-      item: (issue) => ({ id: issue.number ?? issue.id, column: laneOf(config, call('GET', `/issue/${enc(issue.number ?? issue.id)}?fields=status`)?.fields?.status?.name) }),
+      lane(id) {
+        const fields = call('GET', `/issue/${enc(find(id) ?? id)}?fields=status,labels`)?.fields;
+        return laneOf(config, fields?.status?.name, fields?.labels);
+      },
+      item(issue) {
+        const id = issue.number ?? issue.id;
+        const fields = call('GET', `/issue/${enc(id)}?fields=status,labels`)?.fields;
+        const status = fields?.status?.name ?? null;
+        const handsOff = isHandsOff(status);
+        return { id, column: handsOff ? null : laneOf(config, status, fields?.labels), status, handsOff, inScope: inScope(id) };
+      },
       move,
       moveItem: (itemId, lane) => move(itemId, lane),
       items,
       fields: {
         get: (id) => readFields(call('GET', `/issue/${enc(find(id) ?? id)}?fields=${enc(FIELDS().join(','))}`)?.fields),
         set(issue, values) {
-          const key = typeof issue === 'object' ? (issue.number ?? issue.id) : issue;
+          const key = assertWritable(typeof issue === 'object' ? (issue.number ?? issue.id) : issue);
           const f = fieldValues(values);
           if (Object.keys(f).length) call('PUT', `/issue/${enc(key)}`, { fields: f });
           return Object.keys(f);
@@ -479,7 +634,7 @@ export function jiraTracker(config, { send } = {}) {
         if (!epic || epic.type !== 'epic') return [];
         const want = epic.assignees[0] ?? null;
         const changed = [];
-        for (const c of children(epic.id).filter((x) => x.state === 'open')) {
+        for (const c of children(epic.id).filter((x) => x.state === 'open' && !isHandsOff(x.raw?.fields?.status?.name))) {
           if ((c.assignees[0] ?? null) === want) continue;
           update(c.id, { assignees: want ? [want] : { remove: c.assignees } });
           changed.push({ number: c.id, add: want ? [want] : [], remove: c.assignees });

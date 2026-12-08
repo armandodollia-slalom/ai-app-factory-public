@@ -426,6 +426,10 @@ function requireActive(config) {
 }
 
 const lane = (config, c) => config.board.columns[c] ?? c ?? '(no column)';
+// A ticket outside the team's board (Jira's board scope): read, never claimed, moved or commented on.
+const outOfScope = (key) => `${key}: not on the team's board; the factory leaves it alone.`;
+// A ticket in a status that belongs to people (Jira `tracker.handsOff`): never claimed, moved or commented on.
+const handsOff = (key) => `${key}: in a hands-off status (a person's); the factory leaves it where it is.`;
 
 function describe(config, key, type, r) {
   switch (r.status) {
@@ -440,6 +444,10 @@ function describe(config, key, type, r) {
       return `${key}: ${type} ignored: ${r.owner} holds the card in ${lane(config, r.from)}${type === 'claim' ? ' (--takeover to take it over)' : ''}.`;
     case 'no-issue':
       return `${key} has no issue on the board (run board setup).`;
+    case 'out-of-scope':
+      return outOfScope(key);
+    case 'hands-off':
+      return handsOff(key);
     default:
       return `${key}: ${type}: ${r.status}`;
   }
@@ -448,6 +456,8 @@ function describe(config, key, type, r) {
 function describeClaim(config, o) {
   if (o.status === 'inactive') return `${o.key}: board inactive; not claimed.`;
   if (o.status === 'error') return `${o.key}: board unavailable (${o.reason}); not claimed.`;
+  if (o.status === 'out-of-scope') return outOfScope(o.key);
+  if (o.status === 'hands-off') return handsOff(o.key);
   if (o.status === 'refused' || o.status === 'not-allowed') return `${o.key}: not claimed: ${o.owner ? `${o.owner} holds it in ${lane(config, o.from)}` : `the card is in ${lane(config, o.from)}`} (--force to take it over).`;
   return `${o.key}: claimed (${o.status}).`;
 }
@@ -489,7 +499,7 @@ async function hook(config, [event, key]) {
       if (!story) return 0;
       updateState(config, story.key, (s) => (s.board = { applied: [], at: nowIso() }));
       const r = claim(config, story.key, { force: false, how: 'pipeline start' });
-      if (['applied', 'refused', 'not-allowed'].includes(r.status)) console.log(`Board: ${describe(config, story.key, 'claim', r)}${r.status === 'refused' ? ` Take it over with \`node scripts/board/board.mjs claim ${story.key} --force\`.` : ''}`);
+      if (['applied', 'refused', 'not-allowed', 'out-of-scope', 'hands-off'].includes(r.status)) console.log(`Board: ${describe(config, story.key, 'claim', r)}${r.status === 'refused' ? ` Take it over with \`node scripts/board/board.mjs claim ${story.key} --force\`.` : ''}`);
       return 0;
     }
     if (event === 'stop') {

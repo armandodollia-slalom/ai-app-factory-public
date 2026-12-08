@@ -1,6 +1,7 @@
 import { fileURLToPath } from 'node:url';
 // How agent CLIs are invoked: modes, subagents and each run's CLI (its pool entry's; pool.mjs resolves which).
 import assert from 'node:assert/strict';
+import path from 'node:path';
 import { test } from 'node:test';
 import { cliInvocation } from '../lib/agents.mjs';
 
@@ -116,4 +117,22 @@ test('a headless Claude Code agent writes 5-minute prompt caches and sees the MC
   assert.deepEqual(inv.env, { CLAUDE_CODE_PROMPT_CACHE_TTL: '5m', ENABLE_TOOL_SEARCH: 'false' });
   const custom = cliInvocation({ ...config, agent: { cli: 'claude', claude: { promptCacheTtlSec: 3600, toolSearch: true } } }, { prompt: 'x', mode: 'read' });
   assert.deepEqual(custom.env, { CLAUDE_CODE_PROMPT_CACHE_TTL: '1h', ENABLE_TOOL_SEARCH: 'true' });
+});
+
+test('a Claude agent gets the guard and the lsp hook inline, with absolute paths', () => {
+  const args = cliInvocation(config(), { prompt: 'p', mode: 'implement', model: null }).args;
+  const settings = JSON.parse(flag(args, '--settings'));
+  assert.match(settings.hooks.PreToolUse[0].hooks[0].command, /bin[\\/]factory\.mjs"? hook pre-tool$/);
+  assert.match(settings.hooks.PostToolUse[0].hooks[0].command, /lsp hook$/);
+  assert.equal(settings.hooks.PostToolUse[0].matcher, 'Edit|Write|MultiEdit');
+  assert.ok(path.isAbsolute(settings.hooks.PreToolUse[0].hooks[0].command.split(' ')[0].replace(/"/g, '')));
+});
+
+test('a Claude agent loads only the factory MCP servers', () => {
+  const args = cliInvocation(config(), { prompt: 'p', mode: 'read', model: null }).args;
+  assert.ok(args.includes('--strict-mcp-config'));
+  assert.deepEqual(Object.keys(JSON.parse(flag(args, '--mcp-config')).mcpServers), ['lsp']);
+  const withRoom = cliInvocation(config(), { prompt: 'p', mode: 'read', model: null, intercom: { url: 'http://x', token: 't' } }).args;
+  assert.deepEqual(Object.keys(JSON.parse(flag(withRoom, '--mcp-config')).mcpServers).sort(), ['council_intercom', 'lsp']);
+  assert.equal(withRoom.filter((a) => a === '--mcp-config').length, 1);
 });

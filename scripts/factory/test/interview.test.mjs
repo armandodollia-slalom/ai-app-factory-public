@@ -99,6 +99,17 @@ test('a re-run edits the existing config: unrelated settings stay, defaults are 
   assert.equal(QUESTIONS.length, new Set(QUESTIONS.map((x) => x.id)).size, 'question ids are unique');
 });
 
+test('a re-run keeps a Jira lane set as a label on a status and does not ask for it', async () => {
+  const failed = { label: 'factory-failed', status: 'In Progress' };
+  const existing = { tracker: { type: 'jira', url: 'https://acme.atlassian.net', project: 'SHOP', lanes: { failed } } };
+  const p = person();
+  const r = await interview({ config: existing, ask: p.ask });
+  assert.ok(!p.seen.some((s) => s.id === 'tracker.lanes.failed'));
+  assert.ok(p.seen.some((s) => s.id === 'tracker.lanes.inProgress'));
+  assert.deepEqual(r.config.tracker.lanes.failed, failed);
+  assert.deepEqual((await interview({ config: existing })).config.tracker.lanes.failed, failed, 'headless too');
+});
+
 test('factory init --answers --dry-run prints what it would write and writes nothing; without it the config is written and edited on a re-run', () => {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'interview-')));
   spawnSync('git', ['init', '-q', '-b', 'main'], { cwd: root });

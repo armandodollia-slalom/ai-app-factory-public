@@ -28,7 +28,7 @@ import { gitlabTracker } from './gitlab.mjs';
 import { linearTracker } from './linear.mjs';
 import { createCustomAdapter } from '../../../pipeline/lib/providers/custom.mjs';
 import { TRACKER_TYPES, trackerTypeFor } from '../../../pipeline/lib/products.mjs';
-import { TrackerError } from './shared.mjs';
+import { TrackerError, isLabelledLane } from './shared.mjs';
 import { omittedNote, postOmittedSync, sendWithReduction } from '../../../pipeline/lib/hosts/refusal.mjs';
 
 export { TRACKER_TYPES };
@@ -52,6 +52,7 @@ export function trackerFor(config, opts = {}) {
   if (!byRunner) cache.set(config, (byRunner = new Map()));
   if (byRunner.has(runner)) return byRunner.get(runner);
   const type = trackerType(config);
+  checkLabelledLanes(config, type);
   const tracker = type === 'jira' ? jiraTracker(config, opts) : type === 'azure-boards' ? azureBoardsTracker(config, opts) : type === 'gitlab' ? gitlabTracker(config, opts) : type === 'linear' ? linearTracker(config, opts) : type === 'custom' ? createCustomAdapter('tracker', { root: config.root, ...(config.tracker ?? {}) }, opts) : githubTracker(config, { gh: githubRunner(opts) });
   withRefusalFallback(tracker);
   // Ticket text, comments and evidence pass the secret gate (redact.mjs): every adapter, built in or custom.
@@ -60,6 +61,18 @@ export function trackerFor(config, opts = {}) {
   if (!('sync' in tracker)) Object.defineProperty(tracker, 'sync', { value: tracker, enumerable: false });
   byRunner.set(runner, tracker);
   return tracker;
+}
+
+// A lane given as `{ label, status }` (shared.mjs laneOf) is Jira's only: the status it sits on and a label Jira can
+// hold (no spaces). Anything else is a TrackerError('config') naming the lane.
+function checkLabelledLanes(config, type) {
+  for (const [lane, spec] of Object.entries(config.tracker?.lanes ?? {})) {
+    if (!isLabelledLane(spec)) continue;
+    const at = `tracker.lanes.${lane}`;
+    if (type !== 'jira') throw new TrackerError('config', `${at} is a label on a status ({ "label", "status" }), which is Jira-only; set it to a ${type} status or column name`);
+    if (typeof spec.status !== 'string' || !spec.status.trim()) throw new TrackerError('config', `${at} needs "status": the Jira status its label sits on`);
+    if (typeof spec.label !== 'string' || !spec.label || /\s/.test(spec.label)) throw new TrackerError('config', `${at} needs "label": a Jira label, without spaces`);
+  }
 }
 
 // Ticket and comment creation through every tracker adapter: a tracker that refuses the TEXT (a content filter,

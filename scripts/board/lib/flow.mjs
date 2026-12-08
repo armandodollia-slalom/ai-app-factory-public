@@ -120,7 +120,8 @@ export const postComment = (config, number, body) => trackerFor(config).tickets.
 // or Done (run the story again); `takeover` lets it take a card another machine holds. to the story's card. `body` is the comment posted with
 // the transition (the hidden marker is appended); null posts none. Returns { status, ... } where status
 // is one of applied, stale, refused (claimed by another machine), not-owner (another machine claimed it
-// since), not-allowed (the table forbids it from the current lane), no-issue.
+// since), not-allowed (the table forbids it from the current lane), no-issue, out-of-scope (the ticket is not on
+// the team's board: nothing is moved or posted), hands-off (the ticket sits in a status that belongs to people: likewise).
 export function applyEvent(config, key, event, { log = () => {} } = {}) {
   if (!TRANSITIONS[event.type]) throw new Error(`unknown board event "${event.type}"; use one of ${EVENTS.join(', ')}`);
   const issue = findIssue(config, key);
@@ -134,6 +135,8 @@ export function applyEvent(config, key, event, { log = () => {} } = {}) {
 
   const me = owner(config);
   const item = issueItem(config, issue);
+  if (item.inScope === false) return { status: 'out-of-scope', issue };
+  if (item.handsOff) return { status: 'hands-off', issue };
   const from = item.column;
   const holder = ACTIVE.has(from) && remote.owner && remote.owner !== me ? remote.owner : null;
   if (event.type === 'claim' && holder && !event.takeover) return { status: 'refused', owner: holder, from, seq, issue };
@@ -213,4 +216,4 @@ export function eventsForState(state) {
 }
 
 // Statuses after which an event is settled and the stop hook does not report it again.
-export const SETTLED = new Set(['applied', 'stale', 'not-allowed', 'not-owner', 'refused', 'no-issue']);
+export const SETTLED = new Set(['applied', 'stale', 'not-allowed', 'not-owner', 'refused', 'no-issue', 'out-of-scope', 'hands-off']);

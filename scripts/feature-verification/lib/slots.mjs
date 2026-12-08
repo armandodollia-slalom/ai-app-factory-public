@@ -10,6 +10,7 @@ import { INSTALL_ROOT } from '../../pipeline/lib/config.mjs';
 import { appendJsonl, log, nowIso, run, runAsync } from '../../pipeline/lib/util.mjs';
 import { RUN_CONDITIONS_FILE, metricsFile } from '../../pipeline/lib/state.mjs';
 import { loadConfig, slotPorts } from '../../stack/lib/ports.mjs';
+import { stackChildEnv } from '../../teststack/lib/env.mjs';
 import { setting } from '../../pipeline/lib/settings.mjs';
 
 // A spec runs on any slot unless it names one of slot 0's host ports literally (the `stack.ports` bases of
@@ -57,7 +58,9 @@ export const defaultSlotDeps = {
     }
   },
   release: (slot, root) => run(process.execPath, [slotsCli(), 'release', '--root', root, '--slot', String(slot)], { cwd: root, timeoutSec: 120 }),
-  teststack: (root, slot, args, timeoutSec) => runAsync(process.execPath, [teststackCli(), '--root', root, '--slot', String(slot), ...args], { cwd: root, timeoutSec }),
+  // The stack builds and starts the repository's code, so it gets the isolated environment (the slot's own variables
+  // come from the CLI's arguments).
+  teststack: (root, slot, args, timeoutSec, config) => runAsync(process.execPath, [teststackCli(), '--root', root, '--slot', String(slot), ...args], { cwd: root, timeoutSec, env: stackChildEnv(config) }),
 };
 
 function stackDownMessage(slot, up) {
@@ -97,7 +100,7 @@ export async function holdStorySlot(config, key, fn, deps = defaultSlotDeps) {
     return await fn();
   } finally {
     held.delete(key);
-    await deps.teststack(config.root, lease.slot, ['down'], 600);
+    await deps.teststack(config.root, lease.slot, ['down'], 600, config);
     deps.release(lease.slot, config.root);
   }
 }
@@ -108,10 +111,10 @@ async function warmUp(config, key, slot, timeoutSec, deps) {
   const h = held.get(key);
   const head = (deps.head ?? defaultHead)(config.root);
   if (h.builtAt) {
-    const changed = await deps.teststack(config.root, slot, ['rebuild-changed', '--base', h.builtAt], timeoutSec);
+    const changed = await deps.teststack(config.root, slot, ['rebuild-changed', '--base', h.builtAt], timeoutSec, config);
     if (changed.status !== 0) log(`${key}: rebuilding the changed services on slot ${slot} failed (exit ${changed.status}); a full \`up\` follows`);
   }
-  const up = await deps.teststack(config.root, slot, ['up'], timeoutSec);
+  const up = await deps.teststack(config.root, slot, ['up'], timeoutSec, config);
   if (up.status === 0 && head) h.builtAt = head;
   return up;
 }
@@ -143,7 +146,7 @@ export async function withAgentSlot(config, key, fn, deps = defaultSlotDeps, { s
   try {
     return await fn({ TESTSTACK_SLOT: String(lease.slot), TESTSTACK_URL: lease.baseUrl });
   } finally {
-    await deps.teststack(config.root, lease.slot, ['down'], 600);
+    await deps.teststack(config.root, lease.slot, ['down'], 600, config);
     deps.release(lease.slot, config.root);
   }
 }
@@ -183,7 +186,7 @@ export async function onLeasedSlot(config, { key, specFiles, timeoutSec }, fn, d
     return [noSlotMessage(key, waitSec, lease?.poolSize)];
   }
   try {
-    const up = await deps.teststack(config.root, lease.slot, ['up'], timeoutSec);
+    const up = await deps.teststack(config.root, lease.slot, ['up'], timeoutSec, config);
     if (up.status !== 0) {
       // The stack is the tests' environment: when it cannot be built or started, that is the finding, never the
       // tests' failures against a stack that is not there (dogfood C5: specs run on an idle slot 0 failed with
@@ -195,7 +198,7 @@ export async function onLeasedSlot(config, { key, specFiles, timeoutSec }, fn, d
     log(`${key}: running the specs on stack slot ${lease.slot} (${lease.baseUrl})`);
     return await fn({ TESTSTACK_SLOT: String(lease.slot), TESTSTACK_URL: lease.baseUrl });
   } finally {
-    await deps.teststack(config.root, lease.slot, ['down'], timeoutSec);
+    await deps.teststack(config.root, lease.slot, ['down'], timeoutSec, config);
     deps.release(lease.slot, config.root);
   }
 }

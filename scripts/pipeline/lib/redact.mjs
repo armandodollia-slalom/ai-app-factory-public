@@ -134,14 +134,17 @@ export function secretEnvNames(names = []) {
 }
 const URL_PASSWORD = /^[a-z][a-z0-9+.-]*:\/\/[^\s/@:]*:[^\s/@]+@/i;
 export const isCredential = (name, value = '') => SECRET_ENV_RE.test(name) || extraNames.has(name) || URL_PASSWORD.test(String(value));
-// git's configuration from the environment: GIT_CONFIG_COUNT and its GIT_CONFIG_KEY_<n> and GIT_CONFIG_VALUE_<n> pairs.
+// git's configuration from the environment: GIT_CONFIG_COUNT and its GIT_CONFIG_KEY_<n> and GIT_CONFIG_VALUE_<n> pairs,
+// GIT_CONFIG_PARAMETERS (what `git -c` hands its children, applied after the pairs, so it can bring a helper back or
+// carry a header with a token) is a credential by itself.
 const GIT_ENV_CONFIG = /^GIT_CONFIG_(COUNT|KEY_\d+|VALUE_\d+)$/;
 // The names of `env`'s credentials. git's environment configuration goes as one set: GIT_CONFIG_KEY_<n> reads like a key
 // and a value may hold a header with a token, and git refuses to run at all with the count left and a pair gone.
 export function credentialNames(env) {
   const names = Object.entries(env).filter(([k, v]) => isCredential(k, v)).map(([k]) => k);
-  if (!names.some((k) => GIT_ENV_CONFIG.test(k))) return names;
-  return [...new Set([...names, ...Object.keys(env).filter((k) => GIT_ENV_CONFIG.test(k))])];
+  const parameters = 'GIT_CONFIG_PARAMETERS' in env ? ['GIT_CONFIG_PARAMETERS'] : [];
+  if (!names.some((k) => GIT_ENV_CONFIG.test(k))) return [...names, ...parameters];
+  return [...new Set([...names, ...parameters, ...Object.keys(env).filter((k) => GIT_ENV_CONFIG.test(k))])];
 }
 // The environment variables the config's `host` and `tracker` sections name as `${NAME}`: the secrets the factory's own
 // commands need beyond the CI system's token (a Jira token, AZURE_DEVOPS_PAT).

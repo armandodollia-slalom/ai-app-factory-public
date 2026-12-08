@@ -11,6 +11,7 @@ import path from 'node:path';
 import { DECISIONS_FILE, OUTCOMES_FILE, SUBTASK_RUNS_FILE, VERIFY_STAGE, labelDecisions } from '../../implement/lib/decisions.mjs';
 import { INSTALL_ROOT } from './config.mjs';
 import { addWorktree, git } from './git.mjs';
+import { repoEnv } from './isolation.mjs';
 import { epicTickets, loadTicket } from './tickets.mjs';
 import { USAGE_FILE, summarizeUsage } from './usage.mjs';
 import { log, nowIso, readJson, run, writeJson } from './util.mjs';
@@ -127,7 +128,7 @@ export function integrateArm(arm, branches) {
 export const defaultExperimentDeps = {
   runArm: runArmProcess,
   // A pooled e2e spec against an arm's result: `experiment.testCmd` with {file}; passes on exit 0.
-  runTest: (config, arm, file) => run('sh', ['-c', (setting(config, 'experiment.testCmd')).replace('{file}', JSON.stringify(file))], { cwd: arm.worktree, timeoutSec: setting(config, 'experiment.testTimeoutSec') }).status === 0,
+  runTest: (config, arm, file) => run('sh', ['-c', (setting(config, 'experiment.testCmd')).replace('{file}', JSON.stringify(file))], { cwd: arm.worktree, env: repoEnv(config), timeoutSec: setting(config, 'experiment.testTimeoutSec') }).status === 0,
   // The PR check (report only, no fixer) of all the epic's tickets against the arm's whole diff.
   prCheck: (config, arm, keys, base) => {
     const r = run(process.execPath, [PR_CHECK_CLI, 'run', '--stories', keys.join(','), '--base', base, '--no-fix', '--json'], { cwd: arm.worktree, env: armEnv({ id: 'grading' }, arm), timeoutSec: 14400 });

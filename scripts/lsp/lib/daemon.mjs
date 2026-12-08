@@ -5,7 +5,8 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
-import { ensureToolPath } from '../../pipeline/lib/config.mjs';
+import { ensureToolPath, repoOverlay } from '../../pipeline/lib/config.mjs';
+import { repoEnv } from '../../pipeline/lib/isolation.mjs';
 import {
   definitionElsewhere,
   INSTALL_ROOT,
@@ -245,7 +246,7 @@ export async function serve({ worktree, owns = [] }) {
     log(`${t.cfg.id}: ${label} before starting`);
     const resolved = resolveCommand(worktree, expand(prepare.command, vars), (prepare.args ?? []).map((a) => expand(a, vars)));
     const out = fs.openSync(path.join(sdir, `prepare-${t.cfg.id}.log`), 'w');
-    runPrepare(resolved, { cwd: worktree, env: { ...process.env, ...serverEnv(t.cfg, { worktree, sdir, scopes }) }, timeoutSec: prepare.timeoutSec ?? config.prepareTimeoutSec, out }).then(({ what }) => {
+    runPrepare(resolved, { cwd: worktree, env: repoEnv(repoOverlay(worktree), serverEnv(t.cfg, { worktree, sdir, scopes })), timeoutSec: prepare.timeoutSec ?? config.prepareTimeoutSec, out }).then(({ what }) => {
       log(`${t.cfg.id}: prepare ${what}`);
       next();
     });

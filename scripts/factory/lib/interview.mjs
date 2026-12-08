@@ -13,6 +13,7 @@ import { CI_FOR_HOST, DEFAULT_URLS, TRACKER_FOR_HOST } from '../../pipeline/lib/
 import { packAnalysis } from '../../pipeline/lib/analysis/config.mjs';
 import { defaultSettings, setting } from '../../pipeline/lib/settings.mjs';
 import { familyOf } from '../../pipeline/lib/pool.mjs';
+import { isLabelledLane } from '../../board/lib/trackers/shared.mjs';
 
 export const HOSTS = ['github', 'gitlab', 'azure-devops', 'bitbucket', 'custom'];
 export const TRACKERS = ['github', 'jira', 'azure-boards', 'gitlab', 'linear', 'custom'];
@@ -101,12 +102,13 @@ q('tracker.board', 'Ticket board', 'The board (Jira board id; Azure DevOps team;
 });
 q('tracker.existing', 'Ticket board', 'Use an existing board as it is (yes), or let `board setup` create the missing lanes, labels and fields (no)? Existing statuses are never renamed or removed either way.', 'bool', (c) => c.config.tracker?.board?.existing ?? Boolean(c.config.board?.projectNumber ?? c.config.tracker?.board?.id), (c, v) => set(c.config, trackerType(c) === 'github' ? 'board.existing' : 'tracker.board.existing', yes(v)));
 q('tracker.shared', 'Ticket board', 'Is the board shared with other teams or repositories? (setup then changes nothing that is not this repository\'s)', 'bool', (c) => c.config.tracker?.board?.shared ?? setting(c.config, 'board.shared'), (c, v) => set(c.config, trackerType(c) === 'github' ? 'board.shared' : 'tracker.board.shared', yes(v)));
+// A Jira lane set as a label on a status (`{ "label", "status" }`) is no text answer: kept as it is, not asked.
 for (const lane of LANES) {
   q(`tracker.lanes.${lane}`, 'Ticket board', `The board's status or column for the pipeline's "${lane}" lane?`, 'text', (c) => (trackerType(c) === 'github' ? c.config.board?.columns?.[lane] : c.config.tracker?.lanes?.[lane]) ?? LANE_DEFAULTS[lane], (c, v) => {
     const at = trackerType(c) === 'github' ? `board.columns.${lane}` : `tracker.lanes.${lane}`;
     // The factory's own name needs no setting (it stays out of the config unless it was set).
     if (v && (v !== LANE_DEFAULTS[lane] || get(c.config, at) !== undefined)) set(c.config, at, v);
-  });
+  }, { when: (c) => !isLabelledLane(c.config.tracker?.lanes?.[lane]) });
 }
 q('tracker.user', 'Ticket board', 'The environment variable that will hold the Jira user (Cloud: the account e-mail; Data Center with a personal access token: leave blank)?', 'text', (c) => refName(c.config.tracker?.auth?.user) ?? 'JIRA_EMAIL', (c, v) => (v ? set(c.config, 'tracker.auth.user', ref(variableName(v))) : set(c.config, 'tracker.auth.user', undefined)), { when: (c) => trackerType(c) === 'jira' });
 q('tracker.token', 'Ticket board', 'The environment variable that will hold the board token?', 'variable', (c) => refName(c.config.tracker?.auth?.token) ?? (trackerType(c) === 'gitlab' && hostType(c) === 'gitlab' ? refName(c.config.host?.token) : null) ?? TOKEN_DEFAULTS[trackerType(c)] ?? '', (c, v) => set(c.config, 'tracker.auth.token', ref(v)), { when: (c) => !['github', 'custom'].includes(trackerType(c)) });

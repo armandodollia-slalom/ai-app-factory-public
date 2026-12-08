@@ -28,6 +28,18 @@
 - **Keys and epics:** the key is the Jira key. A ticket the factory created is found by its `factory-key-<KEY>` label. Epics use `parent` (Cloud) or the Epic Link field (`tracker.fields.epicLink`, Data Center).
 - **Metadata:** kept in the issue property `factory.ticket`, so a person editing the description never loses it.
 - **Pull requests:** a pull request is a remote link.
+- **A lane as a label on a status:** for a workflow with no status of its own for a lane (most team workflows have no Failed), map the lane to a status plus a label: `"failed": { "label": "factory-failed", "status": "In Progress" }`. A ticket is in that lane while it has that status and that label (a ticket a person moved to another status with the label still on is in that status's lane). A move to the lane adds the label (and transitions when the status differs); a move to any other lane removes it, so a claim out of Failed only drops the label. The label can't contain spaces. Only Jira takes this form; any other tracker refuses it when the config loads.
+
+## Board scope
+
+Many teams share one Jira project, so the factory acts only on its team's tickets. The scope is the board's saved filter (`tracker.board.id`, used as `filter = <id>`) or, when that filter is not the right one, `tracker.scope` (a JQL clause; a trailing `ORDER BY`, as a board's filter has, is dropped). Either is always put in parentheses and ANDed into every list and search.
+
+- A ticket asked for by key is still read. Every write to a ticket outside the scope is refused (a claim says so instead of "claimed").
+- A scoped `find` means a ticket moved off the board is invisible to `board new`'s duplicate check.
+- A board whose filter leaves out epics: stories are created without a parent, and epic evidence writes are refused and logged.
+- `tracker.createFields` holds raw field values by id (`{ "customfield_10100": "Team A" }`) set on every ticket the factory creates, so it lands inside the filter. They are merged under the factory's own fields, so `createFields` can't set the summary, labels or description. The factory then checks the new ticket is in scope: up to 5 checks, 2 s apart, blocking (the search index lags). A ticket created outside the scope, or one whose check keeps failing (the error is in the message), is closed with a comment and the create fails.
+- A new ticket "blocked by" a ticket that is off the board or in a hands-off status is created without that `Blocks` link (it would write to the blocker); nothing is written to the blocker and the create returns it in `skippedBlockers` with the reason. A `tracker.board.id` that cannot be read is a `config` error naming the id.
+- `tracker.handsOff` names statuses that belong to people (`QA`, `Ready for Regression`, even in the Done category). A ticket in one has no lane and reads as open. The factory never moves, comments on or changes it (every write is refused), but still reads its comments and fields, and open lists include it. `board sync` leaves it where it is.
 
 ## Capabilities
 

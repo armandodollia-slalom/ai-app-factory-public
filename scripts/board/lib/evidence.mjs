@@ -1,6 +1,7 @@
 import { writeText } from '../../pipeline/lib/redact.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
+import { repoEnv } from '../../pipeline/lib/isolation.mjs';
 import { fsReader } from '../../pipeline/lib/git.mjs';
 import { casePrefix } from '../../pipeline/lib/stories.mjs';
 import { VIDEO_SECTION_END as SECTION_END, VIDEO_SECTION_START as SECTION_START, log, readJson, run, tail } from '../../pipeline/lib/util.mjs';
@@ -188,7 +189,7 @@ export function captureApiEvidence(config, story) {
   const [cmd, ...template] = settings.playwright;
   const args = template.flatMap((a) => (a === '{files}' ? files : [a.replace('{casePrefix}', prefix).replace('{output}', path.join(outDir, 'results'))]));
   log(`${story.key}: capturing API evidence: ${cmd} ${args.join(' ')}`);
-  const result = run(cmd, args, { cwd: config.root, timeoutSec: settings.timeoutSec, env: { ...process.env, PLAYWRIGHT_JSON_OUTPUT_NAME: reportFile } });
+  const result = run(cmd, args, { cwd: config.root, timeoutSec: settings.timeoutSec, env: repoEnv(config, { PLAYWRIGHT_JSON_OUTPUT_NAME: reportFile }) });
   const report = readJson(reportFile, null);
   if (!report) throw new Error(`the evidence run produced no report (exit ${result.status}): ${tail(result.stderr || result.stdout, 400)}`);
 

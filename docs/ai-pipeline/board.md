@@ -28,7 +28,7 @@ flowchart LR
 
 ## Lanes
 
-The lane names below are the defaults (`board.columns`).
+The lane names below are the defaults (`board.columns`). On Jira a lane can also be a label on a status, for a workflow that has no status for it, e.g. Failed as In Progress plus `factory-failed` ([Jira](../providers/trackers/jira.md)).
 
 | Lane | Reached by |
 | --- | --- |
@@ -39,6 +39,8 @@ The lane names below are the defaults (`board.columns`).
 | Pending Review | the **verified** event: the tests are verified and the PR is open (headless), or the line of work is done and verified (interactive, no PR). The issue gets the review notes and evidence; the epic gets the same links. A bug-fix PR is then [gated](review-gate.md): it auto-merges (Low risk, high confidence) or waits for a person's approval while the card stays here |
 | Failed | the **failed** event: any outcome of `factory implement run` other than done (`blocked`, `unresolved`, `plan-rejected`, `pair-exhausted`, `limit-*`, `fv-*`, a blocker that failed, a PR that could not be opened, ...). The card gets the `needs-human` label and a comment with the outcome, up to three questions for a human, the details (escalation notes, findings, branch, log) collapsed, and a **Resolved** checkbox ([escalations](escalations.md#questions-and-the-resolve-checkbox)) |
 | Done | `board sync`: closed story issues move to Done (also when the review gate auto-merged the PR). The PR body gets `Closes #<issue>`, so merging the PR closes the issue. (The project's built-in "Item closed" workflow does the same instantly if you turn it on under the project's Workflows; GitHub has no API for that.) |
+
+On Jira, a status named in `tracker.handsOff` (QA, Ready for Regression) has no lane: its tickets read as open, are included in open lists, and the factory never moves, comments on or changes one. Tickets outside the team's board are left alone too ([Jira](../providers/trackers/jira.md#board-scope)).
 
 The board is informational: tracker errors are logged and never block an agent or change a pipeline outcome.
 

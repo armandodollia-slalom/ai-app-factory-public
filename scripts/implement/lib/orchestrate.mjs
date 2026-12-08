@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { IMPLEMENTER, ceiling, runAgentAsync } from '../../pipeline/lib/agents.mjs';
 import { git } from '../../pipeline/lib/git.mjs';
+import { repoEnv } from '../../pipeline/lib/isolation.mjs';
 import { readDecisions } from '../../pipeline/lib/human-decisions.mjs';
 import { RUN_CONDITIONS_FILE, metricsFile } from '../../pipeline/lib/state.mjs';
 import { appendJsonl, extractResult, log as defaultLog, nowIso, readJson, runAsync, tail, writeJson } from '../../pipeline/lib/util.mjs';
@@ -199,7 +200,7 @@ export async function runChecks(ctx, cwd, files) {
   const parts = [];
   let ok = true;
   const exec = async (name, cmd) => {
-    const r = await runAsync('sh', ['-c', cmd], { cwd, timeoutSec: ctx.s.timeoutsSec.checks, signal: ctx.abort.signal });
+    const r = await runAsync('sh', ['-c', cmd], { cwd, env: repoEnv(ctx.config), timeoutSec: ctx.s.timeoutsSec.checks, signal: ctx.abort.signal });
     ok &&= r.status === 0;
     parts.push(`$ ${name}: ${r.status === 0 ? 'passed' : `FAILED (exit ${r.status}${r.timedOut ? ', timed out' : ''})`}\n${tail(`${r.stdout}\n${r.stderr}`.trim(), r.status === 0 ? 400 : 4000)}`);
   };
@@ -811,7 +812,7 @@ export function sigNoRefsFinding(signatures) {
   };
 }
 
-async function openWorktree(ctx, st) {
+export async function openWorktree(ctx, st) {
   const wt = createSubtaskWorktree(ctx.worktree, { prefix: ctx.s.branchPrefix, key: ctx.key, id: st.id });
   // The story is not on the branch (it lives in the ticket cache), so the subtask gets its own copy of
   // the story's cache folder at the same relative path.
@@ -819,7 +820,7 @@ async function openWorktree(ctx, st) {
   const rel = path.relative(ctx.worktree, ticket);
   if (fs.existsSync(ticket) && !rel.startsWith('..') && !fs.existsSync(path.join(wt.path, rel))) fs.cpSync(ticket, path.join(wt.path, rel), { recursive: true });
   if (ctx.s.prepareCmd) {
-    const r = await runAsync('sh', ['-c', ctx.s.prepareCmd], { cwd: wt.path, timeoutSec: ctx.s.timeoutsSec.checks, signal: ctx.abort.signal });
+    const r = await runAsync('sh', ['-c', ctx.s.prepareCmd], { cwd: wt.path, env: repoEnv(ctx.config), timeoutSec: ctx.s.timeoutsSec.checks, signal: ctx.abort.signal });
     if (r.status !== 0) ctx.log(`prepareCmd failed in ${path.basename(wt.path)} (exit ${r.status}); continuing`);
   }
   await ctx.deps.lsp.start(wt.path, { owns: st.owns, key: ctx.key });

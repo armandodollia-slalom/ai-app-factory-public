@@ -30,7 +30,8 @@ tool), calls them from the agent tools' hooks, the git hooks and the commands.
 ([setup.md](ai-pipeline/setup.md#add-it-to-a-repository)). No agent starts on its own when tickets change: agent
 work starts only from a command (`implement run`, `fv plan`, `fv automate`) or from `factory done` in a session
 you started. `PIPELINE_DISABLE=1` turns every hook off. Agents the pipeline starts run with `PIPELINE_CHILD=1`,
-so their own Stop and git hooks do nothing and cannot recurse.
+so their own Stop and git hooks do nothing and cannot recurse. Their environment holds no credentials
+([child environments](#child-environments)).
 
 `factory start` records the active story and tells each stage (the review resets its rounds, the PR check its
 runs). `factory done` marks the work complete; nothing reviews or tests it until then, so an agent can stop
@@ -65,6 +66,44 @@ others or the agent.
 
 Not covered: the Copilot cloud agent, Cline, Kiro and OpenCode (no way for a hook to block a turn from ending).
 For those, the git hooks and CI still enforce the stage checks.
+
+## Child environments
+
+An agent, and a harness command that runs a repository's code, gets the environment `isolatedEnv` builds
+(`scripts/pipeline/lib/isolation.mjs`) from the harness's own, in this order:
+
+1. Every credential is stripped: a variable `isCredential` (`scripts/pipeline/lib/redact.mjs`) calls one by name,
+   and every variable the config names as a secret (`host`, `tracker`, `${NAME}` references).
+2. `isolation.stripEnv` is stripped.
+3. `SSH_AUTH_SOCK`, `GIT_ASKPASS`, `SSH_ASKPASS` and `GIT_CONFIG_PARAMETERS` are dropped, and so is the inherited
+   `GIT_CONFIG_*` set.
+4. `isolation.keepEnv` is put back.
+5. `isolation.env` is added (`${NAME}` and `~` expanded).
+6. Unless `isolation.keepGitCredentials` is set, git's credential helpers and `core.askPass` are cleared (an
+   empty `credential.helper=` and `core.askPass=` entry of `GIT_CONFIG_*`) and `GIT_TERMINAL_PROMPT=0`, so a `git fetch` fails at once.
+
+An agent CLI keeps its own login variables (`CLI_LOGIN_ENV`: `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`,
+`CLAUDE_CODE_OAUTH_TOKEN` for `claude`; `OPENAI_API_KEY`, `CODEX_API_KEY` for `codex`; `COPILOT_GITHUB_TOKEN`, `GH_TOKEN`, `GITHUB_TOKEN` for
+`copilot`) and no other CLI gets them. A machine that logs in another way names those variables in the `env` of
+its models.pool entry (`agentEnv`, expanded from the harness's environment), which reaches that entry's agents only;
+`isolation.keepEnv` would hand them to every repository command too. Extras the harness hands an agent on purpose (`FACTORY_INTERCOM_TOKEN`) still arrive
+(`agentChildEnv` in `scripts/pipeline/lib/agents.mjs`).
+
+These run isolated: the checks, `prepare` and `stack` commands, `lsp setup` and the language-server daemon with its
+servers, the experiment test command, feature verification's runners and linters, the analysis tools and coverage,
+the analysis job script (keeping exactly the `${NAME}` tokens its tools reference), the test stack (keeping exactly
+the `stack.env` keys and the store `passwordEnv` names, also in the environment feature verification and implement start
+its CLI with: `stackChildEnv` in `scripts/teststack/lib/env.mjs`), demo recordings and evidence replays. These keep the
+harness's environment: the harness's own `git fetch` and `git push`, and a wrapper that starts the factory's own CLI
+(the commit gate's `gate` subprocess, the pr-video stack wrapper).
+
+### Hooks and MCP servers of a Claude agent
+
+A `claude -p` agent gets its hooks and MCP servers on the command line, so they hold in a checkout with no rendered
+`.claude/`: `--settings` carries the guard (`hook pre-tool`, `PreToolUse`) and the lsp hook (`lsp hook`, after
+`Edit`, `Write` and `MultiEdit`), `--mcp-config` the `lsp` server (and the intercom server in a council room), and
+`--strict-mcp-config` keeps every other MCP server out (`.mcp.json`, user and project scope). A template's
+`enabledMcpjsonServers` therefore has no effect on a pipeline agent.
 
 ## Guards
 

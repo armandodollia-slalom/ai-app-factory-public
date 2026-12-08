@@ -6,6 +6,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { isolatedEnv } from '../../pipeline/lib/isolation.mjs';
 import { git } from '../../pipeline/lib/git.mjs';
 import { metricsFile } from '../../pipeline/lib/state.mjs';
 import { appendJsonl, nowIso, run as defaultRun, tail } from '../../pipeline/lib/util.mjs';
@@ -34,9 +35,22 @@ export function committedJobs(root, rev = 'HEAD') {
   }
 }
 
+// The `${NAME}` references in the env of the tools the committed job data declares (a commercial scanner's token): the job
+// script reads them from its own environment and fails closed when one is missing, so they stay in the isolated env.
+export function jobSecretNames(root, rev = 'HEAD') {
+  const r = git(root, ['show', `${rev}:${CI_DATA}`]);
+  if (r.status !== 0) return [];
+  try {
+    const tools = Object.values(JSON.parse(r.stdout).tools ?? {});
+    return [...new Set(tools.flatMap((t) => Object.values(t?.env ?? {}).flatMap((v) => [...String(v).matchAll(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g)].map((m) => m[1]))))];
+  } catch {
+    return [];
+  }
+}
+
 // Runs every analysis job exactly as CI does, on a detached checkout of HEAD (no uncommitted file, no hook) against
 // `base`. Returns [{ check, job, ok, output, findings }] (findings: the script's --json verdicts, no values).
-export function runAnalysisJobs(root, base, { run = defaultRun, cacheDir = machineCache(), only = null, log = () => {} } = {}) {
+export function runAnalysisJobs(root, base, { run = defaultRun, cacheDir = machineCache(), only = null, config = null, log = () => {} } = {}) {
   const jobs = committedJobs(root).filter((j) => !only || only.includes(j.id));
   if (!jobs.length) return [];
   const head = git(root, ['rev-parse', 'HEAD']).stdout.trim();
@@ -48,7 +62,7 @@ export function runAnalysisJobs(root, base, { run = defaultRun, cacheDir = machi
     for (const j of jobs) {
       const json = path.join(os.tmpdir(), `factory-ci-analysis-${process.pid}-${j.id}.json`);
       // The repository's hooks are off for every git call of the job and its tools (a tool's own worktree included).
-      const box = toolSandbox({ ...process.env, FACTORY_CACHE_DIR: cacheDir });
+      const box = toolSandbox({ ...isolatedEnv(config, process.env, { keep: jobSecretNames(root) }), FACTORY_CACHE_DIR: cacheDir });
       let r;
       try {
         r = run(process.execPath, [CI_SCRIPT, '--job', j.id, '--base', base, '--json', json], { cwd: wt, env: box.env, timeoutSec: j.timeoutSec * 60 });
@@ -118,11 +132,11 @@ export function analysisFindings(results) {
 // first (deterministic, same tree), then the jobs run again; a file the commit gate holds out of the commits fails too.
 export function gateChecks(config, { branch, base, held = () => [], jobs = runAnalysisJobs, log = () => {} }) {
   return (cwd, b) => {
-    let results = jobs(cwd, b, { log });
+    let results = jobs(cwd, b, { config, log });
     const secrets = blockingOf(results).filter((f) => f.secret && f.vendorFingerprint);
     if (secrets.length) {
       const folded = dropUnpushedSecrets(config, cwd, secrets, { branch, base, log });
-      if (folded.rewritten) results = jobs(cwd, b, { log });
+      if (folded.rewritten) results = jobs(cwd, b, { config, log });
       else log(`secret finding(s) in history not folded: ${folded.reason}`);
     }
     const h = held(cwd);
@@ -175,7 +189,7 @@ export async function remedyRedBranch(config, { worktree, branch, base, ci, prOp
   let spent = 0;
   const analysisRed = (ci?.failing ?? []).some((n) => /factory-analysis|Secret scan|Dependency audit|Security patterns|Workflow lint/i.test(n));
   const head = git(worktree, ['rev-parse', 'HEAD']).stdout.trim();
-  const results = jobs(worktree, base, { log });
+  const results = jobs(worktree, base, { config, log });
   const failing = results.filter((r) => !r.ok);
   appendJsonl(metricsFile(config, AGREEMENT_METRICS), [{ ts: nowIso(), story: keys[0] ?? null, branch, head, where: 'after-branch-ci', ciFailing: ci?.failing ?? [], analysisRedInCi: analysisRed, localFailing: failing.map((r) => r.job), agree: analysisRed === failing.length > 0 }]);
   if (!failing.length) return { fixRounds: spent, retried: false, reason: analysisRed ? 'CI\'s analysis jobs pass here on the same head but failed in CI: a disagreement, recorded (analysis-agreement.jsonl)' : 'the red CI is not an analysis job' };
@@ -211,7 +225,7 @@ export async function remedyRedBranch(config, { worktree, branch, base, ci, prOp
     isFake: (f) => judgeSecret(worktree, f, { mergeBase, credentials: creds, prOpen }).fake,
     log,
     push: (fresh, remoteSha) => {
-      const again = jobs(worktree, base, { log });
+      const again = jobs(worktree, base, { config, log });
       if (again.some((x) => !x.ok)) return { pushed: false, reason: `CI's analysis jobs still fail on the folded head (${again.filter((x) => !x.ok).map((x) => x.job).join(', ')})` };
       return pushLease(remoteSha);
     },

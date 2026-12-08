@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import { setting } from '../settings.mjs';
 import path from 'node:path';
 import { changedLines } from '../lint.mjs';
+import { repoEnv } from '../isolation.mjs';
 import { runAsync } from '../util.mjs';
 import { relFile } from './baseline.mjs';
 import { expand } from './runner.mjs';
@@ -74,7 +75,7 @@ export async function coverageFor(config, coverage, { cwd, base, outDir, exec = 
   const target = expand(coverage.output ?? '{out}', { out });
   const cmd = expand(coverage.run, { out, root: cwd });
   const [c, a] = Array.isArray(cmd) ? [cmd[0], cmd.slice(1)] : process.platform === 'win32' ? ['cmd.exe', ['/d', '/s', '/c', cmd]] : ['sh', ['-c', cmd]];
-  await exec(c, a, { cwd, timeoutSec: coverage.timeoutSec ?? setting(config, 'analysis.coverageTimeoutSec'), signal });
+  await exec(c, a, { cwd, timeoutSec: coverage.timeoutSec ?? setting(config, 'analysis.coverageTimeoutSec'), signal, env: repoEnv(config) });
   if (!fs.existsSync(target)) return null;
   const text = fs.readFileSync(target, 'utf8');
   const cov = coverage.format === 'cobertura' ? parseCobertura(text, cwd) : parseLcov(text, cwd);

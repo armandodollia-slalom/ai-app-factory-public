@@ -54,6 +54,7 @@ export function moveStory(config, key, column, { force = false } = {}) {
   const issue = findIssue(config, key);
   if (!issue) return null;
   const item = issueItem(config, issue);
+  if (item.handsOff) return { issue, from: null, to: null, moved: false, handsOff: true };
   if (item.column === column || (!force && !isForward(item.column, column))) return { issue, from: item.column, to: item.column, moved: false };
   setColumn(config, item.id, column);
   try {
@@ -85,8 +86,9 @@ export function epicColumn(columns) {
 export function syncEpicColumns(config, items = listItems(config), { log = () => {}, dryRun = false } = {}) {
   const moved = [];
   for (const epic of items.filter((i) => i.labels.includes(config.board.epicLabel))) {
+    if (epic.handsOff) continue;
     const stories = items.filter((i) => i.parent === epic.number);
-    const target = epicColumn(stories.map((s) => (s.state === 'CLOSED' ? 'done' : s.column)));
+    const target = epicColumn(stories.map((s) => (s.handsOff ? 'review' : s.state === 'CLOSED' ? 'done' : s.column)));
     if (epic.column === target) continue;
     if (dryRun) {
       log(`would move epic #${epic.number} to ${config.board.columns[target]}`);

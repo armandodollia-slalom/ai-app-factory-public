@@ -267,6 +267,7 @@ the PR is confirmed on hold: a hold the host does not confirm stops the run befo
 | Round limits and escalations | endless loops; hard decisions go to a person |
 | Approved-hash gating | testing or PR-checking code that changed after the review |
 | Scores computed by the harness | an agent arguing its way to 10/10 |
+| Isolated environments | an agent or a repository command reading the developer's credentials ([internals.md](../internals.md#child-environments)) |
 | Story, read and network guards | agents reading tickets, repositories or sites they were not given ([internals.md](../internals.md#guards)) |
 | Redaction and scan gates | secrets in records, posts and videos ([analysis.md](analysis.md#secrets-in-records-and-posts-redaction)) |
 | PR bot identity on GitHub | the developer being unable to approve the pipeline's PRs ([setup.md](setup.md#the-pipelines-pr-bot)) |
@@ -297,6 +298,15 @@ Behaviour that falls short of the design, stated once; each is described where i
   server, each runs its own. Copilot members are covered by tests only: no real Copilot session has joined a room.
   A small model is a poor judge of a split, so a split is ruled by the stage's own orchestrating or judging model,
   never by a member, and goes to the owner where the stage has none.
+- **Credentials an agent can still reach.** The read-only package feed token an agent can read through `~/.npmrc`.
+  Clearing git's credential helpers does not stop a process from calling the macOS keychain directly
+  (`git credential-osxkeychain`, `security`): keep tokens the agent must not reach out of the login keychain on factory
+  machines, or rely on the guard hook's command checks.
+- **A language server already running.** An lsp daemon started before the run (by an interactive session) keeps the
+  environment it started with.
+- **Hooks twice.** With a rendered `.claude/settings.json` and the hooks on the command line, a Claude agent may run
+  the guard and lsp hooks twice. The template's `enabledMcpjsonServers` has no effect on a pipeline agent, which runs
+  with `--strict-mcp-config`.
 - **Bitbucket Cloud** cannot bind a merge to a commit; the harness re-reads the head just before merging
   ([providers](../providers/README.md#capabilities-not-assumptions)).
 

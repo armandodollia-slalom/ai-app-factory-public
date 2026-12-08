@@ -65,33 +65,64 @@ const STATUSES = [
   { id: '5', name: 'Pending Review', cat: 'indeterminate' },
   { id: '6', name: 'Failed', cat: 'indeterminate' },
   { id: '7', name: 'Done', cat: 'done' },
+  { id: '8', name: 'QA', cat: 'indeterminate' },
+  { id: '9', name: 'Regression', cat: 'done' },
 ];
 const statusObj = (name) => {
   const s = STATUSES.find((x) => x.name === name) ?? STATUSES[0];
   return { id: s.id, name: s.name, statusCategory: { key: s.cat } };
 };
 
+// The JQL the adapters send: clauses joined by AND, one of them possibly a parenthesised `( … OR … )` group.
+// `filter = <id>` matches the seeded `state.filters[id]` ({ field, value }), or every issue when unseeded.
 function matchJql(issue, jql) {
   const where = jql.replace(/\s+ORDER BY.*$/i, '');
-  return where.split(/\s+AND\s+/i).every((c) => {
-    let m;
-    const val = (s) => s.replace(/^"|"$/g, '').replace(/\\"/g, '"');
-    if ((m = /^project = (.+)$/.exec(c))) return issue.key.startsWith(`${val(m[1])}-`);
-    if ((m = /^labels = (.+)$/.exec(c))) return (issue.fields.labels ?? []).includes(val(m[1]));
-    if ((m = /^issuetype = (.+)$/.exec(c))) return issue.fields.issuetype.name === val(m[1]);
-    if ((m = /^parent = (.+)$/.exec(c))) return issue.fields.parent?.key === val(m[1]);
-    if ((m = /^"Epic Link" = (.+)$/.exec(c))) return issue.fields.customfield_10014 === val(m[1]);
-    if ((m = /^status = (.+)$/.exec(c))) return issue.fields.status.name === val(m[1]);
-    if (/^statusCategory != Done$/.test(c)) return issue.fields.status.statusCategory.key !== 'done';
-    if (/^statusCategory = Done$/.test(c)) return issue.fields.status.statusCategory.key === 'done';
-    if (/^updated >= /.test(c)) return true;
-    throw new Error(`fake jira: unsupported JQL clause ${c}`);
-  });
+  return where.split(/\s+AND\s+/i).every((c) => matchClause(issue, c));
+}
+
+function matchClause(issue, c) {
+  let m;
+  const val = (s) => s.replace(/^"|"$/g, '').replace(/\\"/g, '"');
+  if ((m = /^\((.+)\)$/.exec(c))) return m[1].split(/\s+OR\s+/i).some((x) => matchClause(issue, x.trim()));
+  if (/\s+OR\s+/i.test(c)) throw new Error(`fake jira: an OR outside parentheses widens every other clause: ${c}`);
+  if ((m = /^filter = (\S+)$/.exec(c))) {
+    const f = state.filters?.[val(m[1])];
+    if (!f) return true;
+    const v = issue.fields[f.field];
+    return (v?.value ?? v) === f.value;
+  }
+  if ((m = /^key = (.+)$/.exec(c))) return issue.key === val(m[1]);
+  if ((m = /^summary ~ (.+)$/.exec(c))) return val(m[1]).trim().split(/\s+/).every((w) => String(issue.fields.summary ?? '').toLowerCase().includes(w.toLowerCase()));
+  if ((m = /^project = (.+)$/.exec(c))) return issue.key.startsWith(`${val(m[1])}-`);
+  if ((m = /^labels = (.+)$/.exec(c))) return (issue.fields.labels ?? []).includes(val(m[1]));
+  if ((m = /^issuetype = (.+)$/.exec(c))) return issue.fields.issuetype.name === val(m[1]);
+  if ((m = /^parent = (.+)$/.exec(c))) return issue.fields.parent?.key === val(m[1]);
+  if ((m = /^"Epic Link" = (.+)$/.exec(c))) return issue.fields.customfield_10014 === val(m[1]);
+  if ((m = /^status = (.+)$/.exec(c))) return issue.fields.status.name === val(m[1]);
+  if ((m = /^status (not )?in \((.+)\)$/.exec(c))) {
+    const names = m[2].split(/",\s*"/).map(val);
+    return names.includes(issue.fields.status.name) === !m[1];
+  }
+  if (/^statusCategory != Done$/.test(c)) return issue.fields.status.statusCategory.key !== 'done';
+  if (/^statusCategory = Done$/.test(c)) return issue.fields.status.statusCategory.key === 'done';
+  if (/^updated >= /.test(c)) return true;
+  throw new Error(`fake jira: unsupported JQL clause ${c}`);
+}
+
+// Jira's search index lags a new ticket: `state.searchMisses[<KEY>]` = N hides that key from its next N
+// `key = "<KEY>"` searches (seed it with POST /__fake/seed).
+function indexLag(jql, issue) {
+  const m = /key = "([^"]+)"/.exec(jql);
+  if (!m || m[1] !== issue.key || !(state.searchMisses?.[m[1]] > 0)) return false;
+  state.searchMisses[m[1]]--;
+  return true;
 }
 
 function jira(method, p, q, body) {
+  let m;
   const v = /^\/rest\/api\/(2|3)(\/.*)$/.exec(p);
-  if (/^\/rest\/agile\/1\.0\/board\/\d+\/configuration$/.test(p)) return { body: { columnConfig: { columns: [{ name: 'To do', statuses: [{ id: '1' }, { id: '2' }] }, { name: 'Doing', statuses: [{ id: '3' }, { id: '4' }, { id: '5' }] }, { name: 'Done', statuses: [{ id: '7' }] }] } } };
+  // A board's saved filter: { id: '10' } unless `state.boardFilters[<board id>]` says otherwise (null: none).
+  if ((m = /^\/rest\/agile\/1\.0\/board\/(\d+)\/configuration$/.exec(p))) return { body: { ...(state.boardFilters && m[1] in state.boardFilters ? (state.boardFilters[m[1]] ? { filter: state.boardFilters[m[1]] } : {}) : { filter: { id: '10' } }), columnConfig: { columns: [{ name: 'To do', statuses: [{ id: '1' }, { id: '2' }] }, { name: 'Doing', statuses: [{ id: '3' }, { id: '4' }, { id: '5' }] }, { name: 'Done', statuses: [{ id: '7' }] }] } } };
   if (/^\/secure\/attachment\/(\d+)\//.test(p)) {
     const id = /^\/secure\/attachment\/(\d+)\//.exec(p)[1];
     const a = Object.values(state.attachments).flat().find((x) => x.id === id);
@@ -99,7 +130,6 @@ function jira(method, p, q, body) {
   }
   if (!v) return null;
   const path = v[2];
-  let m;
   const site = `http://127.0.0.1:${server.address().port}${prefix}`;
   const fieldsOf = (issue, wanted) => (wanted ? Object.fromEntries(Object.entries(issue.fields).filter(([k]) => wanted.includes(k))) : issue.fields);
   if (path === '/serverInfo') return { body: { deploymentType: state.deployment } };
@@ -108,14 +138,14 @@ function jira(method, p, q, body) {
   if ((m = /^\/project\/([^/]+)$/.exec(path))) return { body: { key: m[1], name: 'Shop', issueTypes: [{ name: 'Epic' }, { name: 'Story' }, { name: 'Bug' }] } };
   if ((m = /^\/project\/([^/]+)\/statuses$/.exec(path))) return { body: [{ name: 'Story', statuses: STATUSES.filter((s) => s.name !== 'Failed').map((s) => ({ id: s.id, name: s.name })) }] };
   if (path === '/search/jql' && method === 'POST') {
-    const all = Object.values(state.issues).filter((i) => matchJql(i, body.jql));
+    const all = Object.values(state.issues).filter((i) => matchJql(i, body.jql) && !indexLag(body.jql, i));
     const start = Number(body.nextPageToken ?? 0);
     const page = all.slice(start, start + 2);
     const next = start + 2 < all.length ? String(start + 2) : undefined;
     return { body: { issues: page.map((i) => ({ key: i.key, id: i.id, fields: fieldsOf(i, body.fields) })), ...(next ? { nextPageToken: next } : {}), isLast: !next } };
   }
   if (path === '/search' && method === 'POST') {
-    const all = Object.values(state.issues).filter((i) => matchJql(i, body.jql));
+    const all = Object.values(state.issues).filter((i) => matchJql(i, body.jql) && !indexLag(body.jql, i));
     const start = body.startAt ?? 0;
     return { body: { startAt: start, maxResults: 2, total: all.length, issues: all.slice(start, start + 2).map((i) => ({ key: i.key, id: i.id, fields: fieldsOf(i, body.fields) })) } };
   }

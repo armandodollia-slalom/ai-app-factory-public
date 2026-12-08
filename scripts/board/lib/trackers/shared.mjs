@@ -12,7 +12,8 @@ import { defaultSettings } from '../../../pipeline/lib/settings.mjs';
 // catch it (`error instanceof UnsupportedError`, `error.name === 'UnsupportedError'` or `error.unsupported`).
 export { UnsupportedError };
 
-// A tracker request that failed. `code`: auth | not-found | rate-limit | refused (a content filter on the text) | http | network | config.
+// A tracker request that failed. `code`: auth | not-found | rate-limit | refused (a content filter on the text) | http | network | config
+// | scope (a write to a ticket outside the team's board, which the factory reads but never changes).
 export class TrackerError extends Error {
   constructor(code, message, { status = null } = {}) {
     super(message);
@@ -42,20 +43,38 @@ export const NUMBER_FIELDS = ['confidence', 'reopens'];
 export const FIELD_DEFAULTS = defaultSettings().board.fields;
 export const LEVELS = ['Low', 'Medium', 'High', 'Severe'];
 
-// The tracker's names for the factory's lanes: `tracker.lanes` over `board.columns`.
-export function laneNames(config) {
-  const columns = config.board?.columns ?? {};
-  const names = { ...columns, ...(config.tracker?.lanes ?? {}) };
-  for (const lane of LANES) if (!names[lane]) names[lane] = defaultSettings().board.columns[lane];
-  return names;
+// How a repository names each lane: `tracker.lanes` over `board.columns`. A lane is a status/column name or, on
+// Jira, `{ label, status }`: that status with that label on the ticket (failed as In Progress plus a label).
+export const isLabelledLane = (spec) => spec != null && typeof spec === 'object';
+const statusOf = (spec) => (isLabelledLane(spec) ? spec.status : spec);
+const labelOf = (spec) => (isLabelledLane(spec) ? spec.label : null);
+function laneSpecs(config) {
+  const specs = { ...(config.board?.columns ?? {}), ...(config.tracker?.lanes ?? {}) };
+  const missing = LANES.filter((lane) => !specs[lane]);
+  if (missing.length) {
+    const defaults = defaultSettings().board.columns;
+    for (const lane of missing) specs[lane] = defaults[lane];
+  }
+  return specs;
 }
 
-// The factory lane a tracker status/column name stands for (case-insensitive), or null.
-export function laneOf(config, name) {
+// The tracker's status/column names for the factory's lanes (a labelled lane's status).
+export function laneNames(config) {
+  return Object.fromEntries(Object.entries(laneSpecs(config)).map(([lane, spec]) => [lane, statusOf(spec)]));
+}
+
+// The label a lane adds to its status, or null for a plain status/column.
+export const laneLabel = (config, lane) => labelOf(laneSpecs(config)[lane]);
+
+// The factory lane of a tracker status/column name (case-insensitive) and the ticket's labels, or null. A labelled
+// lane wins only when its label is on the ticket and its status matches; otherwise the first unlabelled lane whose
+// status matches. A caller without the labels gets the unlabelled lane (In Progress, never failed).
+export function laneOf(config, name, labels = []) {
   if (name == null) return null;
-  const names = laneNames(config);
+  const specs = laneSpecs(config);
   const lower = String(name).toLowerCase();
-  return LANES.find((l) => String(names[l]).toLowerCase() === lower) ?? null;
+  const onStatus = LANES.filter((l) => String(statusOf(specs[l])).toLowerCase() === lower);
+  return onStatus.find((l) => labelOf(specs[l]) && (labels ?? []).includes(labelOf(specs[l]))) ?? onStatus.find((l) => !labelOf(specs[l])) ?? null;
 }
 
 // The tracker's names for the factory's ticket types.
@@ -116,8 +135,9 @@ export function ticket(t) {
   };
 }
 
-// The flat board item shape the board stage uses (board.mjs listItems), from a normalised ticket.
-export function boardItem(config, t, { itemId = t.id, lane = null, status = null, repo = null, fields = {} } = {}) {
+// The flat board item shape the board stage uses (board.mjs listItems), from a normalised ticket. `inScope` is false
+// for a ticket outside the team's board (Jira's board scope): the factory leaves it alone. `handsOff` is true for a status that belongs to people (no lane).
+export function boardItem(config, t, { itemId = t.id, lane = null, status = null, repo = null, fields = {}, inScope = true, handsOff = false } = {}) {
   return {
     itemId,
     column: lane,
@@ -136,6 +156,8 @@ export function boardItem(config, t, { itemId = t.id, lane = null, status = null
     stateReason: t.stateReason,
     severity: fields.severity ?? null,
     fields,
+    inScope,
+    handsOff,
     ticket: t,
   };
 }

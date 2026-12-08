@@ -9,6 +9,7 @@ import { spawnBackground } from '../../pipeline/lib/background.mjs';
 import { formatBugs, logDecision, normalizeBugs } from '../../pipeline/lib/decisions.mjs';
 import { decisionsBlock, readDecisions } from '../../pipeline/lib/human-decisions.mjs';
 import { INSTALL_ROOT, repoOverlay } from '../../pipeline/lib/config.mjs';
+import { repoEnv } from '../../pipeline/lib/isolation.mjs';
 import { git, implChanges, mergeBase } from '../../pipeline/lib/git.mjs';
 import { changedLines, lintable, lintChanged, linterName } from '../../pipeline/lib/lint.mjs';
 import { readEvidence, formatEvidence } from './evidence.mjs';
@@ -95,7 +96,7 @@ export function fixFiles(config, files, { runner = run } = {}) {
     const head0 = expand([template[0]], { packs: path.join(INSTALL_ROOT, 'packs'), factoryBin: path.join(INSTALL_ROOT, 'node_modules', '.bin') })[0];
     if (head0.includes('/') && !fs.existsSync(path.resolve(config.root, head0))) continue;
     const argv = expand(template, { files: matching, packs: path.join(INSTALL_ROOT, 'packs'), factoryBin: path.join(INSTALL_ROOT, 'node_modules', '.bin') });
-    runner(argv[0], argv.slice(1), { cwd: config.root, timeoutSec: 300 });
+    runner(argv[0], argv.slice(1), { cwd: config.root, timeoutSec: 300, env: repoEnv(config) });
     fixed.push(...matching);
   }
   return fixed;
@@ -116,7 +117,7 @@ export function lintFiles(config, files, { runner = run } = {}) {
       continue;
     }
     const argv = expand(template, { files: matching, packs: path.join(INSTALL_ROOT, 'packs'), factoryBin: path.join(INSTALL_ROOT, 'node_modules', '.bin') });
-    const result = runner(argv[0], argv.slice(1), { cwd: config.root, timeoutSec: 300 });
+    const result = runner(argv[0], argv.slice(1), { cwd: config.root, timeoutSec: 300, env: repoEnv(config) });
     if (result.status !== 0 && result.status !== 127) errors.push(`\`${linterName(argv)}\` (the commit hook's linter) failed on ${matching.join(', ')}:\n${tail(`${result.stdout ?? ''}${result.stderr ?? ''}`, 3000)}`);
   }
   return errors;
@@ -505,7 +506,7 @@ export async function precheckAutomation(config, story, { skipTests = false, fix
 
   const validate = config.featureVerification.precheck.validateScenario;
   if (validate?.length && (!validate[0].includes('/') || fs.existsSync(path.join(config.root, validate[0])))) {
-    const result = run(validate[0], expand(validate.slice(1), { scenario: story.scenario }), { cwd: config.root, timeoutSec: 600 });
+    const result = run(validate[0], expand(validate.slice(1), { scenario: story.scenario }), { cwd: config.root, timeoutSec: 600, env: repoEnv(config) });
     if (result.status !== 0 && result.status !== 127) errors.push(`Scenario validation failed:\n${tail(result.stdout + result.stderr, 3000)}`);
   }
   if (skipTests || !config.featureVerification.precheck.runTests || errors.length) return { errors, tests, cleanCode };
@@ -516,7 +517,7 @@ export async function precheckAutomation(config, story, { skipTests = false, fix
   if (!runners.length) log(`${story.key}: no test runner is configured (precheck.testRunners in .factory/config.json, or project.languages with a pack); the tests are not run`);
   else if (unmatched.length) log(`${story.key}: no test runner takes ${unmatched.join(', ')}; not run`);
   const failure = (argv, result) => `\`${argv.join(' ')}\` failed${result.timedOut ? ' (timed out)' : ''}:\n${tail(result.stdout + result.stderr, 4000)}`;
-  const envOf = (runner) => (runner.env ? { ...process.env, ...runner.env } : undefined);
+  const envOf = (runner) => repoEnv(config, runner.env ?? {});
   let evidence = [];
 
   // Unit and functional runners: build each unit once, one after another (units often share dependencies,
@@ -531,13 +532,13 @@ export async function precheckAutomation(config, story, { skipTests = false, fix
         continue;
       }
       log(`${story.key}: running ${r.build.join(' ')}`);
-      const result = run(r.build[0], r.build.slice(1), { cwd: config.root, timeoutSec: config.featureVerification.timeoutsSec.tests, ...(envOf(r.runner) ? { env: envOf(r.runner) } : {}) });
+      const result = run(r.build[0], r.build.slice(1), { cwd: config.root, timeoutSec: config.featureVerification.timeoutsSec.tests, env: envOf(r.runner) });
       if (result.status === 0) ready.push(r);
       else out.push(failure(r.build, result));
     }
     const results = await Promise.all(ready.map((r) => {
       log(`${story.key}: running ${r.run.join(' ')}`);
-      return runAsync(r.run[0], r.run.slice(1), { cwd: config.root, timeoutSec: config.featureVerification.timeoutsSec.tests, ...(envOf(r.runner) ? { env: envOf(r.runner) } : {}) }).then((result) => ({ argv: r.run, result }));
+      return runAsync(r.run[0], r.run.slice(1), { cwd: config.root, timeoutSec: config.featureVerification.timeoutsSec.tests, env: envOf(r.runner) }).then((result) => ({ argv: r.run, result }));
     }));
     for (const { argv, result } of results) if (result.status !== 0) out.push(failure(argv, result));
     // What CI runs: each unit's whole test project, unfiltered, one after another (they may start containers).
@@ -552,7 +553,7 @@ export async function precheckAutomation(config, story, { skipTests = false, fix
       const ownUnits = new Set(own.map((r) => r.unit));
       const more = coveringUnits(config, touched, tracked, story.key).filter((u) => !ownUnits.has(u.unit)).map((u) => ({ ...u, why: `covers ${u.services.join(', ')}` }));
       for (const r of [...own, ...more]) {
-        const env = envOf(r.runner) ? { env: envOf(r.runner) } : {};
+        const env = { env: envOf(r.runner) };
         if (r.build) {
           log(`${story.key}: building ${r.unit} (${r.why}): ${r.build.join(' ')}`);
           const built = run(r.build[0], r.build.slice(1), { cwd: config.root, timeoutSec: config.featureVerification.timeoutsSec.tests, ...env });
@@ -595,7 +596,7 @@ export async function precheckAutomation(config, story, { skipTests = false, fix
       // The verifier needs keyframes from passing tests too; a runner asks for them with its `env`.
       // No retries (council C6): a spec that passes only on a retry fails here, so it is fixed before it ships.
       const args = /playwright/.test(argv.join(' ')) && !argv.some((a) => /^--retries/.test(a)) ? [...argv, '--retries=0'] : argv;
-      const result = await runAsync(args[0], args.slice(1), { cwd: config.root, timeoutSec: config.featureVerification.timeoutsSec.tests, env: { ...process.env, ...(runner.env ?? {}), ...slotEnv } });
+      const result = await runAsync(args[0], args.slice(1), { cwd: config.root, timeoutSec: config.featureVerification.timeoutsSec.tests, env: { ...envOf(runner), ...slotEnv } });
       const seen = runner.evidence === false ? [] : readEvidence(config, { casePrefix: casePrefix(story.key), since });
       evidence = [...evidence, ...seen];
       if (result.status === 0) return config.featureVerification.precheck?.requireUiEvidence === false ? [] : uiEvidenceErrors(seen);

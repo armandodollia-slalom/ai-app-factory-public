@@ -17,6 +17,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { INSTALL_ROOT } from '../../pipeline/lib/config.mjs';
+import { stackChildEnv } from '../../teststack/lib/env.mjs';
 import { log as defaultLog, runAsync, sleep, tail } from '../../pipeline/lib/util.mjs';
 
 // A relative script path in a command resolves against the given roots, first match wins.
@@ -98,7 +99,7 @@ export function stackAdapter(config, { mainRoot = INSTALL_ROOT, log = defaultLog
         return Promise.resolve({ status: 0, stdout: '', stderr: '', skipped: true });
       }
       const [cmd, ...pre] = resolveCmd(ui.teststackCmd, [worktree]);
-      return runAsync(cmd, [...pre, '--slot', String(slot), ...args], { cwd: worktree, timeoutSec });
+      return runAsync(cmd, [...pre, '--slot', String(slot), ...args], { cwd: worktree, env: stackChildEnv(config), timeoutSec });
     },
   };
 }

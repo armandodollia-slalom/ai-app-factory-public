@@ -7,6 +7,7 @@ import { test } from 'node:test';
 import { exportSlots, holdStorySlot, onLeasedSlot, slotAware, wantsSlot, withAgentSlot } from '../lib/slots.mjs';
 import { stackGuard } from '../../pipeline/lib/story-guard.mjs';
 import { slotZeroRefusal } from '../../teststack/teststack.mjs';
+import { defaultSlotDeps } from '../lib/slots.mjs';
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fv-slots-'));
 fs.mkdirSync(path.join(root, 'e2e/teststack'), { recursive: true });
@@ -174,4 +175,18 @@ test('a run exports featureVerification.slots.enabled to its agents: off, the st
   assert.equal(exportSlots({}, {}), '1', 'on by default');
   assert.equal(exportSlots(off, { FV_USE_SLOTS: '1' }), '1', 'FV_USE_SLOTS overrides it');
   assert.ok(stackGuard({}, { tool_name: 'Bash', tool_input: { command: 'npx playwright test' } }, { PIPELINE_CHILD: '1', PIPELINE_AGENT_NAME: 'pr-check-fixer', FV_USE_SLOTS: exportSlots({}, {}) }), 'on: the guard refuses an agent without a slot');
+});
+
+// The teststack CLI isolates its own environment again, so the one a slot's CLI is started with must still hold the
+// stack's own names (a store password with a credential-shaped name set in the shell).
+test('the teststack CLI a slot starts still sees a store password the shell sets', async () => {
+  const repo = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'fv-slots-env-')));
+  fs.mkdirSync(path.join(repo, '.factory'));
+  fs.writeFileSync(path.join(repo, 'probe-cmd.mjs'), "export default async (args, ctx) => ({ passwordKept: ctx.env.PROBE_DB_PASSWORD === 'from-shell', tokenSeen: 'ISOLATION_PROBE_TOKEN' in ctx.env });\n");
+  const overlay = { project: { name: 'fv-slots-env' }, teststack: { commands: { probe: 'probe-cmd.mjs' }, stores: { db: { type: 'postgres', service: 'postgres', passwordEnv: 'PROBE_DB_PASSWORD', databases: ['appdb'] } } } };
+  fs.writeFileSync(path.join(repo, '.factory/config.json'), JSON.stringify(overlay));
+  const r = await withEnv({ PROBE_DB_PASSWORD: 'from-shell', ISOLATION_PROBE_TOKEN: 'leak-1a2b3c4d' }, () => defaultSlotDeps.teststack(repo, 1, ['probe'], 60, overlay));
+  fs.rmSync(repo, { recursive: true, force: true });
+  const out = JSON.parse(String(r.stdout).trim().split('\n').at(-1));
+  assert.deepEqual([out.passwordKept, out.tokenSeen], [true, false], r.stderr);
 });

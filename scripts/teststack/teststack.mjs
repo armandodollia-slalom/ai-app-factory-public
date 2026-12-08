@@ -6,10 +6,12 @@
 import fs from 'node:fs';
 import { spawn } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { loadConfig as loadPipelineConfig } from '../pipeline/lib/config.mjs';
 import { resolveModule, resolveRoot } from '../stack/lib/ports.mjs';
 import { servicesFor } from '../stack/lib/services.mjs';
 import { EXIT, TestStackError, intOption, log, parseArgs, usage } from './lib/common.mjs';
 import { createContext } from './lib/context.mjs';
+import { stackChildEnv } from './lib/env.mjs';
 import { build, publish, rebuildChanged, requireDocker } from './lib/images.mjs';
 import { load, validate } from './lib/load.mjs';
 import { capture } from './lib/runner.mjs';
@@ -87,7 +89,20 @@ function splitArgs(argv, env) {
   return { global, command: argv[i], rest: argv.slice(i + 1) };
 }
 
-export async function main(argv, { env = process.env, cwd = process.cwd(), overrides = {} } = {}) {
+// The stack's environment, from the repository's pipeline config. A config problem anywhere in it (any section) is a
+// usage error with its first line, as the context's own errors are.
+function stackEnv(root) {
+  try {
+    return stackChildEnv(loadPipelineConfig('teststack', root));
+  } catch (error) {
+    throw new TestStackError(String(error.message).split('\n')[0], EXIT.usage);
+  }
+}
+
+// `env` given: the caller's (tests). Otherwise what the stack's children (compose, image builds, build commands) get:
+// the isolated environment of the repository, built from process.env without changing it.
+export async function main(argv, { env: given = null, cwd = process.cwd(), overrides = {} } = {}) {
+  const env = given ?? process.env;
   const state = { command: null, slot: null };
   try {
     const { global, command, rest } = splitArgs(argv, env);
@@ -101,7 +116,8 @@ export async function main(argv, { env = process.env, cwd = process.cwd(), overr
     const refused = slotZeroRefusal(command, state.slot, env);
     if (refused) throw usage(refused);
     const offline = ['validate', 'services-for', 'publish'].includes(command);
-    const ctx = await createContext({ root: resolveRoot(global.root, env), slot: state.slot, env, writeEnv: !offline, ...overrides });
+    const root = resolveRoot(global.root, env);
+    const ctx = await createContext({ root, slot: state.slot, env: given ?? stackEnv(root), writeEnv: !offline, ...overrides });
     ctx.cwd = cwd;
     const { positionals, options } = parseArgs(rest);
     const timeoutSec = intOption(options, 'timeout', ctx.config.timeoutSec);

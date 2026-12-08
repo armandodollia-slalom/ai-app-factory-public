@@ -470,6 +470,15 @@ The redaction boundary has no switch: everything the pipeline writes or publishe
 
 Test data that needs a credential-like value uses the factory's placeholder marker, which the boundary leaves alone; `analysis.secrets.allow` declares values the secret scanner ignores ([analysis.md](ai-pipeline/analysis.md)).
 
+## Isolation: `isolation`
+
+An agent the pipeline starts, and every harness command that runs a repository's code, gets an environment without the developer's credentials ([internals.md](internals.md#child-environments)). Four settings tune it, all in the `isolation` section of the table below:
+
+- `isolation.stripEnv` removes more names than the credential rules find.
+- `isolation.keepEnv` puts a name back, for a credential the children need (a package feed's token). It hands the name to every command on the repository's code as well, so it is not the place for an agent CLI's login. A machine whose agent logs in some other way (Bedrock's `AWS_*` variables for `claude`) puts them in the `env` of that model pool entry (`{ "AWS_PROFILE": "${AWS_PROFILE}" }`, expanded from the harness's environment), which reaches that entry's agents only.
+- `isolation.env` sets variables, with `${NAME}` and a leading `~` expanded.
+- `isolation.keepGitCredentials: true` leaves git's credential helpers in place.
+
 ## Agent prompts
 
 An agent's prompt is built from three files:
@@ -865,6 +874,15 @@ the allowed values, and a name not listed here.
 | --- | --- | --- | --- | --- | --- |
 | `implExclude` | Paths that are never implementation (records, generated graphs): left out of diffs the verifiers and the PR check read. | list | list of path | `[".factory","graphify-out"]` | none |
 
+### `isolation`
+
+| Setting | What it does | Type | Allowed values | Default | Environment variable |
+| --- | --- | --- | --- | --- | --- |
+| `isolation.stripEnv` | Environment variable names removed from the environment of an agent and of a harness command on a repository's code, besides every credential (a name or value that reads like one, and the variables the config's `host` and `tracker` name). | list | list of variable name | `[]` | none |
+| `isolation.keepEnv` | Environment variable names put back after the strip, for a credential those children need (a package feed's token). | list | list of variable name | `[]` | none |
+| `isolation.env` | Variables set in the environment of an agent and of a harness command on a repository's code (`${NAME}` references and a leading `~` expanded), to point a tool at an empty configuration. | map | names to string | `{}` | none |
+| `isolation.keepGitCredentials` | Leaves the developer's git credential helpers in place for those children. Off, they run with no helper and with git's terminal prompt off, so a `git fetch` fails at once. | on/off | `true`, `false` | `false` | none |
+
 ### `lessonsDir`
 
 | Setting | What it does | Type | Allowed values | Default | Environment variable |
@@ -1219,7 +1237,10 @@ the allowed values, and a name not listed here.
 | `tracker.project` | The tracker's project (Jira key, Azure DevOps project, GitLab path, Linear team key). | text | text | none | none |
 | `tracker.auth` | The tracker's credentials as `${NAME}` references (`user` and `token`, or `token`). | object | see the linked page | none | none |
 | `tracker.board` | The tracker's board the pipeline moves tickets on. | object | see the linked page | none | none |
-| `tracker.lanes` | The pipeline's lanes mapped to the tracker's statuses or columns. | map | names to string | none | none |
+| `tracker.scope` | Jira: the JQL of the team's tickets, when the board's saved filter (`tracker.board.id`) is not the right one. Every list and search is ANDed with it (in parentheses), and a write to a ticket outside it is refused; a ticket asked for by key is still read. | text | a JQL clause | none | none |
+| `tracker.handsOff` | Jira: names of statuses that belong to people, not the factory (e.g. `QA`, `Ready for Regression`, even one in the Done category). A ticket in one has no lane, reads as open, is never moved, commented on or changed by the factory (a write to it is refused; its comments and fields are still read), board sync leaves it where it is, and for its epic it counts as Pending Review. | list | list of string | none | none |
+| `tracker.createFields` | Jira: raw field values (by field id) set on every ticket the factory creates, so it lands inside the board's filter (`tracker.board.id` / `tracker.scope`). The factory checks the new ticket is in scope (the search index can lag, so it asks up to 5 times, 2 s apart); one that is not is closed with a comment and the create fails. | map | names to any | none | none |
+| `tracker.lanes` | The pipeline's lanes mapped to the tracker's statuses or columns. On Jira a lane can be a label on a status, `{ "label", "status" }` (failed as In Progress plus a label), for a workflow with no status of its own for it: the ticket is in that lane while it has that status and that label, and a move adds or removes the label. Any other tracker refuses it. | map | names to a status name, or for Jira `{ "label", "status" }` | none | none |
 | `tracker.types` | The pipeline's ticket types mapped to the tracker's types. | map | names to string | none | none |
 | `tracker.fields` | The pipeline's fields (severity, impact, ...) mapped to the tracker's field ids or names. | map | names to string | none | none |
 | `tracker.command` | The command of a `custom` tracker adapter. | text | text | none | none |

@@ -12,6 +12,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { isolatedEnv } from '../../pipeline/lib/isolation.mjs';
 import { redactText, writeText } from '../../pipeline/lib/redact.mjs';
 import { runAgent as defaultRunAgent } from '../../pipeline/lib/agents.mjs';
 import { log as defaultLog } from '../../pipeline/lib/util.mjs';
@@ -54,11 +55,12 @@ export function ticketTitles(root, stateDir = '.factory/state') {
   return out;
 }
 
-export function demoEnv(tools, env = process.env, { tickets = {}, timeoutSec = 900 } = {}) {
+// The recording runs the repository's e2e specs: the isolated environment (config.isolation) plus the demo's variables.
+export function demoEnv(tools, env = process.env, { tickets = {}, timeoutSec = 900, config = null } = {}) {
   const p = tools.settings.pacing;
   const size = tools.settings.size ?? { width: 1280, height: 720 };
   return {
-    ...env,
+    ...isolatedEnv(config, env),
     E2E_DEMO: '1',
     E2E_KEEP_VIDEOS: '1',
     E2E_API_LOG: '1',
@@ -280,7 +282,7 @@ export async function produceLocal({ root, config, base, key, headSha, host, dep
     const videosDir = path.join(root, settings.videosDir);
     const beforeDir = `${videosDir}-before`;
     // `stackRoot`: the checkout whose stack is up; the specs' own stack calls (loading a scenario) go to it.
-    const record = (files, grep = null, stackRoot = null) => sh(`${settings.recordCmd.replace('{specs}', files.map((s) => JSON.stringify(s)).join(' '))}${grep ? ` --retries 0 --grep ${JSON.stringify(grep)}` : ''}`, { ...demoEnv(tools, env, { tickets: ticketTitles(root, stateDir), timeoutSec: settings.testTimeoutSec }), ...(stackRoot ? { TESTSTACK_ROOT: stackRoot } : {}) });
+    const record = (files, grep = null, stackRoot = null) => sh(`${settings.recordCmd.replace('{specs}', files.map((s) => JSON.stringify(s)).join(' '))}${grep ? ` --retries 0 --grep ${JSON.stringify(grep)}` : ''}`, { ...demoEnv(tools, env, { tickets: ticketTitles(root, stateDir), timeoutSec: settings.testTimeoutSec, config }), ...(stackRoot ? { TESTSTACK_ROOT: stackRoot } : {}) });
     const timing = (side, seconds, extra = {}) => {
       try {
         appendJsonl(metricsFile(config, RUN_CONDITIONS_FILE), [{ ts: new Date().toISOString(), story: key, kind: 'demo-recording', side, seconds: Math.round(seconds), ...extra }]);

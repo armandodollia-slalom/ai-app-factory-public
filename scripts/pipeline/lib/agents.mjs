@@ -15,6 +15,7 @@ import { addendumText, appendJsonl, killTree, log, nowIso, parseFrontMatter, run
 import { claudeRunHealth, claudeTranscriptPath, degraded, describeHealth } from './provider-health.mjs';
 import { defaultSettings, setting } from './settings.mjs';
 import { agentEnv, entryFor } from './pool.mjs';
+import { CLI_LOGIN_ENV, isolatedEnv } from './isolation.mjs';
 import { cleanCodeSection } from './clean-code.mjs';
 
 // An agent's prompt has three sources, and its version is the hash of all three:
@@ -107,7 +108,8 @@ export const SKILL_DIRS = { claude: '.claude/skills', copilot: '.github/skills',
 // Children get `factory` on PATH (the install's bin/), so the commands their prompts name run as written.
 const FACTORY_BIN = path.join(INSTALL_ROOT, 'bin');
 const withFactoryBin = (p = '') => (p.split(path.delimiter).includes(FACTORY_BIN) ? p : [FACTORY_BIN, p].filter(Boolean).join(path.delimiter));
-const childEnv = (extra = {}) => ({ ...process.env, PATH: withFactoryBin(process.env.PATH), FACTORY_HOME: INSTALL_ROOT, PIPELINE_CHILD: '1', ...extra });
+// An agent's environment: the isolated one (no credential of the harness) plus the login of its own CLI, the factory's bin and `extra`.
+export const agentChildEnv = (config, cli, extra = {}) => ({ ...isolatedEnv(config, process.env, { keep: CLI_LOGIN_ENV[cli] ?? [] }), PATH: withFactoryBin(process.env.PATH), FACTORY_HOME: INSTALL_ROOT, PIPELINE_CHILD: '1', ...extra });
 
 // Git commands no headless agent may run: they move branches, rewrite history or touch other worktrees.
 const IMPLEMENT_DENY = ['git push', 'git reset', 'git stash', 'git checkout', 'git switch', 'git rebase', 'git worktree'];
@@ -208,17 +210,21 @@ export function cliInvocation(config, { prompt, mode, model, cli = 'claude', noS
     const allowed = [...tools.allowed, ...(intercom?.url ? [`mcp__${INTERCOM_SERVER}`] : [])];
     const disallowed = [...tools.disallowed, ...(noSubagents ? ['Agent', 'Task'] : [])];
     args.push('--allowedTools', allowed.join(','), '--disallowedTools', [...new Set(disallowed)].join(','));
-    if (intercom?.url) {
-      args.push('--mcp-config', JSON.stringify({
-        mcpServers: {
-          [INTERCOM_SERVER]: {
-            type: 'http',
-            url: intercom.url,
-            headers: { Authorization: 'Bearer ${FACTORY_INTERCOM_TOKEN}' },
-          },
-        },
-      }));
-    }
+    // The factory's hooks and MCP servers travel on the command line so they hold in a repository with no rendered
+    // .claude/; --strict-mcp-config stops the agent loading any other MCP server (.mcp.json, user or project scope).
+    const hook = (command, timeout) => ({ type: 'command', command, timeout });
+    args.push('--settings', JSON.stringify({
+      hooks: {
+        PreToolUse: [{ hooks: [hook(factoryCommand('hook pre-tool'), 10)] }],
+        PostToolUse: [{ matcher: 'Edit|Write|MultiEdit', hooks: [hook(factoryCommand('lsp hook'), 30)] }],
+      },
+    }), '--strict-mcp-config');
+    args.push('--mcp-config', JSON.stringify({
+      mcpServers: {
+        [LSP_SERVER]: { type: 'stdio', command: process.execPath, args: [path.join(INSTALL_ROOT, 'scripts/lsp/mcp.mjs')] },
+        ...(intercom?.url ? { [INTERCOM_SERVER]: { type: 'http', url: intercom.url, headers: { Authorization: 'Bearer ${FACTORY_INTERCOM_TOKEN}' } } } : {}),
+      },
+    }));
     return { cmd: 'claude', args, input: prompt, usage: 'claude', cli, model, env: { ...claudeEnv(config), ...iEnv } };
   }
   if (cli === 'copilot') {
@@ -281,7 +287,7 @@ export function cliInvocation(config, { prompt, mode, model, cli = 'claude', noS
     // persisted trust the user grants interactively), so without this no guard reached a Codex agent; verified with
     // codex-cli 0.167.1. --dangerously-bypass-hook-trust is Codex's switch for automation that vets its own hook
     // sources: this hook is the factory's own command, not a repository's.
-    const guard = `${shellQuote(process.execPath)} ${shellQuote(path.join(INSTALL_ROOT, 'bin', 'factory.mjs'))} hook pre-tool`;
+    const guard = factoryCommand('hook pre-tool');
     args.push('--dangerously-bypass-hook-trust', '-c', `hooks.PreToolUse=[{hooks=[{type="command",command=${JSON.stringify(guard)},timeout=10}]}]`);
     if (model) args.push('-m', model);
     if (effort) args.push('-c', `model_reasoning_effort="${effort === 'max' ? 'xhigh' : effort}"`);
@@ -371,6 +377,7 @@ function sessionOf(invocation, stdout) {
   return /"thread_id"\s*:\s*"([^"]+)"/.exec(text)?.[1] ?? null;
 }
 
+const factoryCommand = (sub) => `${shellQuote(process.execPath)} ${shellQuote(path.join(INSTALL_ROOT, 'bin', 'factory.mjs'))} ${sub}`;
 const shellQuote = (a) => (/[\s"&|<>^()]/.test(a) ? `"${a.replace(/"/g, '\\"')}"` : a);
 
 const usageFileFor = () => path.join(os.tmpdir(), `pipeline-usage-${process.pid}-${randomUUID()}.json`);
@@ -488,7 +495,7 @@ export function runAgent(config, { name, task, mode = 'read', entry = null, noSu
   const prepared = prepare(config, { name, task, mode, entry, noSubagents, cwd, promptFile: process.platform === 'win32' && !config.agent.cmd ? null : false, effort, intercom, cleanCode });
   const useShell = process.platform === 'win32' && !config.agent.cmd && prepared.invocation.cli !== 'custom';
   const { invocation, usageFile, entryEnv } = prepared;
-  const env = childEnv({ ...entryEnv, ...(invocation.env ?? {}), PIPELINE_AGENT_NAME: name, PIPELINE_AGENT_WORK: work ?? name, PIPELINE_AGENT_MODE: mode, PIPELINE_USAGE_FILE: usageFile, ...extraEnv, ...intercomEnv(intercom) });
+  const env = agentChildEnv(config, invocation.cli, { ...entryEnv, ...(invocation.env ?? {}), PIPELINE_AGENT_NAME: name, PIPELINE_AGENT_WORK: work ?? name, PIPELINE_AGENT_MODE: mode, PIPELINE_USAGE_FILE: usageFile, ...extraEnv, ...intercomEnv(intercom) });
   refuseRealAgentInTests(invocation, env, name);
   const guard = protectedSnapshot(config, cwd, work ?? name);
   const started = Date.now();
@@ -512,7 +519,7 @@ export function runAgentAsync(config, { name, task, mode = 'read', entry = null,
   let env;
   try {
     prepared = prepare(config, { name, task, mode, entry, noSubagents, cwd, promptFile, effort, intercom, cleanCode });
-    env = childEnv({ ...prepared.entryEnv, ...(prepared.invocation.env ?? {}), PIPELINE_AGENT_NAME: name, PIPELINE_AGENT_WORK: work ?? name, PIPELINE_AGENT_MODE: mode, PIPELINE_USAGE_FILE: prepared.usageFile, ...extraEnv, ...intercomEnv(intercom) });
+    env = agentChildEnv(config, prepared.invocation.cli, { ...prepared.entryEnv, ...(prepared.invocation.env ?? {}), PIPELINE_AGENT_NAME: name, PIPELINE_AGENT_WORK: work ?? name, PIPELINE_AGENT_MODE: mode, PIPELINE_USAGE_FILE: prepared.usageFile, ...extraEnv, ...intercomEnv(intercom) });
     refuseRealAgentInTests(prepared.invocation, env, name);
   } catch (error) {
     return Promise.reject(error);

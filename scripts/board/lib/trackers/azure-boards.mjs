@@ -350,7 +350,7 @@ export function azureBoardsTracker(config, { send } = {}) {
     return batch(ids).map((w) => {
       const tk = fromItem(w);
       const status = w.fields?.['System.State'] ?? null;
-      return boardItem(config, tk, { itemId: w.id, lane: laneOf(config, status), status, repo: project, fields: readFields(w.fields) });
+      return boardItem(config, tk, { itemId: w.id, lane: laneOf(config, status, tk.labels), status, repo: project, fields: readFields(w.fields) });
     });
   }
 

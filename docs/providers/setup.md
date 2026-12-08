@@ -70,13 +70,13 @@ Generated from `scripts/factory/lib/interview.mjs`. "When it applies" questions 
 | Ticket board | `tracker.board` | The board (Jira board id; Azure DevOps team; GitHub project number; blank: find or create it)? | text | always |
 | Ticket board | `tracker.existing` | Use an existing board as it is (yes), or let `board setup` create the missing lanes, labels and fields (no)? Existing statuses are never renamed or removed either way. | bool | always |
 | Ticket board | `tracker.shared` | Is the board shared with other teams or repositories? (setup then changes nothing that is not this repository's) | bool | always |
-| Ticket board | `tracker.lanes.backlog` | The board's status or column for the pipeline's "backlog" lane? | text | always |
-| Ticket board | `tracker.lanes.ready` | The board's status or column for the pipeline's "ready" lane? | text | always |
-| Ticket board | `tracker.lanes.inProgress` | The board's status or column for the pipeline's "inProgress" lane? | text | always |
-| Ticket board | `tracker.lanes.testing` | The board's status or column for the pipeline's "testing" lane? | text | always |
-| Ticket board | `tracker.lanes.review` | The board's status or column for the pipeline's "review" lane? | text | always |
-| Ticket board | `tracker.lanes.failed` | The board's status or column for the pipeline's "failed" lane? | text | always |
-| Ticket board | `tracker.lanes.done` | The board's status or column for the pipeline's "done" lane? | text | always |
+| Ticket board | `tracker.lanes.backlog` | The board's status or column for the pipeline's "backlog" lane? | text | when it applies |
+| Ticket board | `tracker.lanes.ready` | The board's status or column for the pipeline's "ready" lane? | text | when it applies |
+| Ticket board | `tracker.lanes.inProgress` | The board's status or column for the pipeline's "inProgress" lane? | text | when it applies |
+| Ticket board | `tracker.lanes.testing` | The board's status or column for the pipeline's "testing" lane? | text | when it applies |
+| Ticket board | `tracker.lanes.review` | The board's status or column for the pipeline's "review" lane? | text | when it applies |
+| Ticket board | `tracker.lanes.failed` | The board's status or column for the pipeline's "failed" lane? | text | when it applies |
+| Ticket board | `tracker.lanes.done` | The board's status or column for the pipeline's "done" lane? | text | when it applies |
 | Ticket board | `tracker.user` | The environment variable that will hold the Jira user (Cloud: the account e-mail; Data Center with a personal access token: leave blank)? | text | when it applies |
 | Ticket board | `tracker.token` | The environment variable that will hold the board token? | a variable NAME | when it applies |
 | Ticket board | `tracker.command` | The command that implements the tracker contract (docs/providers/custom.md)? | text | when it applies |

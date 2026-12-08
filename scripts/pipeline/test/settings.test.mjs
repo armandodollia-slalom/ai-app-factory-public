@@ -98,6 +98,10 @@ test('a section set to null or a plain value is refused, naming the section; a n
   assert.deepEqual(settingsProblems({ analysis: null }), []);
 });
 
+test('tracker.lanes takes a status name, or for Jira a label on a status', () => {
+  assert.deepEqual(settingsProblems({ tracker: { type: 'jira', lanes: { review: 'In Review', failed: { label: 'factory-failed', status: 'In Progress' } } } }), []);
+});
+
 // Council r1 (sol-05): reads through the settings accessor count, and a name in a comment is not a read.
 test('the check sees setting(config, name) reads, and a setting named only in a comment is read nowhere; readBy names the file that reads it', (t) => {
   const root = tmp(t, 'settings-accessor-');

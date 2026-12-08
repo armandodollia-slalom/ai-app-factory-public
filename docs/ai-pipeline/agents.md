@@ -81,6 +81,8 @@ Each member is read-only on every CLI, as above. When a later scope objection to
 | Codex (`codex`) | `exec --json` with a `read-only` or `workspace-write` sandbox | a pool entry with `"cli": "codex"`, for example a second reviewer model |
 | a custom command | `PIPELINE_AGENT_CMD`, or a pool entry's `cmd`; the prompt on stdin | reports usage through `PIPELINE_USAGE_FILE` ([costs](costs.md#how-usage-is-captured)) |
 
+An agent runs with no credentials of the harness in its environment: the CLI keeps its own login variables, and any other login is named in `isolation.keepEnv` ([internals.md](../internals.md#child-environments)). A Claude agent gets the guard hook, the lsp hook and the `lsp` server on its command line and no other MCP server.
+
 Which models the pipeline may run is the model pool ([models.md](models.md)): by default `opus` and `sonnet` on Claude Code and `sol` on Codex.
 
 ## Models

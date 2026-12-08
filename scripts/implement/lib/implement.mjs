@@ -15,6 +15,7 @@ import { INSTALL_ROOT, deepMerge, loadConfig } from '../../pipeline/lib/config.m
 import { formatBugs, normalizeBugs } from '../../pipeline/lib/decisions.mjs';
 import { addWorktree, git, implChanges, revExists } from '../../pipeline/lib/git.mjs';
 import { TICKET_FILES, decisionsBlock, readDecisions } from '../../pipeline/lib/human-decisions.mjs';
+import { repoEnv } from '../../pipeline/lib/isolation.mjs';
 import { loadState, RUN_CONDITIONS_FILE, metricsFile, readMetrics, readMetricsLocal, updateState } from '../../pipeline/lib/state.mjs';
 import { runDied } from '../../pipeline/lib/recovery.mjs';
 import { prsDisabled, runTags } from '../../pipeline/lib/run-tags.mjs';
@@ -997,7 +998,7 @@ async function implementStoryInner(config, opts, holder) {
   // plan's lint precheck found no node_modules there).
   const prepareCmd = prep.config.implement?.prepareCmd;
   if (prep.created && prepareCmd) {
-    const r = run('sh', ['-c', prepareCmd], { cwd: worktree, timeoutSec: setting(prep.config, 'implement.timeoutsSec.checks') });
+    const r = run('sh', ['-c', prepareCmd], { cwd: worktree, env: repoEnv(prep.config), timeoutSec: setting(prep.config, 'implement.timeoutsSec.checks') });
     log(`${key}: prepareCmd ${r.status === 0 ? 'ran' : `failed (exit ${r.status}); continuing`} in the new worktree`);
   }
   // Epic delivery: the epic design note (written by the epic plan) goes to the orchestrator's plan.

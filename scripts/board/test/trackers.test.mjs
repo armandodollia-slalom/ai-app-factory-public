@@ -4,6 +4,7 @@
 // pagination, an auth failure, a 429 retry and a self-hosted base URL. GitHub's adapter is checked
 // against the in-memory GitHub of fake-github.mjs; the board stage's own tests cover the rest of it.
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -17,10 +18,16 @@ import { metaBlock, splitDescription } from '../lib/trackers/azure-boards.mjs';
 import { githubTracker } from '../lib/trackers/github.mjs';
 import { fetchTickets, readMeta, ticketDir, ticketFile } from '../lib/source.mjs';
 import { newCommand } from '../lib/ticket-commands.mjs';
+import { SETTLED, applyEvent } from '../lib/flow.mjs';
+import { syncEpicColumns } from '../lib/board.mjs';
+import { upsertEpicEvidence } from '../lib/epics.mjs';
+import { syncVideos } from '../lib/sync.mjs';
+import { seedTicket } from '../../pipeline/test/fixtures/tickets.mjs';
 import { fakeGitHub } from './fake-github.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const SERVER = path.join(here, 'fixtures', 'fake-tracker-server.mjs');
+const BOARD_CLI = path.resolve(here, '..', 'board.mjs');
 const TEMPLATE = /## Template\n\n```markdown\n([\s\S]*?)```/.exec(fs.readFileSync(path.join(here, '../../../docs/ai-pipeline/writing-stories.md'), 'utf8'))[1];
 const RICH = `${TEMPLATE}
 ## More
@@ -314,6 +321,378 @@ describe('Jira Data Center (REST v2, wiki markup, self-hosted base path)', () =>
 });
 
 // ---------------------------------------------------------------------------------------------
+// The team's Jira project is shared: the factory lists, moves and changes only the tickets of its board (the
+// board's saved filter, or `tracker.scope`), and still reads any ticket asked for by key.
+describe('Jira board scope', () => {
+  let fake;
+  let tracker;
+  const auth = `Basic ${Buffer.from('me@example.com:jira-secret').toString('base64')}`;
+  const jiraConfig = (extra = {}) => baseConfig({ type: 'jira', deployment: 'cloud', url: fake.url, project: 'SHOP', auth: { user: '${TRACKER_TEST_JIRA_USER}', token: '${TRACKER_TEST_JIRA_TOKEN}' }, board: { id: 7 }, ...extra });
+  const issue = (key, team, { labels = [], summary = `Story ${key}` } = {}) => ({ key, id: key.replace(/\D/g, ''), fields: { summary, description: null, issuetype: { name: 'Story' }, labels, status: { id: '2', name: 'Ready', statusCategory: { key: 'new' } }, parent: null, updated: '2026-11-01T00:00:00Z', issuelinks: [], assignee: null, customfield_10050: { value: team } } });
+  const searches = async () => (await fake.state()).requests.filter((r) => r.path.endsWith('/search/jql'));
+  const writesTo = async (key) => (await fake.state()).requests.filter((r) => r.method !== 'GET' && r.path.includes(`/issue/${key}`));
+  before(async () => {
+    process.env.TRACKER_TEST_JIRA_USER = 'me@example.com';
+    process.env.TRACKER_TEST_JIRA_TOKEN = 'jira-secret';
+    fake = await startFake('jira-cloud', { auth });
+    await fake.seed({ filters: { 10: { field: 'customfield_10050', value: 'Payments' } }, issues: { 'SHOP-1': issue('SHOP-1', 'Payments', { labels: ['factory-key-PROMO-1'], summary: 'Coupon entry' }), 'SHOP-2': issue('SHOP-2', 'Payments', { summary: 'Coupon list' }), 'SHOP-3': issue('SHOP-3', 'Other', { labels: ['factory-key-PROMO-9'], summary: 'Coupon admin' }) } });
+    tracker = trackerFor(jiraConfig());
+  });
+  after(() => fake.close());
+
+  it('lists, searches, finds and board items only inside the board filter', async () => {
+    assert.deepEqual(tracker.tickets.list().map((t) => t.id).sort(), ['SHOP-1', 'SHOP-2']);
+    assert.deepEqual(tracker.tickets.search({ text: 'Coupon' }).map((t) => t.id), ['SHOP-1', 'SHOP-2']);
+    assert.equal(tracker.tickets.find('PROMO-1'), 'SHOP-1');
+    assert.equal(tracker.tickets.find('PROMO-9'), null, 'a factory key on another team\'s ticket is not found');
+    assert.deepEqual(tracker.board.items().map((i) => i.id).sort(), ['SHOP-1', 'SHOP-2']);
+    assert.ok(tracker.board.items().every((i) => i.inScope === true));
+    const sent = await searches();
+    assert.ok(sent.length >= 5);
+    assert.ok(sent.every((r) => r.body.jql.startsWith('filter = 10 AND ')), sent.map((r) => r.body.jql).join('\n'));
+    assert.equal((await fake.state()).requests.filter((r) => r.path === '/rest/agile/1.0/board/7/configuration').length, 1, 'the board\'s filter is read once');
+  });
+
+  it('a write to a ticket outside the scope is refused; a read works', async () => {
+    assert.equal(tracker.tickets.get('SHOP-3').id, 'SHOP-3');
+    assert.equal(tracker.tickets.comments('SHOP-3').length, 0);
+    assert.throws(() => tracker.tickets.comment('SHOP-3', 'x'), (e) => e.code === 'scope' && /^SHOP-3 is not on board 7 \(tracker\.board\.id \/ tracker\.scope\): the factory reads it but never changes it$/.test(e.message));
+    assert.throws(() => tracker.board.move('SHOP-3', 'inProgress'), (e) => e.code === 'scope');
+    assert.throws(() => tracker.board.moveItem('SHOP-3', 'inProgress'), (e) => e.code === 'scope');
+    assert.throws(() => tracker.tickets.update('SHOP-3', { title: 'x' }), (e) => e.code === 'scope');
+    assert.throws(() => tracker.tickets.update('SHOP-3', { state: 'closed' }), (e) => e.code === 'scope');
+    assert.throws(() => tracker.tickets.setParent('SHOP-3', 'SHOP-1'), (e) => e.code === 'scope');
+    assert.throws(() => tracker.tickets.editComment('SHOP-3', '1', 'x'), (e) => e.code === 'scope');
+    assert.throws(() => tracker.tickets.attach('SHOP-3', { name: 'a.png', data: Buffer.from([1]) }), (e) => e.code === 'scope');
+    assert.throws(() => tracker.tickets.link('SHOP-3', { url: 'https://x/pr/1' }), (e) => e.code === 'scope');
+    assert.throws(() => tracker.board.fields.set('SHOP-3', { severity: 'High' }), (e) => e.code === 'scope');
+    assert.deepEqual(await writesTo('SHOP-3'), [], 'nothing was sent to SHOP-3');
+    assert.equal((await searches()).filter((r) => /key = "SHOP-3"/.test(r.body.jql)).length, 1, 'the scope of a key is asked once');
+    assert.deepEqual(tracker.board.item({ id: 'SHOP-3' }), { id: 'SHOP-3', column: 'ready', status: 'Ready', handsOff: false, inScope: false });
+    assert.deepEqual(tracker.board.item({ id: 'SHOP-1' }), { id: 'SHOP-1', column: 'ready', status: 'Ready', handsOff: false, inScope: true });
+    assert.equal(tracker.tickets.comment('SHOP-1', 'on our board').created, true);
+    assert.equal(tracker.board.move('SHOP-1', 'inProgress'), true);
+  });
+
+  it('tracker.scope is parenthesised and replaces the board filter', async () => {
+    await fake.seed({ issues: { 'SHOP-5': issue('SHOP-5', 'Other', { labels: ['a'] }), 'SHOP-6': issue('SHOP-6', 'Other', { labels: ['b'] }) } });
+    const before1 = (await searches()).length;
+    const scoped = trackerFor(jiraConfig({ scope: 'labels = a OR labels = b' }));
+    assert.deepEqual(scoped.tickets.list().map((t) => t.id), ['SHOP-5', 'SHOP-6']);
+    assert.throws(() => scoped.tickets.comment('SHOP-1', 'x'), (e) => e.code === 'scope' && /SHOP-1 is not on board 7/.test(e.message));
+    const sent = (await searches()).slice(before1);
+    assert.ok(sent.length >= 2);
+    assert.ok(sent.every((r) => r.body.jql.startsWith('(labels = a OR labels = b) AND ')), sent.map((r) => r.body.jql).join('\n'));
+  });
+
+  it('a trailing ORDER BY of a pasted board filter is dropped before the scope is parenthesised', async () => {
+    const before1 = (await searches()).length;
+    const scoped = trackerFor(jiraConfig({ scope: 'labels = a OR labels = b\n  order by Rank ASC, key DESC' }));
+    scoped.tickets.list();
+    const sent = (await searches()).slice(before1);
+    assert.ok(sent.length >= 1);
+    assert.ok(sent.every((r) => r.body.jql.startsWith('(labels = a OR labels = b) AND ') && r.body.jql.split(/order by/i).length === 2), sent.map((r) => r.body.jql).join('\n'));
+  });
+
+  it('a board id that cannot be read is a config error naming the id and the way out', async () => {
+    await fake.fail({ path: '/rest/agile/1.0/board/404/configuration', status: 404, times: 1 });
+    assert.throws(() => trackerFor(jiraConfig({ board: { id: 404 } })).tickets.list(), (e) => e.code === 'config' && /^tracker\.board\.id 404: .+; set tracker\.scope or fix the id$/.test(e.message));
+  });
+
+  it('a board without a saved filter is a config error naming the board; no board id is no scope', async () => {
+    await fake.seed({ boardFilters: { 8: null } });
+    assert.throws(() => trackerFor(jiraConfig({ board: { id: 8 } })).tickets.list(), (e) => e.code === 'config' && /board 8/.test(e.message));
+    const unscoped = trackerFor(jiraConfig({ board: undefined }));
+    assert.equal(unscoped.tickets.list().length, 5);
+    assert.equal(unscoped.board.item({ id: 'SHOP-3' }).inScope, true);
+  });
+
+  it('applyEvent on an out-of-scope ticket returns out-of-scope and moves nothing', async () => {
+    const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'jira-scope-')));
+    temps.push(root);
+    const config = { ...jiraConfig(), root };
+    const was = process.env.PIPELINE_BOARD_OWNER;
+    process.env.PIPELINE_BOARD_OWNER = 'me@box';
+    try {
+      const before1 = (await fake.state()).requests.length;
+      const r = applyEvent(config, 'SHOP-3', { type: 'claim', id: 'claim:1', body: 'Claimed.' });
+      assert.equal(r.status, 'out-of-scope');
+      assert.equal(r.issue.number, 'SHOP-3');
+      assert.ok(SETTLED.has('out-of-scope'), 'the stop hook does not report it again');
+      const sent = (await fake.state()).requests.slice(before1);
+      assert.deepEqual(sent.filter((x) => x.method !== 'GET' && !x.path.endsWith('/search/jql')), [], 'no move, no comment');
+      assert.equal((await fake.state()).issues['SHOP-3'].fields.status.name, 'Ready');
+    } finally {
+      if (was === undefined) delete process.env.PIPELINE_BOARD_OWNER;
+      else process.env.PIPELINE_BOARD_OWNER = was;
+    }
+  });
+
+  it('board claim, board event and the story-start hook say the ticket is not on the team\'s board', async () => {
+    const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'jira-scope-cli-')));
+    temps.push(root);
+    spawnSync('git', ['init', '-q', root]);
+    fs.mkdirSync(path.join(root, '.factory'), { recursive: true });
+    fs.writeFileSync(path.join(root, '.factory/config.json'), JSON.stringify({ tracker: { type: 'jira', deployment: 'cloud', url: fake.url, project: 'SHOP', auth: { user: '${TRACKER_TEST_JIRA_USER}', token: '${TRACKER_TEST_JIRA_TOKEN}' }, board: { id: 7 } } }));
+    seedTicket(root, { key: 'SHOP-3', text: '# SHOP-3: Coupon admin\n\nText.\n' });
+    const env = { ...process.env, PIPELINE_ROOT: root, PIPELINE_HEADLESS: '', PIPELINE_BOARD: '1', PIPELINE_BOARD_OWNER: 'me@box' };
+    // The fake answers from a worker thread, so a blocking CLI run still reaches it.
+    const cli = (...args) => spawnSync(process.execPath, [BOARD_CLI, ...args], { cwd: root, env, input: '{}', encoding: 'utf8' });
+    const line = 'SHOP-3: not on the team\'s board; the factory leaves it alone.';
+    const before1 = (await fake.state()).requests.length;
+    const claimed = cli('claim', 'SHOP-3');
+    assert.equal(claimed.status, 0, claimed.stderr);
+    assert.equal(claimed.stdout.trim(), line);
+    const event = cli('event', 'SHOP-3', 'testing');
+    assert.equal(event.status, 0, event.stderr);
+    assert.equal(event.stdout.trim(), line);
+    const start = cli('hook', 'story-start', 'SHOP-3');
+    assert.equal(start.status, 0, start.stderr);
+    assert.equal(start.stdout.trim(), `Board: ${line}`);
+    const sent = (await fake.state()).requests.slice(before1);
+    assert.deepEqual(sent.filter((x) => x.method !== 'GET' && !x.path.endsWith('/search/jql')), [], 'nothing was written to Jira');
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+// Some statuses belong to people (QA, Ready for Regression), even one in Jira's Done category: no lane, open, never moved.
+describe('Jira hands-off statuses', () => {
+  let fake;
+  let tracker;
+  const auth = `Basic ${Buffer.from('me@example.com:jira-secret').toString('base64')}`;
+  const jiraConfig = () => baseConfig({ type: 'jira', deployment: 'cloud', url: fake.url, project: 'SHOP', auth: { user: '${TRACKER_TEST_JIRA_USER}', token: '${TRACKER_TEST_JIRA_TOKEN}' }, handsOff: ['QA', 'Regression'] });
+  const issue = (key, status, cat) => ({ key, id: key.replace(/\D/g, ''), fields: { summary: `Story ${key}`, description: null, issuetype: { name: 'Story' }, labels: [], status: { id: '9', name: status, statusCategory: { key: cat } }, parent: null, updated: '2026-11-01T00:00:00Z', issuelinks: [], assignee: null } });
+  before(async () => {
+    process.env.TRACKER_TEST_JIRA_USER = 'me@example.com';
+    process.env.TRACKER_TEST_JIRA_TOKEN = 'jira-secret';
+    fake = await startFake('jira-cloud', { auth });
+    await fake.seed({ issues: { 'SHOP-4': issue('SHOP-4', 'Regression', 'done'), 'SHOP-5': issue('SHOP-5', 'QA', 'indeterminate'), 'SHOP-6': issue('SHOP-6', 'Done', 'done') } });
+    tracker = trackerFor(jiraConfig());
+  });
+  after(() => fake.close());
+
+  it('a ticket in a hands-off status has no lane, reads as open, and is never moved', async () => {
+    const item = tracker.board.items().find((i) => i.id === 'SHOP-4');
+    assert.equal(item.lane, null);
+    assert.equal(item.column, null);
+    assert.equal(item.handsOff, true);
+    assert.equal(item.state, 'OPEN');
+    assert.equal(tracker.tickets.get('SHOP-4').state, 'open');
+    assert.deepEqual(tracker.board.item({ id: 'SHOP-5' }), { id: 'SHOP-5', column: null, status: 'QA', handsOff: true, inScope: true });
+    const done = tracker.board.items().find((i) => i.id === 'SHOP-6');
+    assert.deepEqual([done.handsOff, done.lane, done.state], [false, 'done', 'CLOSED']);
+    assert.throws(() => tracker.board.move('SHOP-4', 'done'), (e) => e.code === 'scope' && /hands-off/.test(e.message));
+    assert.throws(() => tracker.board.moveItem('SHOP-5', 'inProgress'), (e) => e.code === 'scope' && /hands-off/.test(e.message));
+    assert.equal((await fake.state()).issues['SHOP-4'].fields.status.name, 'Regression');
+  });
+
+  it('applyEvent returns hands-off and moves nothing; board claim and event say so', async () => {
+    const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'jira-handsoff-')));
+    temps.push(root);
+    spawnSync('git', ['init', '-q', root]);
+    fs.mkdirSync(path.join(root, '.factory'), { recursive: true });
+    const stored = { tracker: { type: 'jira', deployment: 'cloud', url: fake.url, project: 'SHOP', auth: { user: '${TRACKER_TEST_JIRA_USER}', token: '${TRACKER_TEST_JIRA_TOKEN}' }, handsOff: ['QA', 'Regression'] } };
+    fs.writeFileSync(path.join(root, '.factory/config.json'), JSON.stringify(stored));
+    const was = process.env.PIPELINE_BOARD_OWNER;
+    process.env.PIPELINE_BOARD_OWNER = 'me@box';
+    try {
+      const before1 = (await fake.state()).requests.length;
+      const r = applyEvent({ ...jiraConfig(), root }, 'SHOP-4', { type: 'claim', id: 'claim:1', body: 'Claimed.' });
+      assert.equal(r.status, 'hands-off');
+      assert.equal(r.issue.number, 'SHOP-4');
+      assert.ok(SETTLED.has('hands-off'));
+      assert.deepEqual((await fake.state()).requests.slice(before1).filter((x) => x.method !== 'GET' && !x.path.endsWith('/search/jql')), [], 'no move, no comment');
+    } finally {
+      if (was === undefined) delete process.env.PIPELINE_BOARD_OWNER;
+      else process.env.PIPELINE_BOARD_OWNER = was;
+    }
+    seedTicket(root, { key: 'SHOP-5', text: '# SHOP-5: Story\n\nText.\n' });
+    const env = { ...process.env, PIPELINE_ROOT: root, PIPELINE_HEADLESS: '', PIPELINE_BOARD: '1', PIPELINE_BOARD_OWNER: 'me@box' };
+    const cli = (...args) => spawnSync(process.execPath, [BOARD_CLI, ...args], { cwd: root, env, input: '{}', encoding: 'utf8' });
+    const line = 'SHOP-5: in a hands-off status (a person\'s); the factory leaves it where it is.';
+    const claimed = cli('claim', 'SHOP-5');
+    assert.equal(claimed.status, 0, claimed.stderr);
+    assert.equal(claimed.stdout.trim(), line);
+    assert.ok(!/claimed/.test(claimed.stdout));
+    const event = cli('event', 'SHOP-5', 'testing');
+    assert.equal(event.status, 0, event.stderr);
+    assert.equal(event.stdout.trim(), line);
+    const start = cli('hook', 'story-start', 'SHOP-5');
+    assert.equal(start.status, 0, start.stderr);
+    assert.equal(start.stdout.trim(), `Board: ${line}`);
+    assert.equal((await fake.state()).issues['SHOP-5'].fields.status.name, 'QA');
+  });
+  it('board sync leaves a hands-off ticket where it is and counts it as review for its epic', async () => {
+    const withLabels = (i, labels, parent) => ({ ...i, fields: { ...i.fields, labels, parent: parent ? { key: parent } : null } });
+    await fake.seed({ issues: {
+      'SHOP-10': withLabels(issue('SHOP-10', 'Backlog', 'new'), ['epic']),
+      'SHOP-11': withLabels(issue('SHOP-11', 'Regression', 'done'), [], 'SHOP-10'),
+      'SHOP-12': withLabels(issue('SHOP-12', 'Done', 'done'), [], 'SHOP-10'),
+      'SHOP-13': withLabels(issue('SHOP-13', 'QA', 'indeterminate'), ['epic']),
+      'SHOP-14': withLabels(issue('SHOP-14', 'Done', 'done'), [], 'SHOP-13'),
+    } });
+    const config = jiraConfig();
+    const moved = syncEpicColumns(config);
+    assert.deepEqual(moved, ['SHOP-10']);
+    const st = (await fake.state()).issues;
+    assert.equal(st['SHOP-10'].fields.status.name, 'Pending Review');
+    assert.equal(st['SHOP-11'].fields.status.name, 'Regression');
+    assert.equal(st['SHOP-13'].fields.status.name, 'QA', 'a hands-off epic is not moved');
+  });
+  it('every write to a hands-off ticket is refused before anything is sent; reads work', async () => {
+    const writes = async () => (await fake.state()).requests.filter((r) => r.method !== 'GET' && !r.path.endsWith('/search/jql'));
+    const before1 = (await writes()).length;
+    const refused = (e) => e.code === 'scope' && /^SHOP-4 is in Regression, a hands-off status \(tracker\.handsOff\): the factory reads it but never changes it$/.test(e.message);
+    assert.throws(() => tracker.tickets.comment('SHOP-4', 'x'), refused);
+    assert.throws(() => tracker.tickets.editComment('SHOP-4', '1', 'x'), refused);
+    assert.throws(() => tracker.tickets.link('SHOP-4', { url: 'https://x/pr/1' }), refused);
+    assert.throws(() => tracker.tickets.attach('SHOP-4', { name: 'a.png', data: Buffer.from([1]) }), refused);
+    assert.throws(() => tracker.tickets.update('SHOP-4', { labels: { add: ['x'] }, state: 'closed' }), refused);
+    assert.throws(() => tracker.tickets.update('SHOP-4', { assignees: ['u1'] }), refused);
+    assert.throws(() => tracker.tickets.setParent('SHOP-4', 'SHOP-1'), refused);
+    assert.throws(() => tracker.board.fields.set('SHOP-4', { severity: 'High' }), refused);
+    assert.equal((await writes()).length, before1, 'nothing was written');
+    assert.equal(tracker.tickets.get('SHOP-4').id, 'SHOP-4');
+    assert.deepEqual(tracker.tickets.comments('SHOP-4'), []);
+  });
+
+  it('open lists and searches include a hands-off ticket in a Done category; closed ones leave it out', async () => {
+    const ids = (list) => list.map((t) => t.id);
+    assert.ok(ids(tracker.tickets.list({ state: 'open' })).includes('SHOP-4'));
+    assert.ok(!ids(tracker.tickets.list({ state: 'closed' })).includes('SHOP-4'));
+    assert.ok(ids(tracker.tickets.list({ state: 'closed' })).includes('SHOP-6'));
+    assert.ok(ids(tracker.tickets.search({ text: 'Story', state: 'open' })).includes('SHOP-4'));
+    assert.ok(!ids(tracker.tickets.search({ text: 'Story', state: 'closed' })).includes('SHOP-4'));
+    const plain = trackerFor({ ...jiraConfig(), tracker: { ...jiraConfig().tracker, handsOff: undefined } });
+    assert.ok(!ids(plain.tickets.list({ state: 'open' })).includes('SHOP-4'), 'without tracker.handsOff the category decides');
+  });
+
+  it('syncAssignees skips a hands-off child; a board sync with its video ready completes without commenting', async () => {
+    const epic = { ...issue('SHOP-20', 'Backlog', 'new'), fields: { ...issue('SHOP-20', 'Backlog', 'new').fields, issuetype: { name: 'Epic' }, labels: ['epic'], assignee: { accountId: 'u1' } } };
+    const child = (key, status, cat) => ({ ...issue(key, status, cat), fields: { ...issue(key, status, cat).fields, parent: { key: 'SHOP-20' } } });
+    await fake.seed({ issues: { 'SHOP-20': epic, 'SHOP-21': child('SHOP-21', 'QA', 'indeterminate'), 'SHOP-22': child('SHOP-22', 'In Progress', 'indeterminate') } });
+    const changed = tracker.board.syncAssignees('SHOP-20');
+    assert.deepEqual(changed.map((c) => c.number), ['SHOP-22']);
+    assert.equal((await fake.state()).issues['SHOP-21'].fields.assignee, null);
+    upsertEpicEvidence(jiraConfig(), { epicNumber: 'SHOP-20', key: 'PROMO-21', story: { number: 'SHOP-21', status: 'review', pr: 'https://x/pr/1' } });
+    const before1 = ((await fake.state()).comments['SHOP-20'] ?? []).length;
+    const sent = (await fake.state()).requests.length;
+    const logs = [];
+    const added = syncVideos(jiraConfig(), tracker.board.items(), { findVideo: () => ({ url: 'https://x/v.mp4', markdown: '[video](https://x/v.mp4)' }), log: (m) => logs.push(m) });
+    assert.deepEqual(added, []);
+    assert.match(logs.join('\n'), /PROMO-21: feature video not linked: SHOP-21 is in QA/);
+    const st = await fake.state();
+    assert.equal((st.comments['SHOP-21'] ?? []).length, 0, 'no comment on the hands-off story');
+    assert.equal((st.comments['SHOP-20'] ?? []).length, before1, 'the epic evidence is left as it was');
+    assert.deepEqual(st.requests.slice(sent).filter((x) => x.method !== 'GET' && !x.path.endsWith('/search/jql')), []);
+  });
+
+  it('setup flags a hands-off name the project has no status for and a lane status that is also hands-off', () => {
+    const flagged = trackerFor({ ...jiraConfig(), tracker: { ...jiraConfig().tracker, handsOff: ['QA', 'Typo', 'done'] } }).board.setup({ dryRun: true });
+    assert.equal(flagged.manual.filter((m) => /Typo/.test(m) && /tracker\.handsOff/.test(m)).length, 1, flagged.manual.join('\n'));
+    assert.equal(flagged.manual.filter((m) => /"Done"/.test(m) && /lane done/.test(m) && /hands-off/.test(m)).length, 1, flagged.manual.join('\n'));
+    assert.ok(!flagged.manual.some((m) => /"QA"/.test(m)), 'a known hands-off status is not flagged');
+    assert.deepEqual(tracker.board.setup({ dryRun: true }).manual.filter((m) => /handsOff|hands-off/.test(m)), []);
+  });
+
+  it('a blocker in a hands-off status gets no link and no write; a writable blocker is still linked', async () => {
+    await fake.seed({ issues: { 'SHOP-3': issue('SHOP-3', 'Ready', 'new') } });
+    const links = (await fake.state()).links.length;
+    const created = tracker.tickets.create({ type: 'story', title: 'Blocked by QA', blockedBy: ['SHOP-5', 'SHOP-3'] });
+    const st = await fake.state();
+    assert.deepEqual(st.links.slice(links).map((l) => [l.outwardIssue.key, l.inwardIssue.key]), [['SHOP-3', created.id]]);
+    assert.deepEqual(st.requests.filter((r) => r.method !== 'GET' && r.path.includes('/issue/SHOP-5')), []);
+    assert.deepEqual(created.skippedBlockers, [{ id: 'SHOP-5', reason: 'in QA, a hands-off status (tracker.handsOff)' }]);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+// A workflow with no Failed status: the failed lane is In Progress plus the label factory-failed.
+describe('Jira lanes as a label on a status', () => {
+  let fake;
+  let tracker;
+  const auth = `Basic ${Buffer.from('me@example.com:jira-secret').toString('base64')}`;
+  const FAILED = { label: 'factory-failed', status: 'In Progress' };
+  const jiraConfig = () => baseConfig({ type: 'jira', deployment: 'cloud', url: fake.url, project: 'SHOP', auth: { user: '${TRACKER_TEST_JIRA_USER}', token: '${TRACKER_TEST_JIRA_TOKEN}' }, lanes: { failed: FAILED } });
+  const issue = (key, status, cat, labels = []) => ({ key, id: key.replace(/\D/g, ''), fields: { summary: `Story ${key}`, description: null, issuetype: { name: 'Story' }, labels, status: { id: '9', name: status, statusCategory: { key: cat } }, parent: null, updated: '2026-11-01T00:00:00Z', issuelinks: [], assignee: null } });
+  const transitionsSent = async (from) => (await fake.state()).requests.slice(from).filter((r) => r.method === 'POST' && r.path.endsWith('/transitions'));
+  before(async () => {
+    process.env.TRACKER_TEST_JIRA_USER = 'me@example.com';
+    process.env.TRACKER_TEST_JIRA_TOKEN = 'jira-secret';
+    fake = await startFake('jira-cloud', { auth });
+    await fake.seed({ issues: { 'SHOP-2': issue('SHOP-2', 'Ready', 'new', ['story']), 'SHOP-3': issue('SHOP-3', 'Pending Review', 'indeterminate', ['factory-failed']) } });
+    tracker = trackerFor(jiraConfig());
+  });
+  after(() => fake.close());
+
+  it('laneOf: the labelled lane only with its label on its status; otherwise the unlabelled lane', () => {
+    const config = { board: { columns: LANES }, tracker: { type: 'jira', lanes: { failed: FAILED } } };
+    assert.equal(laneOf(config, 'In Progress'), 'inProgress', 'a caller without labels never reads failed');
+    assert.equal(laneOf(config, 'In Progress', ['story']), 'inProgress');
+    assert.equal(laneOf(config, 'in progress', ['factory-failed']), 'failed');
+    assert.equal(laneOf(config, 'Pending Review', ['factory-failed']), 'review');
+    assert.equal(laneOf(config, 'Failed'), null, 'the Failed status is no lane any more');
+  });
+
+  it('failed adds the label on In Progress and reads as failed', async () => {
+    assert.equal(tracker.board.move('SHOP-2', 'failed'), true);
+    const st = (await fake.state()).issues['SHOP-2'].fields;
+    assert.equal(st.status.name, 'In Progress');
+    assert.deepEqual(st.labels, ['story', 'factory-failed']);
+    assert.equal(tracker.board.lane('SHOP-2'), 'failed');
+    assert.equal(tracker.board.item({ id: 'SHOP-2' }).column, 'failed');
+    assert.deepEqual(tracker.board.items({ lane: 'failed' }).map((i) => i.id), ['SHOP-2']);
+    assert.deepEqual(tracker.board.items({ lane: 'inProgress' }).map((i) => i.id), []);
+    assert.equal(tracker.board.move('SHOP-2', 'failed'), false, 'already failed: nothing to change');
+  });
+
+  it('a claim out of failed removes the label without a transition', async () => {
+    const from = (await fake.state()).requests.length;
+    assert.equal(tracker.board.move('SHOP-2', 'inProgress'), true);
+    assert.equal(tracker.board.lane('SHOP-2'), 'inProgress');
+    assert.deepEqual((await fake.state()).issues['SHOP-2'].fields.labels, ['story']);
+    assert.deepEqual(await transitionsSent(from), [], 'no POST /transitions');
+    assert.deepEqual(tracker.board.items({ lane: 'inProgress' }).map((i) => i.id), ['SHOP-2']);
+    assert.equal(tracker.board.move('SHOP-2', 'inProgress'), false);
+  });
+
+  it('a stale label on another status reads as that status lane, and a move off it drops the label', async () => {
+    assert.equal(tracker.board.lane('SHOP-3'), 'review');
+    assert.equal(tracker.board.item({ id: 'SHOP-3' }).column, 'review');
+    assert.equal(tracker.board.items().find((i) => i.id === 'SHOP-3').lane, 'review');
+    assert.deepEqual(tracker.board.items({ lane: 'failed' }).map((i) => i.id), []);
+    assert.equal(tracker.board.move('SHOP-3', 'done'), true);
+    const st = (await fake.state()).issues['SHOP-3'].fields;
+    assert.deepEqual([st.status.name, st.labels], ['Done', []]);
+  });
+
+  it('a move onto the labelled lane\'s own status removes the stale label before the transition', async () => {
+    await fake.seed({ issues: { 'SHOP-4': issue('SHOP-4', 'Ready', 'new', ['factory-failed']) } });
+    const from = (await fake.state()).requests.length;
+    assert.equal(tracker.board.move('SHOP-4', 'inProgress'), true);
+    const writes = (await fake.state()).requests.slice(from).filter((r) => r.method !== 'GET').map((r) => (r.path.endsWith('/transitions') ? 'transition' : 'labels'));
+    assert.deepEqual(writes, ['labels', 'transition']);
+    const st = (await fake.state()).issues['SHOP-4'].fields;
+    assert.deepEqual([st.status.name, st.labels], ['In Progress', []]);
+  });
+
+  it('setup reports the labelled lane by its status and label', () => {
+    const logs = [];
+    const plan = tracker.board.setup({ dryRun: true, log: (m) => logs.push(m) });
+    assert.match(plan.done.join('\n'), /failed -> In Progress \+ label factory-failed/);
+    assert.ok(!plan.manual.some((m) => /"Failed"/.test(m)), 'no Failed status is asked for');
+  });
+
+  it('a labelled lane on a tracker other than Jira fails at load', () => {
+    for (const type of ['azure-boards', 'github', 'gitlab', 'linear']) {
+      assert.throws(() => trackerFor(baseConfig({ type, url: 'https://x.example', project: 'Shop', lanes: { failed: FAILED } })), (e) => e instanceof TrackerError && e.code === 'config' && /tracker\.lanes\.failed/.test(e.message) && /Jira/.test(e.message), type);
+    }
+    assert.throws(() => trackerFor(baseConfig({ type: 'jira', url: 'https://x.atlassian.net', project: 'SHOP', lanes: { failed: { label: 'factory failed', status: 'In Progress' } } })), (e) => e.code === 'config' && /tracker\.lanes\.failed/.test(e.message));
+    assert.throws(() => trackerFor(baseConfig({ type: 'jira', url: 'https://x.atlassian.net', project: 'SHOP', lanes: { failed: { label: 'factory-failed' } } })), (e) => e.code === 'config' && /tracker\.lanes\.failed/.test(e.message));
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
 describe('Azure Boards (Azure DevOps Server base path)', () => {
   let fake;
   let tracker;
@@ -427,5 +806,86 @@ describe('GitHub tracker (in-memory gh)', () => {
     tracker.tickets.update(2, { labels: { add: ['needs-human'] } });
     assert.ok(hub.issues.get(2).labels.includes('needs-human'));
     assert.ok(hub.calls.some((c) => c[0] === 'issue' && c[1] === 'create' && c.includes('--body-file')));
+  });
+});
+
+// A ticket the factory creates carries the fields the board's filter selects on and is checked against it.
+describe('Jira created tickets', () => {
+  let fake;
+  const auth = `Basic ${Buffer.from('me@example.com:jira-secret').toString('base64')}`;
+  const jiraConfig = (extra = {}) => baseConfig({ type: 'jira', deployment: 'cloud', url: fake.url, project: 'SHOP', auth: { user: '${TRACKER_TEST_JIRA_USER}', token: '${TRACKER_TEST_JIRA_TOKEN}' }, board: { id: 7 }, ...extra });
+  const searches = async () => (await fake.state()).requests.filter((r) => r.path.endsWith('/search/jql'));
+  before(async () => {
+    process.env.TRACKER_TEST_JIRA_USER = 'me@example.com';
+    process.env.TRACKER_TEST_JIRA_TOKEN = 'jira-secret';
+    fake = await startFake('jira-cloud', { auth });
+    await fake.seed({ filters: { 10: { field: 'customfield_10050', value: 'Payments' } } });
+  });
+  after(() => fake.close());
+
+  const issueOf = async (key) => (await fake.state()).issues[key];
+  const nextKey = async () => `SHOP-${Object.keys((await fake.state()).issues).length + 1}`;
+
+  it('createFields are set on every created ticket', async () => {
+    const t = trackerFor(jiraConfig({ createFields: { customfield_10050: { value: 'Payments' } } }));
+    const created = t.tickets.create({ type: 'story', title: 'Made by the factory' });
+    assert.deepEqual((await issueOf(created.id)).fields.customfield_10050, { value: 'Payments' });
+    assert.equal(t.board.item({ id: created.id }).inScope, true);
+    assert.equal(t.tickets.comment(created.id, 'follow-up write').created, true);
+  });
+
+  it('a created ticket the index shows late is accepted', async () => {
+    const key = await nextKey();
+    await fake.seed({ searchMisses: { [key]: 2 } });
+    const sleeps = [];
+    const t = trackerFor(jiraConfig({ createFields: { customfield_10050: { value: 'Payments' } } }), { sleep: (ms) => sleeps.push(ms) });
+    const created = t.tickets.create({ type: 'story', title: 'Late in the index' });
+    assert.equal(created.id, key);
+    assert.deepEqual(sleeps, [2000, 2000]);
+    const before = (await searches()).length;
+    assert.equal(t.tickets.comment(key, 'right after create').created, true);
+    assert.equal((await searches()).length, before, 'the confirmed scope is cached; a follow-up write searches nothing');
+  });
+
+  it('a ticket created outside the scope is closed and the create fails', async () => {
+    const key = await nextKey();
+    const sleeps = [];
+    const t = trackerFor(jiraConfig(), { sleep: (ms) => sleeps.push(ms) });
+    assert.throws(() => t.tickets.create({ type: 'story', title: 'Lands outside' }), (e) => e.code === 'scope' && /tracker\.createFields/.test(e.message));
+    assert.equal(sleeps.length, 4, '5 attempts, a pause between');
+    const st = await fake.state();
+    assert.equal(st.issues[key].fields.status.name, 'Done');
+    assert.match(JSON.stringify(st.comments[key]), /Created by the factory outside board 7, closed\. Set tracker\.createFields to the field the board's filter uses\./);
+  });
+
+  it('a failing scope check is treated as not in scope: the ticket is closed and the check error is in the message', async () => {
+    const key = await nextKey();
+    await fake.fail({ path: '/search/jql', status: 500, times: 5 });
+    const t = trackerFor(jiraConfig({ retries: 0 }), { sleep: () => {} });
+    assert.throws(() => t.tickets.create({ type: 'story', title: 'Check fails' }), (e) => e.code === 'scope' && /tracker\.createFields/.test(e.message) && /scope check failed: .*500/.test(e.message));
+    const st = await fake.state();
+    assert.equal(st.issues[key].fields.status.name, 'Done');
+    assert.match(JSON.stringify(st.comments[key]), /Created by the factory outside board 7, closed/);
+  });
+
+  it('a blocker outside the scope gets no link and no write; the create goes through with a note', async () => {
+    await fake.seed({ issues: { 'SHOP-90': { key: 'SHOP-90', id: '90', fields: { summary: 'Other team', description: null, issuetype: { name: 'Story' }, labels: [], status: { id: '2', name: 'Ready', statusCategory: { key: 'new' } }, parent: null, updated: '2026-11-01T00:00:00Z', issuelinks: [], assignee: null, customfield_10050: { value: 'Other' } } } } });
+    const key = await nextKey();
+    const t = trackerFor(jiraConfig({ createFields: { customfield_10050: { value: 'Payments' } } }), { sleep: () => {} });
+    const links = (await fake.state()).links.length;
+    const created = t.tickets.create({ type: 'story', title: 'Blocked by another team', blockedBy: ['SHOP-90'] });
+    assert.equal(created.id, key);
+    assert.equal((await fake.state()).links.length, links, 'no Blocks link');
+    assert.deepEqual((await fake.state()).requests.filter((r) => r.method !== 'GET' && r.path.includes('/issue/SHOP-90')), []);
+    assert.deepEqual(created.skippedBlockers, [{ id: 'SHOP-90', reason: 'not on board 7 (tracker.board.id / tracker.scope)' }]);
+  });
+
+  it('a scope error is thrown even when the close fails, and the comment still lands', async () => {
+    const key = await nextKey();
+    const t = trackerFor(jiraConfig({ lanes: { done: 'No Such Status' } }), { sleep: () => {} });
+    assert.throws(() => t.tickets.create({ type: 'story', title: 'Cannot be closed' }), (e) => e.code === 'scope' && /tracker\.createFields/.test(e.message) && /and could not be closed: .*No Such Status/.test(e.message));
+    const st = await fake.state();
+    assert.notEqual(st.issues[key].fields.status.name, 'Done');
+    assert.match(JSON.stringify(st.comments[key]), /Set tracker\.createFields to the field the board's filter uses/);
   });
 });

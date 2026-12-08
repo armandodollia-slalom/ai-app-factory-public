@@ -21,6 +21,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { INSTALL_ROOT } from '../../pipeline/lib/config.mjs';
+import { repoEnv } from '../../pipeline/lib/isolation.mjs';
 import { appendJsonl, nowIso, readJsonl, runAsync } from '../../pipeline/lib/util.mjs';
 import { RUN_CONDITIONS_FILE, metricsFile } from '../../pipeline/lib/state.mjs';
 import { defaultSettings } from '../../pipeline/lib/settings.mjs';
@@ -88,8 +89,8 @@ export function lspAdapter(config, { mainRoot = INSTALL_ROOT, log = () => {} } =
   const running = new Map(); // worktree -> start result
   const unavailable = new Map(); // worktree -> [server (reason)] when a run had to go without
 
-  const call = async (cmd, args, cwd) => {
-    const r = await runAsync(cmd[0], [...cmd.slice(1), ...args], { cwd, timeoutSec: lsp.timeoutSec });
+  const call = async (cmd, args, cwd, env = undefined) => {
+    const r = await runAsync(cmd[0], [...cmd.slice(1), ...args], { cwd, env, timeoutSec: lsp.timeoutSec });
     return { status: r.status, out: lastJson(r.stdout), stderr: r.stderr };
   };
 
@@ -102,11 +103,11 @@ export function lspAdapter(config, { mainRoot = INSTALL_ROOT, log = () => {} } =
       if (!enabled) return down('lsp tooling not installed');
       const setup = setupCmd(worktree);
       if (setup) {
-        const r = await call(setup, [], worktree);
+        const r = await call(setup, [], worktree, repoEnv(config));
         if (r.status !== 0) log(`lsp: setup reported a problem in ${path.basename(worktree)} (exit ${r.status}); starting anyway`);
       }
       const startOnce = async () => {
-        const r = await call(lspd, ['start', '--worktree', worktree, ...(owns?.length ? ['--owns', ...owns] : [])], worktree);
+        const r = await call(lspd, ['start', '--worktree', worktree, ...(owns?.length ? ['--owns', ...owns] : [])], worktree, repoEnv(config));
         return r.out?.ok ? r.out : down(r.out?.reason ?? r.out?.error ?? (r.stderr.trim().slice(-300) || `lspd start exited ${r.status}`));
       };
       let result = await startOnce();

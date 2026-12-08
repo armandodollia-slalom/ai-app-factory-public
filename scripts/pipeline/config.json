@@ -154,6 +154,12 @@
     }
   },
   "agentOverlayDir": ".factory/agents",
+  "isolation": {
+    "stripEnv": [],
+    "keepEnv": [],
+    "env": {},
+    "keepGitCredentials": false
+  },
   "hooks": {
     "codeAgents": [
       "implementer"

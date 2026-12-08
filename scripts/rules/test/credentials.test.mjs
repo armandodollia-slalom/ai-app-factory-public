@@ -8,7 +8,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { configSecretNames, isCredential, redactText, registerConfigSecrets } from '../../pipeline/lib/redact.mjs';
-import { credentialsOf, withoutCredentials } from '../lib/sandbox.mjs';
+import { credentialsOf, withoutCredentials } from '../../pipeline/lib/isolation.mjs';
 import { tempRepo } from './fixtures/repo.mjs';
 
 const RULES = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../rules.mjs');

@@ -9,6 +9,7 @@ import { INSTALL_ROOT, repoOverlay } from './config.mjs';
 
 import { matchesAny } from '../../implement/lib/plan.mjs';
 import { forkPoint, git } from './git.mjs';
+import { repoEnv } from './isolation.mjs';
 import { run, tail } from './util.mjs';
 import { setting } from './settings.mjs';
 
@@ -103,7 +104,7 @@ export function lintChanged(config, files, { staged = false, base = null, runner
       continue;
     }
     const argv = expand(template, matching);
-    const result = runner(argv[0], argv.slice(1), { cwd: config.root, timeoutSec: 600 });
+    const result = runner(argv[0], argv.slice(1), { cwd: config.root, timeoutSec: 600, env: repoEnv(config) });
     if (result.status === 127) {
       skipped.push(`${argv[0]} was not found on PATH (${ext}: ${matching.length} file(s) not linted)`);
       continue;
