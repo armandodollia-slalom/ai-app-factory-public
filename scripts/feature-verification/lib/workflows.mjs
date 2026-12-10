@@ -13,7 +13,7 @@ import { repoEnv } from '../../pipeline/lib/isolation.mjs';
 import { git, implChanges, mergeBase } from '../../pipeline/lib/git.mjs';
 import { changedLines, lintable, lintChanged, linterName } from '../../pipeline/lib/lint.mjs';
 import { readEvidence, formatEvidence } from './evidence.mjs';
-import { NO_SLOT, holdStorySlot, onLeasedSlot, withAgentSlot } from './slots.mjs';
+import { NO_SLOT, defaultSlotDeps, harnessLoadsScenario, holdStorySlot, loadScenarioFolder, onLeasedSlot, withAgentSlot } from './slots.mjs';
 import {
   INDEX,
   automationFiles,
@@ -416,21 +416,33 @@ export function uiEvidenceErrors(tests) {
     .map((t) => `${t.title}: this UI case records no keyframe of the state it asserts. Bring the element it checks into view and mark it with \`demo.highlight(locator, label)\` before or as you assert it; for a state where something must NOT be shown, mark the place where it would be with \`demo.absent(anchor, label)\` (the \`demo\` fixture of \`e2e/demo.ts\`).`);
 }
 
+// What an agent runs to load the story's scenario on its stack itself, in harness mode (slots.mjs harnessLoadsScenario).
+export const scenarioLoadCommand = (config, story) => `factory teststack load ${config.teststack.scenariosDir}/${story.scenario}`;
+export { harnessLoadsScenario, loadScenarioFolder };
+
+// Harness mode: loads the story's scenario on `slot` before the stack runner starts. Returns the run's error when the
+// load fails (the runner does not run then), else null.
+async function loadStoryScenario(config, story, slot, teststack) {
+  log(`${story.key}: loading the scenario ${story.scenario} on slot ${slot}`);
+  return loadScenarioFolder(config, { stackRoot: config.root, slot, file: path.join(config.root, config.teststack.scenariosDir, story.scenario), teststack });
+}
+
 // Feature verification runs on the test stack. When the repository has a stack runner (`stack: true`) and
 // the plan has cases above the unit layer, at least one of the story's tests must run with it, and (when
-// stories have scenarios) load the story's scenario: otherwise nothing ran against the running services and
-// the scenario is dead (dogfood: 12 functional cases as in-process xUnit tests, a scenario no test
-// loaded, and a backend PR with no recorded API calls). `precheck.requireStack: false` turns this off.
+// stories have scenarios and the tests load them) load the story's scenario: otherwise nothing ran against the
+// running services and the scenario is dead (dogfood: 12 functional cases as in-process xUnit tests, a scenario no
+// test loaded, and a backend PR with no recorded API calls). `precheck.requireStack: false` turns this off.
 export function stackErrors(config, story, plan, tests, runners, scenarioRequired) {
   const stackRunners = runners.filter((r) => r.stack);
   if (!stackRunners.length || config.featureVerification.precheck?.requireStack === false || !tests.size) return [];
   if (!plan.cases.some((c) => ['functional', 'e2e'].includes(String(c.data.layer ?? '').toLowerCase()))) return [];
   const where = stackRunners.map((r) => (r.match ?? r.roots ?? []).join(', ')).filter(Boolean).join(' or ') || 'the stack runner\'s files';
   const onStack = [...tests.keys()].filter((f) => runnerFor(config, f, runners)?.runner.stack);
+  const testsLoad = !harnessLoadsScenario(config);
   if (!onStack.length) {
-    return [`None of the story's tests runs on the test stack. Write the cases that exercise the running services (the main functional and e2e paths: API calls, UI flows) as stack tests (${where}) that load the scenario \`${story.scenario}\` and call the services on the stack's ports; keep in-process test projects for what the stack cannot reach.`];
+    return [`None of the story's tests runs on the test stack. Write the cases that exercise the running services (the main functional and e2e paths: API calls, UI flows) as stack tests (${where})${testsLoad ? ` that load the scenario \`${story.scenario}\` and` : ' that'} call the services on the stack's ports; keep in-process test projects for what the stack cannot reach.`];
   }
-  if (scenarioRequired && story.scenario && !onStack.some((f) => (readRel(config, f) ?? '').includes(story.scenario))) {
+  if (testsLoad && scenarioRequired && story.scenario && !onStack.some((f) => (readRel(config, f) ?? '').includes(story.scenario))) {
     return [`No stack test loads the story's scenario \`${story.scenario}\` (${onStack.join(', ')}): load it before the tests run (the Project context names the helper).`];
   }
   return [];
@@ -462,8 +474,8 @@ async function testsAnalysis(config, base, testFiles) {
 
 // `fullProjects`: also run each affected test project whole, as CI does (after the story's own tests pass). `e2e`: run the
 // story's end-to-end specs on the stack. The automation loop runs rounds without the whole projects and runs them once
-// when the verifier approves (wall-clock, council C4: they ran in every round).
-export async function precheckAutomation(config, story, { skipTests = false, fix = true, fullProjects = true, e2e: runE2e = true } = {}) {
+// when the verifier approves (wall-clock, council C4: they ran in every round). `teststack`: runs a teststack command (a stub in tests).
+export async function precheckAutomation(config, story, { skipTests = false, fix = true, fullProjects = true, e2e: runE2e = true, teststack = defaultSlotDeps.teststack } = {}) {
   const errors = [];
   const status = planStatus(config, story);
   if (status.state !== 'verified') errors.push(`Plan for ${story.key} is ${status.state}: ${status.reasons.join('; ')}.`);
@@ -571,7 +583,10 @@ export async function precheckAutomation(config, story, { skipTests = false, fix
         const counts = testCounts(`${result.stdout ?? ''}\n${result.stderr ?? ''}`);
         const head = git(config.root, ['rev-parse', 'HEAD']).stdout.trim() || null;
         const dirty = Boolean(git(config.root, ['status', '--porcelain', '--untracked-files=no']).stdout.trim());
-        if (result.status === 0 && counts && counts.total === 0) result.status = 1, (result.stderr = `${result.stderr ?? ''}\nno test ran (the run reported 0 tests)`);
+        if (result.status === 0 && counts && counts.total === 0) {
+          result.status = 1;
+          result.stderr = `${result.stderr ?? ''}\nno test ran (the run reported 0 tests)`;
+        }
         // The run's own summary and failed tests, in the log and the record: a pass here and a failure in CI can then be
         // compared test by test (the CANC-1 runs that passed kept no output).
         const text = `${result.stdout ?? ''}\n${result.stderr ?? ''}`;
@@ -591,6 +606,8 @@ export async function precheckAutomation(config, story, { skipTests = false, fix
   // worktree shares. Runs alongside the local runners.
   const onStack = async ({ runner, files: specFiles, run: argv }) => {
     const runSpecs = async (slotEnv) => {
+      const loadError = harnessLoadsScenario(config) ? await loadStoryScenario(config, story, slotEnv.TESTSTACK_SLOT ?? '0', teststack) : null;
+      if (loadError) return [loadError];
       log(`${story.key}: running ${argv.join(' ')}${slotEnv.TESTSTACK_SLOT ? ` on slot ${slotEnv.TESTSTACK_SLOT}` : ''}`);
       const since = nowIso();
       // The verifier needs keyframes from passing tests too; a runner asks for them with its `env`.
@@ -608,7 +625,7 @@ export async function precheckAutomation(config, story, { skipTests = false, fix
       }
       return [error];
     };
-    const onSlot = await onLeasedSlot(config, { key: story.key, specFiles, timeoutSec: config.featureVerification.timeoutsSec.tests }, runSpecs);
+    const onSlot = await onLeasedSlot(config, { key: story.key, specFiles, timeoutSec: config.featureVerification.timeoutsSec.tests }, runSpecs, { ...defaultSlotDeps, teststack });
     if (onSlot) return onSlot;
     const lock = teststackLock(config);
     const deadline = Date.now() + config.featureVerification.timeoutsSec.tests * 1000 * 2;
@@ -645,13 +662,14 @@ function teststackLock(config) {
   return path.join(common, 'pipeline-locks', 'teststack.lock');
 }
 
-function automationTask(config, story, { mode, feedback, implFiles }) {
+export function automationTask(config, story, { mode, feedback, implFiles }) {
   const plan = readPlan(config, story);
   const lines = [
     `Story: ${story.key} (${story.file})`,
     `Mode: ${mode}`,
     `Verified plan: ${story.planDir} (${plan.cases.length} cases: ${plan.cases.map((c) => c.data.id).join(', ')})`,
     `Scenario directory: ${config.teststack.scenariosDir}/${story.scenario} (name: ${story.scenario})`,
+    ...(harnessLoadsScenario(config) ? [`The harness loads the scenario ${story.scenario} before every stack run: your tests must not load it. When you run stack tests yourself, run \`${scenarioLoadCommand(config, story)}\` after \`factory teststack up\` and before each stack run.`] : []),
     'Every test must carry its case id: in its name or title where the language allows it, else where its runner says below.',
     ...taggingLines(config, story.key),
     `Before you finish, run \`${fvCommandFor(config)} precheck ${story.key}\` and fix everything it reports until it prints "precheck passed". It runs the harness's deterministic checks (case coverage, story tags, lint, scenario validation) without the tests; run the story's tests yourself.`,
@@ -1078,10 +1096,12 @@ export function formatRecovery(r) {
 
 // Automation already runs, or already ran on this implementation, and needs no restart. A run that stopped
 // on the plan (`blocked-on-plan`) does need one once the plan is verified (a `fv plan` re-run after the
-// escalation was handled): with the implementation unchanged, nothing else would ever start it again.
+// escalation was handled): with the implementation unchanged, nothing else would ever start it again. So does a verified
+// run whose verification a later stage withdrew (required cases from the PR check clear `verifiedHash`, required.mjs):
+// in a session nothing else restarts it, as `fv require` does for `implement run`.
 export const automationUpToDate = (automation, hash, planState = null) =>
   ['running', 'starting'].includes(automation.status) ||
-  (automation.workingHash === hash && automation.status !== 'interrupted' && !(automation.status === 'blocked-on-plan' && planState === 'verified'));
+  (automation.workingHash === hash && automation.status !== 'interrupted' && !(automation.status === 'blocked-on-plan' && planState === 'verified') && !(automation.status === 'verified' && automation.verifiedHash !== hash));
 
 // Runs after the review stage in the dispatcher. Its gate is the review's approval of the exact
 // implementation now on disk; automation then runs in the background so the agent can finish.

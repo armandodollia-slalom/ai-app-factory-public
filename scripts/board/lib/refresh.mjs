@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { git } from '../../pipeline/lib/git.mjs';
 import { mergeLatestBase } from '../../pipeline/lib/base-merge.mjs';
+import { copyOverlay } from '../../pipeline/lib/overlay.mjs';
 import { setting } from '../../pipeline/lib/settings.mjs';
 import { hostFor } from '../../pipeline/lib/hosts/index.mjs';
 
@@ -69,6 +70,8 @@ export function refreshDirtyPrs(config, { log = () => {}, list = null, mergeBase
       // No hooks in the temporary checkout: the graphify post-checkout hook would build a graph (with read-only
       // cache folders) in it (dogfood C2: the cleanup then failed with EACCES and stopped the refresh).
       if (gitImpl(config.root, ['worktree', 'add', '-q', '--detach', dir, `origin/${pr.headRefName}`], { env }).status !== 0) continue;
+      // A workspace member's overlay, as in every worktree the factory makes (the merge and the push run there).
+      copyOverlay(config.root, dir, { log: (line) => log(`#${pr.number}: ${line}`) });
       const m = mergeBase(dir, pr.baseRefName, { gitImpl, env });
       if (m.conflict) {
         log(`#${pr.number}: merging ${pr.baseRefName} conflicts in ${m.files.join(', ')}; a person resolves it`);

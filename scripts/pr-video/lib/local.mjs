@@ -24,10 +24,12 @@ import { trackerFor } from '../../board/lib/trackers/index.mjs';
 import { pruneRunLocal, removeBaseCheckout } from '../../factory/lib/prune.mjs';
 import { RUN_CONDITIONS_FILE, metricsFile } from '../../pipeline/lib/state.mjs';
 import { apiEvidenceSettings, apiTestOfCase, backendBugs, cardValuesIn, cleanExchange, commentNote, evidenceSection, issueNumberOf, reproductionComment, REPRO_MARKER, scanHits, verifyApiBefore, writeProse } from './api-evidence.mjs';
-import { baseCheckout, bugPairSettings, testOfCase, uiBugs, verifyBefore } from './bugpair.mjs';
+import { baseCheckout, bugPairSettings, namesCase, testOfCase, uiBugs, verifyBefore } from './bugpair.mjs';
 import { automaticScript, caseIdOf, headlineCases, planCases, recordedEvents, scriptSettings, scriptVideos, ticketFor } from './script.mjs';
 import { resolveTools } from './tools.mjs';
 import { INSTALL_ROOT, defaultSettings, setting } from '../../pipeline/lib/settings.mjs';
+import { keysInText, scenarioName } from '../../pipeline/lib/tickets.mjs';
+import { harnessLoadsScenario, loadScenarioFolder } from '../../feature-verification/lib/slots.mjs';
 
 const REDACT_MODULE = path.join(INSTALL_ROOT, 'scripts/pipeline/lib/redact.mjs');
 const readJsonFile = (f) => {
@@ -111,7 +113,7 @@ export function renderRecorded({ videosDir, stageDir, renderDir, tools, log = de
       const afterItem = todo.find((x) => caseIdOf(x.t.title) === caseId);
       const bt = before?.manifest ? testOfCase(before.manifest, caseId) : null;
       const bSteps = bt?.steps && fs.existsSync(path.join(before.dir, bt.steps)) ? JSON.parse(fs.readFileSync(path.join(before.dir, bt.steps), 'utf8')) : null;
-      const verdict = before?.error ? { ok: false, why: `the before run could not be made: ${before.error}` } : !afterItem ? { ok: false, why: 'the fixed branch has no passing recording of the reproduction case' } : verifyBefore({ test: bt, steps: bSteps, after: { steps: afterItem.steps }, healthy: before?.healthy });
+      const verdict = beforeError(before, b.key) ? { ok: false, why: `the before run could not be made: ${beforeError(before, b.key)}` } : !afterItem ? { ok: false, why: 'the fixed branch has no passing recording of the reproduction case' } : verifyBefore({ test: bt, steps: bSteps, after: { steps: afterItem.steps }, healthy: before?.healthy });
       verdicts.push([caseId, verdict.why]);
       if (verdict.ok) {
         chosen = { afterItem, bt, bSteps };
@@ -119,7 +121,7 @@ export function renderRecorded({ videosDir, stageDir, renderDir, tools, log = de
       }
     }
     if (!chosen) {
-      const why = before?.error ? `the before run could not be made: ${before.error}` : verdicts.length > 1 ? `none of its ${verdicts.length} browser cases failed at its check on the base (${verdicts.map(([id, w]) => `${id}: ${w}`).join('; ')})` : verdicts[0][1];
+      const why = beforeError(before, b.key) ? `the before run could not be made: ${beforeError(before, b.key)}` : verdicts.length > 1 ? `none of its ${verdicts.length} browser cases failed at its check on the base (${verdicts.map(([id, w]) => `${id}: ${w}`).join('; ')})` : verdicts[0][1];
       missing.push({ key: b.key, why });
       log(`${b.key}: no before-the-fix video: ${why}`);
       const after = todo.find((x) => caseIdOf(x.t.title) === b.caseIds[0]);
@@ -158,6 +160,77 @@ export function renderRecorded({ videosDir, stageDir, renderDir, tools, log = de
   return entries;
 }
 
+// Why a bug's before run could not be made: the whole run's error, or (harness mode) its ticket's scenario that did not
+// load on the base.
+const beforeError = (before, key) => before?.error ?? before?.unloaded?.[key] ?? null;
+
+// Harness mode: the changed specs by ticket, in order. A spec goes to the first of the PR's tickets (`prTickets`, in
+// order) whose plan cases (TC-<KEY>-<n>) it names; a spec that names none of theirs to the ticket of the first other case
+// it names (an older ticket's spec the change touched); a spec that names no case to the PR's one ticket (none when the
+// PR has several: that group is not recorded, saying why).
+function specsByTicket(root, specs, cases, prTickets, log) {
+  const ownKey = prTickets.length === 1 ? prTickets[0] : null;
+  const groups = new Map();
+  for (const spec of specs) {
+    const text = fs.existsSync(path.join(root, spec)) ? fs.readFileSync(path.join(root, spec), 'utf8') : '';
+    const named = [...new Set(cases.filter((c) => namesCase(text, c.id)).map((c) => c.plan))];
+    const mine = prTickets.filter((k) => named.includes(k));
+    if (mine.length > 1) log(`${spec} names cases of ${mine.join(', ')}: it is recorded once, after the scenario of ${mine[0]}`);
+    const key = mine[0] ?? named[0] ?? ownKey;
+    groups.set(key, [...(groups.get(key) ?? []), spec]);
+  }
+  return [...groups].map(([key, list]) => ({ key, specs: list, grep: null }));
+}
+
+// Harness mode: the bugs' reproduction cases by ticket (one bug can be both a UI and a backend bug).
+function reproByTicket(bugs) {
+  const groups = new Map();
+  for (const b of bugs) {
+    const g = groups.get(b.key) ?? { key: b.key, specs: [], caseIds: [] };
+    groups.set(b.key, { key: b.key, specs: [...new Set([...g.specs, ...b.specs])], caseIds: [...new Set([...g.caseIds, ...b.caseIds])] });
+  }
+  return [...groups.values()].map((g) => ({ key: g.key, specs: g.specs, grep: g.caseIds.join('|') }));
+}
+
+// Harness mode (featureVerification.scenarioLoad "harness": the specs never load a scenario themselves): each group
+// ({ key, specs, grep }) is recorded after its ticket's scenario loads on the stack of `stackRoot` (null: this
+// checkout's). The scenario is always this checkout's folder, by absolute path, so a bug's base stack gets the branch's
+// new scenario. The e2e reporter replaces videosDir on every run, so each group's output moves aside and videosDir ends
+// with all of them under one manifest. Returns { exitCode (the first failing recording's), unloaded: [{ key, specs,
+// why }] }: the groups not recorded, because their scenario did not load.
+async function recordByTicket(groups, { root, config, stackRoot, videosDir, record, loadScenario, log }) {
+  const parts = `${videosDir}-tickets`;
+  // An earlier run's recordings never stand in for a group that was not recorded.
+  for (const dir of [videosDir, parts]) fs.rmSync(dir, { recursive: true, force: true });
+  const tests = [];
+  const unloaded = [];
+  let exitCode = 0;
+  for (const [i, g] of groups.entries()) {
+    const why = g.key
+      ? await loadScenario(stackRoot ?? root, path.join(root, setting(config, 'teststack.scenariosDir'), scenarioName(g.key)))
+      : 'the harness loads each ticket\'s scenario, and these specs have no ticket (they name no plan case, and the PR has no single ticket)';
+    if (why) {
+      log(`${g.key ?? 'no ticket'}: ${g.specs.join(', ')} not recorded: ${why}`);
+      unloaded.push({ ...g, why: why.split('\n')[0] });
+      continue;
+    }
+    const code = await record(g.specs, g.grep, stackRoot);
+    if (exitCode === 0 && code !== 0) exitCode = code;
+    if (!fs.existsSync(videosDir)) continue;
+    fs.mkdirSync(parts, { recursive: true });
+    fs.renameSync(videosDir, path.join(parts, String(i)));
+    const under = (p) => `${i}/${p}`;
+    for (const t of readJsonFile(path.join(parts, String(i), 'manifest.json'))?.tests ?? []) {
+      tests.push({ ...t, videos: (t.videos ?? []).map(under), keyframes: (t.keyframes ?? []).map((k) => ({ ...k, path: under(k.path) })), ...(t.steps ? { steps: under(t.steps) } : {}) });
+    }
+  }
+  if (fs.existsSync(parts)) {
+    fs.renameSync(parts, videosDir);
+    if (tests.length) writeText(path.join(videosDir, 'manifest.json'), `${JSON.stringify({ tests }, null, 2)}\n`);
+  }
+  return { exitCode, unloaded };
+}
+
 // The automatic lines of a before-the-fix recording: the opening says it shows the problem, the failing step says what
 // the screen showed instead, and the close names it as the problem the change fixes.
 function beforeScript(steps, env) {
@@ -184,7 +257,7 @@ function backendEvidence({ root, config, key, backend, before, afterManifest, se
     const verdicts = [];
     let chosen = null;
     for (const id of b.caseIds) {
-      const v = before.error ? { ok: false, why: `the before run could not be made: ${before.error}` } : verifyApiBefore({ before: apiTestOfCase(before.manifest, id), after: apiTestOfCase(afterManifest, id), healthy: before.healthy, beforeFailed: before.exitCode != null && before.exitCode !== 0 && !before.manifest });
+      const v = beforeError(before, b.key) ? { ok: false, why: `the before run could not be made: ${beforeError(before, b.key)}` } : verifyApiBefore({ before: apiTestOfCase(before.manifest, id), after: apiTestOfCase(afterManifest, id), healthy: before.healthy, beforeFailed: before.exitCode != null && before.exitCode !== 0 && !before.manifest });
       verdicts.push([id, v.why]);
       if (v.ok) {
         chosen = { id, v };
@@ -192,7 +265,7 @@ function backendEvidence({ root, config, key, backend, before, afterManifest, se
       }
     }
     if (!chosen) {
-      const why = redactText(before.error ? `the before run could not be made: ${before.error}` : verdicts.length > 1 ? `none of its ${verdicts.length} reproduction cases failed at its check on the base (${verdicts.map(([id, w]) => `${id}: ${w}`).join('; ')})` : verdicts[0][1], { env }).text;
+      const why = redactText(beforeError(before, b.key) ? `the before run could not be made: ${beforeError(before, b.key)}` : verdicts.length > 1 ? `none of its ${verdicts.length} reproduction cases failed at its check on the base (${verdicts.map(([id, w]) => `${id}: ${w}`).join('; ')})` : verdicts[0][1], { env }).text;
       items.push({ key: b.key, title: ticket.title, ev: { ok: false }, why });
       findings.push({ id: `API-NO-REPRO-${b.key}`, severity: 'minor', title: `The bug ${b.key} could not be reproduced before the fix`, detail: why });
       log(`${b.key}: no before evidence: ${why}`);
@@ -243,7 +316,9 @@ function backendEvidence({ root, config, key, backend, before, afterManifest, se
 }
 
 // The whole local step for one story branch. Returns { video, api, entries, note }. Never opens or edits a PR.
-export async function produceLocal({ root, config, base, key, headSha, host, deps = {}, log = defaultLog, env = process.env }) {
+// `tickets`: the PR's ticket keys, as the delivery passes them (`--tickets`); null (a manual run) reads the ticket key in
+// the branch name.
+export async function produceLocal({ root, config, base, key, headSha, host, tickets = null, deps = {}, log = defaultLog, env = process.env }) {
   const settings = { ...defaultSettings().prVideo, ...(config.prVideo ?? {}) };
   const tools = deps.tools ?? resolveTools(config, { env });
   const folder = keyFolder(key);
@@ -283,6 +358,11 @@ export async function produceLocal({ root, config, base, key, headSha, host, dep
     const beforeDir = `${videosDir}-before`;
     // `stackRoot`: the checkout whose stack is up; the specs' own stack calls (loading a scenario) go to it.
     const record = (files, grep = null, stackRoot = null) => sh(`${settings.recordCmd.replace('{specs}', files.map((s) => JSON.stringify(s)).join(' '))}${grep ? ` --retries 0 --grep ${JSON.stringify(grep)}` : ''}`, { ...demoEnv(tools, env, { tickets: ticketTitles(root, stateDir), timeoutSec: settings.testTimeoutSec, config }), ...(stackRoot ? { TESTSTACK_ROOT: stackRoot } : {}) });
+    // featureVerification.scenarioLoad "harness": each ticket's specs are recorded after its scenario loads (recordByTicket),
+    // by default with `teststack load` on the slot this step leased (pr-video.mjs sets TESTSTACK_SLOT when the stack comes up).
+    const harness = harnessLoadsScenario(config);
+    const loadScenario = deps.loadScenario ?? ((stackRoot, file) => (env.TESTSTACK_SLOT ? loadScenarioFolder(config, { stackRoot, slot: env.TESTSTACK_SLOT, file }) : `The harness could not load the scenario ${path.basename(file)}: this step holds no test-stack slot (TESTSTACK_SLOT is not set)`));
+    const byTicket = (groups, stackRoot) => recordByTicket(groups, { root, config, stackRoot, videosDir, record, loadScenario, log: (m) => log(`${key}: ${m}`) });
     const timing = (side, seconds, extra = {}) => {
       try {
         appendJsonl(metricsFile(config, RUN_CONDITIONS_FILE), [{ ts: new Date().toISOString(), story: key, kind: 'demo-recording', side, seconds: Math.round(seconds), ...extra }]);
@@ -292,17 +372,23 @@ export async function produceLocal({ root, config, base, key, headSha, host, dep
     };
     // Bugs first: the reproduction against the application built from the merge base (its own checkout and image tags),
     // on the same slot, then the stack goes down and the fixed branch's comes up.
-    const before = { manifest: null, healthy: null, base: null, error: null, exitCode: null };
+    const before = { manifest: null, healthy: null, base: null, error: null, exitCode: null, unloaded: {} };
     fs.rmSync(beforeDir, { recursive: true, force: true });
     const reproSpecs = [...new Set([...bugs, ...backend].flatMap((b) => b.specs))];
     const reproCases = [...new Set([...bugs, ...backend].flatMap((b) => b.caseIds))];
     if (reproCases.length) {
       const started = Date.now();
       try {
-        before.base = (deps.baseCheckout ?? baseCheckout)(root, base, stateDir);
+        before.base = (deps.baseCheckout ?? baseCheckout)(root, base, stateDir, { log: (m) => log(`${key}: ${m}`) });
         const up = deps.stackUp ? await deps.stackUp(before.base.dir) : 0;
         if (up !== 0) throw new Error(`the test stack built from the base ${before.base.sha.slice(0, 7)} did not start (exit ${up})`);
-        before.exitCode = await record(reproSpecs, reproCases.join('|'), before.base.dir);
+        if (harness) {
+          const r = await byTicket(reproByTicket([...bugs, ...backend]), before.base.dir);
+          before.exitCode = r.exitCode;
+          before.unloaded = Object.fromEntries(r.unloaded.map((u) => [u.key, u.why]));
+        } else {
+          before.exitCode = await record(reproSpecs, reproCases.join('|'), before.base.dir);
+        }
         before.healthy = deps.stackHealthy ? deps.stackHealthy(before.base.dir) : true;
       } catch (error) {
         before.error = String(error?.message ?? error);
@@ -319,12 +405,18 @@ export async function produceLocal({ root, config, base, key, headSha, host, dep
       timing('before', (Date.now() - started) / 1000, { bugs: [...bugs, ...backend].map((b) => b.key), base: before.base?.sha ?? null });
     }
     let recorded;
+    let unloaded = [];
     const started = Date.now();
     try {
       const up = deps.stackUp ? await deps.stackUp(root) : 0;
       if (up !== 0) throw new Error(`the test stack did not start (exit ${up})`);
       // A backend-only change runs only its bugs' reproduction cases (nothing to film).
-      recorded = scope.video ? await record(specs) : await record(reproSpecs, backend.flatMap((b) => b.caseIds).join('|'));
+      if (harness) {
+        const prTickets = tickets?.length ? tickets : [...keysInText(key)].slice(0, 1);
+        ({ exitCode: recorded, unloaded } = await byTicket(scope.video ? specsByTicket(root, specs, cases, prTickets, (m) => log(`${key}: ${m}`)) : reproByTicket(backend), null));
+      } else {
+        recorded = scope.video ? await record(specs) : await record(reproSpecs, backend.flatMap((b) => b.caseIds).join('|'));
+      }
     } finally {
       deps.stackDown?.(root, { release: true });
     }
@@ -332,6 +424,8 @@ export async function produceLocal({ root, config, base, key, headSha, host, dep
     if (recorded !== 0) log(`${key}: a demo spec failed (exit ${recorded}); its video is marked failed`);
     const runAgent = deps.runAgent ?? defaultRunAgent;
     const entries = scope.video ? renderRecorded({ videosDir, stageDir: stage, renderDir, tools, log, env, root, config, key, runAgent, cases, bugs, before: { ...before, dir: beforeDir } }) : [];
+    // A spec whose ticket's scenario did not load was not recorded: its video is failed, saying why.
+    if (scope.video) for (const u of unloaded) for (const spec of u.specs) entries.push({ title: spec, file: spec, ok: false, failed: true, blocked: redactText(u.why, { env }).text });
     const api = backendEvidence({ root, config, key, backend, before, afterManifest: readJsonFile(path.join(videosDir, 'manifest.json')), settings: apiSettings, runAgent, postComment: deps.postComment ?? ((issue, body, opts) => trackerFor(config).tickets.comment(issue, body, opts)), env, log, stateDir, renderDir });
     const findings = [
       ...entries.filter((e) => e.pair?.side === 'before' && e.missing).map((e) => ({ id: `DEMO-NO-REPRO-${e.pair.key}`, severity: 'minor', title: `The bug ${e.pair.key} could not be shown before the fix`, detail: e.missing })),

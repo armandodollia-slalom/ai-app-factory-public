@@ -14,6 +14,7 @@ import { IMPLEMENTER, ceiling, runAgent } from '../../pipeline/lib/agents.mjs';
 import { INSTALL_ROOT, deepMerge, loadConfig } from '../../pipeline/lib/config.mjs';
 import { formatBugs, normalizeBugs } from '../../pipeline/lib/decisions.mjs';
 import { addWorktree, git, implChanges, revExists } from '../../pipeline/lib/git.mjs';
+import { copyOverlay } from '../../pipeline/lib/overlay.mjs';
 import { TICKET_FILES, decisionsBlock, readDecisions } from '../../pipeline/lib/human-decisions.mjs';
 import { repoEnv } from '../../pipeline/lib/isolation.mjs';
 import { loadState, RUN_CONDITIONS_FILE, metricsFile, readMetrics, readMetricsLocal, updateState } from '../../pipeline/lib/state.mjs';
@@ -512,6 +513,9 @@ export function prepareWorktree(config, { key, file, base: base0, branch, worktr
       return { error: `merging ${other} conflicts; resolve it by hand in ${worktree}` };
     }
   }
+  // A workspace member's overlay (settings, agents, pointer, records), new or refreshed in a reused worktree. After the
+  // merges, so a path they brought in tracked stays the team's.
+  copyOverlay(config.root, worktree, { log: (line) => log(`${key}: ${line}`) });
   // The ticket (story, metadata, its own mockups) goes into the worktree's ticket cache, so the review,
   // feature verification and PR check stages there read the same text. A resumed run keeps the worktree's copy (it may
   // carry the implementer's Implementation Notes).
@@ -1775,6 +1779,10 @@ export function holdOpenPr(wt, pr, why, { io = deliveryIo(wt) } = {}) {
 
 // The effects the delivery has on the outside (the branch push, the CI gate, the host's PR, the gate's rating, the board),
 // one place, injectable for fixture tests.
+// The `pr-video local` arguments of a delivery: the PR's tickets go with it (`--tickets`), so a harness-loaded scenario is
+// the right ticket's whatever the branch is called (an epic group's branch names the epic, not its tickets).
+export const demoVideoArgs = ({ base, branch, head, keys = [], resultFile }) => ['local', '--base', base, '--key', branch, '--head-sha', head, '--result', resultFile, ...(keys.length ? ['--tickets', keys.join(',')] : [])];
+
 // Whether the repository wants demo videos (features.demoVideo in .factory/factory.json).
 function demoVideoOn(worktree) {
   return readJson(path.join(worktree, '.factory/factory.json'), {})?.features?.demoVideo === true;
@@ -1800,12 +1808,12 @@ export function deliveryIo(wt) {
       }
     },
     media: ({ folder, head }) => preOpenMedia(host(), { folder, head, storageBranch: setting(wt, 'prVideo.storageBranch') }),
-    demoVideo: async ({ worktree, base, branch, head, out }) => {
+    demoVideo: async ({ worktree, base, branch, head, keys, out }) => {
       if (!demoVideoOn(worktree)) return null;
       // The step writes its outcome (or the error that stopped it) to a file of its own: never read from a log line.
       const resultFile = `${out}.result`;
       fs.rmSync(resultFile, { force: true });
-      const r = await runAsync(process.execPath, [path.join(INSTALL_ROOT, 'scripts/pr-video/pr-video.mjs'), 'local', '--base', base, '--key', branch, '--head-sha', head, '--result', resultFile], { cwd: worktree, timeoutSec: Number(setting(wt, 'prVideo.localTimeoutSec')) });
+      const r = await runAsync(process.execPath, [path.join(INSTALL_ROOT, 'scripts/pr-video/pr-video.mjs'), ...demoVideoArgs({ base, branch, head, keys, resultFile })], { cwd: worktree, timeoutSec: Number(setting(wt, 'prVideo.localTimeoutSec')) });
       const record = stepRecord(r, readJson(resultFile, null));
       fs.rmSync(resultFile, { force: true });
       writeJson(out, { at: nowIso(), head, ...record });

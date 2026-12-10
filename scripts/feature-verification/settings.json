@@ -24,6 +24,7 @@
   "featureVerification.slots.enabled": { "does": "Lets a test run borrow its own copy of the app instead of sharing the main one.", "type": "boolean", "env": "FV_USE_SLOTS" },
   "featureVerification.plansDir": { "does": "The folder where test plans are written, one folder per ticket.", "type": "string", "allowed": "a folder relative to the repository" },
   "featureVerification.testExtensions": { "does": "File extensions of test files.", "type": "list", "items": "extension" },
+  "featureVerification.scenarioLoad": { "does": "Who loads the story's scenario on the test stack: `tests` (the stack tests load it themselves, and the precheck asks for it) or `harness` (the harness runs `teststack load` before each stack run and each demo recording, for test suites that cannot call the factory's loader).", "type": "enum", "values": ["tests","harness"], "readBy": "scripts/feature-verification/lib/slots.mjs" },
   "featureVerification.slotWaitSec": { "does": "How long a test run waits for a free copy of the app.", "type": "integer", "min": 0, "unit": "seconds" },
   "featureVerification.enabled": { "does": "Runs the automatic test planning and test writing for each ticket.", "type": "boolean", "env": "FV_SKIP" },
   "testPlan.maxCouncilRounds": { "does": "How many rounds the test plan council gets before the stage escalates to a person (any council size).", "type": "integer", "min": 1, "max": 50, "unit": "rounds", "readBy": "scripts/pipeline/lib/council.mjs" },

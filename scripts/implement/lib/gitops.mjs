@@ -4,10 +4,12 @@ import { gateStagedRecords } from '../../pipeline/lib/record-gate.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { addWorktree, git, revExists } from '../../pipeline/lib/git.mjs';
+import { copyOverlay } from '../../pipeline/lib/overlay.mjs';
 import { gateStaged } from '../../pipeline/lib/analysis/commit-gate.mjs';
 import { repoSettings } from '../../pipeline/lib/config.mjs';
 import { setting } from '../../pipeline/lib/settings.mjs';
-import { escapeRe } from '../../pipeline/lib/util.mjs';
+import { memberMain } from '../../pipeline/lib/state.mjs';
+import { escapeRe, log } from '../../pipeline/lib/util.mjs';
 
 export const commitEnv = { ...process.env, PIPELINE_DISABLE: '1' };
 export const mustGit = (cwd, args) => git(cwd, args, { allowFail: false, env: commitEnv });
@@ -35,8 +37,10 @@ export function commitAll(cwd, message, specs = ['.', ...HARNESS_EXCLUDES]) {
 }
 
 // The pipeline's records of the work (PR check rounds, run conditions, usage) committed with it (council C8: a PR
-// check that passed in one round left its record untracked in the worktree, so the PR branch had no PR check).
+// check that passed in one round left its record untracked in the worktree, so the PR branch had no PR check). Never in a
+// workspace member: its branches are the team's, and its records spool to its main checkout (state.mjs memberMain).
 export function commitRecords(cwd, message = 'Pipeline records') {
+  if (memberMain({ root: cwd })) return false;
   const dir = setting(repoSettings(cwd), 'metricsDir');
   try {
     if (!fs.existsSync(path.join(cwd, dir))) return false;
@@ -108,6 +112,8 @@ export function createSubtaskWorktree(storyWorktree, { prefix, key, id }) {
   removeWorktree(storyWorktree, worktree, branch);
   const base = headSha(storyWorktree);
   addWorktree(storyWorktree, ['-q', '-b', branch, worktree, base], { env: commitEnv });
+  // A workspace member's overlay, with the story worktree's own plans and scenarios.
+  copyOverlay(storyWorktree, worktree, { source: storyWorktree, log: (line) => log(`${key} ${id}: ${line}`) });
   const graph = path.join(storyWorktree, 'graphify-out');
   for (const f of ['graph.json', 'GRAPH_REPORT.md']) {
     const src = path.join(graph, f);

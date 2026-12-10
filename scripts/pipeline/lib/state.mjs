@@ -4,6 +4,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { log, readJson, readJsonl, writeJson } from './util.mjs';
 import { setting } from './settings.mjs';
+import { mainCheckoutOf } from './git.mjs';
+import { memberCheckout } from './workspace.mjs';
+import { ConfigError } from './config-error.mjs';
 
 const emptyState = (key) => ({
   story: key,
@@ -20,9 +23,12 @@ export const stateDir = (config) => path.join(config.root, config.stateDir);
 // branches commit theirs with their work, and a merged PR brings them to the base branch, so a main checkout that
 // appended to them could not `git pull` without a stash (dogfood C2). There, records spool to the ignored state
 // folder and the metrics sink ships them; readers see the tracked records and the spooled ones.
-// FACTORY_METRICS_SPOOL=1|0 forces it on or off.
+// FACTORY_METRICS_SPOOL=1|0 forces it on or off, except in a workspace member, where every checkout spools (memberMain),
+// and at a workspace root: its records (the story stage's) are no member's tracked metrics, and its branch is the
+// workspace's own, not the members' baseRef, so the base-branch test below would have it write tracked files there.
 const spoolMemo = new Map();
 export function spools(config) {
+  if (memberMain(config) || config.workspace?.member === null) return true;
   const forced = process.env.FACTORY_METRICS_SPOOL;
   if (forced === '1') return true;
   if (forced === '0') return false;
@@ -37,7 +43,30 @@ export function spools(config) {
   }
   return spoolMemo.get(root);
 }
-export const spoolDir = (config) => path.join(config.root, setting(config, 'stateDir'), 'metrics-spool');
+// The main checkout of the workspace member the checkout at config.root belongs to (workspace.mjs memberCheckout), or
+// null. A member's records are never committed (its branches are the team's) and its worktrees are removed after their
+// run, so every checkout of a member spools to its main checkout's state folder, and the sink ships them from there. A
+// pointer that does not count (a ConfigError) still makes a member here: there is a pointer, so the checkout was rendered
+// as one, and its records stay out of git either way. Any other error is not about membership and is thrown.
+const memberMemo = new Map();
+export function memberMain(config) {
+  const root = path.resolve(config.root);
+  if (!memberMemo.has(root)) {
+    let main;
+    try {
+      main = memberCheckout(root)?.main ?? null;
+    } catch (error) {
+      if (!(error instanceof ConfigError)) throw error;
+      main = mainCheckoutOf(root);
+    }
+    memberMemo.set(root, main);
+  }
+  return memberMemo.get(root);
+}
+// The state folder that holds the metrics spool and the sink's cursors and cache: the member's main checkout's in a
+// workspace member, else the checkout's own.
+export const spoolStateDir = (config) => path.join(memberMain(config) ?? config.root, setting(config, 'stateDir'));
+export const spoolDir = (config) => path.join(spoolStateDir(config), 'metrics-spool');
 export const trackedMetricsFile = (config, name) => path.join(config.root, config.metricsDir, name);
 // A branch writes each stream to a file of its own, `<metricsDir>/<stream>.d/<branch>.jsonl`, that no other
 // branch writes (council C4: every pipeline branch appended to the same `<stream>.jsonl`, so each merge to main
@@ -79,14 +108,18 @@ export const readTrackedStream = (metricsDir, name) => trackedStreamFiles(metric
 // Every local record of a stream: the tracked files plus, in a spooling checkout, the spool.
 export const readMetricsLocal = (config, name) => [...readTrackedStream(path.join(config.root, config.metricsDir), name), ...(spools(config) ? readJsonl(path.join(spoolDir(config), name)) : [])];
 
-// A metrics stream as its readers see it. Normally the local file. A run that set FACTORY_METRICS_MERGED=1
-// (the retro, after `sink pull`) also gets the records the remote store returned, without duplicates, so
-// it covers other machines, CI runs and, with sink scope "all", other repositories.
+// A metrics stream as its readers see it. Normally the local file. A run that set FACTORY_METRICS_MERGED (the retro,
+// after its pulls) also gets, without duplicates, the records of the sources it names: `sink` (what the remote store
+// returned: other machines, CI runs and, with sink scope "all", other repositories) and `bundles` (the trace bundles
+// pulled from the tickets), comma-separated; `1` names both.
+export const METRICS_SOURCES = ['sink', 'bundles'];
+export const mergedSources = (value = process.env.FACTORY_METRICS_MERGED) => (value === '1' ? METRICS_SOURCES : String(value ?? '').split(',').filter((s) => METRICS_SOURCES.includes(s)));
 let merge = null;
 export const setMetricsMerger = (fn) => { merge = fn; };
 export function readMetrics(config, name) {
   const local = readMetricsLocal(config, name);
-  return merge && process.env.FACTORY_METRICS_MERGED === '1' ? merge(config, name, local) : local;
+  const sources = mergedSources();
+  return merge && sources.length ? merge(config, name, local, sources) : local;
 }
 const escalationFile = (config, key, stage) => path.join(stateDir(config), 'escalations', `${key}-${stage}.md`);
 

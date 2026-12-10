@@ -31,6 +31,14 @@ test('every current template is in the shipped history (a release that changes o
   for (const f of E2E_SEEDS) assert.ok(history[f].includes(sha(template(f))), `templates/e2e/history.json lacks the current ${f}`);
 });
 
+test("demo.ts's built-in GitHub token pattern has no leading word boundary, as redact.mjs (a token after an underscore)", () => {
+  const source = /\['github-token', \/(.+)\/g\]/.exec(template('demo.ts'))?.[1];
+  assert.ok(source, 'demo.ts names a github-token pattern');
+  // Made at run time, never a literal token in the repository.
+  const token = ['gh', 'p_', 'A'.repeat(36)].join('');
+  assert.deepEqual(`prefix_${token} and ${token}`.match(new RegExp(source, 'g')), [token, token]);
+});
+
 test('missing or an older shipped version: refreshed; the repository\'s own edit: kept, its diff reported, check notices', () => {
   // An older shipped version: the first committed fixtures.ts of the factory (its hash is in the history).
   const first = spawnSync('git', ['log', '--reverse', '--format=%H', '--', 'templates/e2e/fixtures.ts'], { cwd: INSTALL, encoding: 'utf8' }).stdout.split('\n')[0];

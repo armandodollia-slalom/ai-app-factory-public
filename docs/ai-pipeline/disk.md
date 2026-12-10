@@ -32,6 +32,10 @@ The factory keeps this in bounds by itself:
 Untagged images from before this record existed cannot be told apart from another project's and are left alone; remove
 them once by hand (`docker image prune`) if they are yours.
 
+A [workspace](../workspace.md#story-writing-from-the-workspace)'s base clones of its members, under
+`workspace-bases/` in the machine cache, are never pruned: each is one checkout of a member's base branch. Delete the
+folder to drop them, and the next story stage makes them again.
+
 ## After a delivery
 
 **Alpha: off by default.** With `prune.afterDelivery: true`, a run removes what it made on this machine once that is

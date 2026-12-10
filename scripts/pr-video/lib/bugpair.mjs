@@ -6,10 +6,12 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { git } from '../../pipeline/lib/git.mjs';
+import { copyOverlay } from '../../pipeline/lib/overlay.mjs';
 import { writeText } from '../../pipeline/lib/redact.mjs';
 import { caseIdOf } from './script.mjs';
 import { baseCheckoutDir, fileHash } from '../../factory/lib/prune.mjs';
 import { defaultSettings, setting } from '../../pipeline/lib/settings.mjs';
+import { log as defaultLog } from '../../pipeline/lib/util.mjs';
 
 // The defaults are in scripts/pr-video/config.json (`video.bugPair`).
 export const BUG_PAIR_DEFAULTS = defaultSettings().video.bugPair;
@@ -31,6 +33,9 @@ export function isBug(root, key, stateDir = '.factory/state') {
   return /^bug$/i.test(type) || (!type && /^BUG-\d+$/i.test(key));
 }
 
+// Whether a spec's text names the plan case `id` (TC-<KEY>-<n>).
+export const namesCase = (text, id) => new RegExp(`\\b${id}\\b`).test(text);
+
 // The UI bugs this change fixes, each with the cases that may reproduce it. A bug is a UI bug when its verified test plan
 // has a browser flow (an e2e case) that a changed spec runs, and the change touches the frontend (the caller passes that:
 // a backend-only change gets no demo video at all). Which case reproduces the bug is found by running them on the base:
@@ -44,7 +49,7 @@ export function uiBugs({ root, cases, specs, stateDir = '.factory/state' }) {
   const out = [];
   for (const [key, list] of byKey) {
     if (!isBug(root, key, stateDir)) continue;
-    const inSpecs = list.filter((c) => texts.some(([, t]) => new RegExp(`\\b${c.id}\\b`).test(t)));
+    const inSpecs = list.filter((c) => texts.some(([, t]) => namesCase(t, c.id)));
     if (!inSpecs.length) continue;
     const rank = (c) => [/^headline$/i.test(c.demo) ? 0 : 1, c.priority, c.type === 'sad' ? 0 : 1, -c.coversCount, c.id];
     const ordered = [...inSpecs].sort((a, b) => {
@@ -53,7 +58,7 @@ export function uiBugs({ root, cases, specs, stateDir = '.factory/state' }) {
       for (let i = 0; i < x.length; i++) if (x[i] !== y[i]) return x[i] < y[i] ? -1 : 1;
       return 0;
     });
-    const files = texts.filter(([, t]) => ordered.some((c) => new RegExp(`\\b${c.id}\\b`).test(t))).map(([f]) => f);
+    const files = texts.filter(([, t]) => ordered.some((c) => namesCase(t, c.id))).map(([f]) => f);
     out.push({ key, caseIds: ordered.map((c) => c.id), specs: files });
   }
   return out;
@@ -87,9 +92,11 @@ export function verifyBefore({ test, steps, after, healthy }) {
 // outside the ticket), and a folder already there is used only when it is a checkout Git registered for this repository
 // (an empty one included: it is never removed or replaced). The scenarios are read without following links (a link
 // anywhere in them refuses the before run) and copied file by file into destinations checked first: no link, no path
-// leaving the checkout, no file with another name (a hard link) that a write would change too.
+// leaving the checkout, no file with another name (a hard link) that a write would change too. In a workspace member the
+// checkout gets the member's overlay first (copyOverlay): its .factory/config.json, which the member does not track, holds
+// the stack's settings. `log` gets every overlay file not copied, with why.
 // Returns { dir, real, sha, created, generated: [{ path, sha256 }] (the exact files it wrote, for removeBaseCheckout) }.
-export function baseCheckout(root, base, stateDir = '.factory/state') {
+export function baseCheckout(root, base, stateDir = '.factory/state', { log = defaultLog } = {}) {
   const sha = git(root, ['merge-base', base, 'HEAD'], { allowFail: false }).stdout.trim();
   // Checked from the resolved ticket checkout down; named as given (the resolved path is `real`).
   baseCheckoutDir(root, stateDir, sha);
@@ -99,7 +106,8 @@ export function baseCheckout(root, base, stateDir = '.factory/state') {
   const created = !fs.existsSync(dir);
   if (created) git(root, ['worktree', 'add', '--detach', '--force', dir, sha], { allowFail: false });
   else if (!registered()) throw new Error(`${dir} exists and is not a checkout Git registered for this repository: it is left as it is (remove it by hand to run the before run)`);
-  const generated = [];
+  const overlay = copyOverlay(root, dir, { log });
+  const generated = [...overlay.copied, ...overlay.refreshed];
   const file = path.join(dir, '.factory/config.json');
   const json = readJson(file) ?? {};
   const name = json.project?.name ?? readJson(path.join(dir, '.factory/app.json'))?.name ?? 'app';
@@ -125,7 +133,7 @@ export function baseCheckout(root, base, stateDir = '.factory/state') {
     fs.copyFileSync(path.join(root, f), path.join(dir, f));
   }
   generated.push(...scenarios);
-  return { dir, real: fs.realpathSync(dir), sha, created, generated: generated.map((p) => ({ path: p.split(path.sep).join('/'), sha256: fileHash(path.join(dir, p)) })) };
+  return { dir, real: fs.realpathSync(dir), sha, created, generated: [...new Set(generated.map((p) => p.split(path.sep).join('/')))].map((p) => ({ path: p, sha256: fileHash(path.join(dir, p)) })) };
 }
 // The scenarios folder of the ticket's checkout, read without following any link: { dirs, files } (relative to the
 // checkout, the folders on the way to it first, parents before children). A link (on the way to it or in it), or anything but a

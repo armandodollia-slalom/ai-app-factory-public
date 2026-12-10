@@ -119,7 +119,7 @@ export const CONTRACTS = {
     op('tickets.comments', 'read', 'a ticket\'s comments', { args: 'id', returns: '[{ id, author, body, createdAt, url }]', check: 'read' }),
     op('tickets.editComment', 'write', 'edits a comment', { args: 'id, commentId, body', capability: 'commentEdit', check: 'write' }),
     op('tickets.attach', 'write', 'attaches a file (a mockup)', { args: 'id, { name, data }', returns: '{ url, name }', capability: 'attachments', check: 'write' }),
-    op('tickets.attachments', 'read', 'a ticket\'s files', { args: 'id', returns: '[{ name, url, size, sha256? }]', capability: 'attachments', check: 'read' }),
+    op('tickets.attachments', 'read', 'a ticket\'s files', { args: 'id', returns: '[{ id?, name, url, size, sha256?, author? }] (author: the uploader\'s account id, as identity() gives it)', capability: 'attachments', check: 'read' }),
     op('tickets.download', 'read', 'one attachment to a local file', { args: 'attachment, dest', capability: 'attachments' }),
     op('tickets.link', 'write', 'links a pull request (which may live on another product) to the ticket', { args: 'id, { url, title }', check: 'write' }),
     op('tickets.history', 'read', 'earlier versions of the description, newest first', { args: 'id', returns: '[body]', capability: 'bodyHistory', check: 'read' }),

@@ -97,6 +97,45 @@ export function gitReader(root, rev) {
   };
 }
 
+// The main checkout of the repository `root` belongs to: a worktree's folder is not the repository's own. `root` itself
+// when git cannot say (not a repository, or a bare common dir).
+export function mainCheckoutOf(root) {
+  const common = git(root, ['rev-parse', '--path-format=absolute', '--git-common-dir']);
+  const dir = common.status === 0 ? common.stdout.trim() : '';
+  return dir && path.basename(dir) === '.git' ? path.dirname(dir) : root;
+}
+
+// Whether the repository-relative path `p` is the folder `dir` or below it.
+export const isUnder = (p, dir) => p === dir || p.startsWith(`${dir}/`);
+
+// What the checkout at `root` tracks among `paths` (a folder: every tracked file under it), in one git call: whether a
+// path is tracked, and the tracked files under a folder. With core.ignorecase (macOS and Windows checkouts) a path
+// matches in any case, as it does on the disk, where writing `.claude/rules/factory.md` replaces a tracked
+// `.claude/Rules/Factory.md`.
+export function trackedOf(root, paths) {
+  if (!paths.length) return { tracked: () => false, under: () => [] };
+  const ignoreCase = git(root, ['config', '--bool', 'core.ignorecase']).stdout.trim() === 'true';
+  const r = git(root, ['ls-files', '-z', '--', ...paths.map((p) => `:(literal${ignoreCase ? ',icase' : ''})${p}`)]);
+  if (r.status !== 0) throw new Error(`git ls-files in ${root} failed: ${r.stderr}`);
+  const files = r.stdout.split('\0').filter(Boolean);
+  const fold = (p) => (ignoreCase ? p.toLowerCase() : p).replace(/\/$/, '');
+  return { tracked: (p) => files.some((f) => isUnder(fold(f), fold(p))), under: (dir) => files.filter((f) => isUnder(fold(f), fold(dir))) };
+}
+
+// The first part of `p` in the checkout at `root` (a folder above it, or `p` itself) that is a symbolic link, or null.
+// git does not follow one (`ls-files` says nothing about the paths below it), and a write or removal through it lands
+// in another place, often a file the checkout tracks.
+export function linkOn(root, p) {
+  const parts = p.split('/');
+  for (let i = 1; i <= parts.length; i++) {
+    const rel = parts.slice(0, i).join('/');
+    const stat = fs.lstatSync(path.join(root, rel), { throwIfNoEntry: false });
+    if (!stat) return null;
+    if (stat.isSymbolicLink()) return rel;
+  }
+  return null;
+}
+
 export function revExists(root, rev) {
   return git(root, ['rev-parse', '--verify', '--quiet', `${rev}^{commit}`]).status === 0;
 }

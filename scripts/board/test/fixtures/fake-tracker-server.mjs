@@ -5,13 +5,15 @@
 //   GET  /__fake/state            the whole state, with every request received (`requests`)
 //   POST /__fake/seed             merges JSON into the state
 //   POST /__fake/fail             { path (regex), status, times, retryAfter } answers the next requests
+// Jira: `state.me` ({ accountId, key, name }) is the account the credentials act as (/myself), and an upload stores it as
+// the attachment's `author`, returned as Cloud has it ({ accountId }) or as Data Center does ({ key, name }).
 // Everything else is served under `prefix` (a self-hosted base path such as /jira or /tfs/Collection)
 // and needs the Authorization header `auth`.
 import http from 'node:http';
 import { parentPort, workerData } from 'node:worker_threads';
 
 const { kind, prefix = '', auth } = workerData;
-const state = { requests: [], fails: [], issues: {}, comments: {}, properties: {}, commentProps: {}, attachments: {}, links: [], remoteLinks: {}, nextId: 100, nextComment: 5000, items: {}, revisions: {}, deployment: kind === 'jira-cloud' ? 'Cloud' : 'Server' };
+const state = { requests: [], fails: [], issues: {}, comments: {}, properties: {}, commentProps: {}, attachments: {}, links: [], remoteLinks: {}, nextId: 100, nextComment: 5000, items: {}, revisions: {}, deployment: kind === 'jira-cloud' ? 'Cloud' : 'Server', me: { accountId: 'acc-1', name: 'jdoe' } };
 
 const send = (res, status, body, headers = {}) => {
   const data = Buffer.isBuffer(body) ? body : Buffer.from(body == null ? '' : typeof body === 'string' ? body : JSON.stringify(body));
@@ -118,6 +120,9 @@ function indexLag(jql, issue) {
   return true;
 }
 
+// An uploader as the attachment field gives it: Cloud names the account id only, Data Center the key and the name.
+const authorOf = (who) => (state.deployment === 'Cloud' ? { accountId: who.accountId } : { key: who.key, name: who.name });
+
 function jira(method, p, q, body) {
   let m;
   const v = /^\/rest\/api\/(2|3)(\/.*)$/.exec(p);
@@ -133,7 +138,7 @@ function jira(method, p, q, body) {
   const site = `http://127.0.0.1:${server.address().port}${prefix}`;
   const fieldsOf = (issue, wanted) => (wanted ? Object.fromEntries(Object.entries(issue.fields).filter(([k]) => wanted.includes(k))) : issue.fields);
   if (path === '/serverInfo') return { body: { deploymentType: state.deployment } };
-  if (path === '/myself') return { body: { accountId: 'acc-1', name: 'jdoe', emailAddress: 'me@example.com', displayName: 'Jo Doe' } };
+  if (path === '/myself') return { body: { ...state.me, emailAddress: 'me@example.com', displayName: 'Jo Doe' } };
   if (path === '/field') return { body: [{ id: 'customfield_10050', name: 'Severity' }, { id: 'customfield_10051', name: 'Impact' }, { id: 'customfield_10052', name: 'Confidence' }] };
   if ((m = /^\/project\/([^/]+)$/.exec(path))) return { body: { key: m[1], name: 'Shop', issueTypes: [{ name: 'Epic' }, { name: 'Story' }, { name: 'Bug' }] } };
   if ((m = /^\/project\/([^/]+)\/statuses$/.exec(path))) return { body: [{ name: 'Story', statuses: STATUSES.filter((s) => s.name !== 'Failed').map((s) => ({ id: s.id, name: s.name })) }] };
@@ -172,7 +177,7 @@ function jira(method, p, q, body) {
   if (!issue) return { status: 404, body: { errorMessages: ['Issue does not exist'] } };
   if (!sub && method === 'GET') {
     const wanted = q.get('fields')?.split(',');
-    return { body: { key, id: issue.id, fields: { ...fieldsOf(issue, wanted), ...(wanted?.includes('attachment') ? { attachment: (state.attachments[key] ?? []).map((a) => ({ id: a.id, filename: a.filename, size: a.size, content: `${site}/secure/attachment/${a.id}/${a.filename}` })) } : {}) } } };
+    return { body: { key, id: issue.id, fields: { ...fieldsOf(issue, wanted), ...(wanted?.includes('attachment') ? { attachment: (state.attachments[key] ?? []).map((a) => ({ id: a.id, filename: a.filename, size: a.size, content: `${site}/secure/attachment/${a.id}/${a.filename}`, ...(a.author ? { author: authorOf(a.author) } : {}) })) } : {}) } } };
   }
   if (!sub && method === 'PUT') {
     Object.assign(issue.fields, body.fields ?? {});
@@ -219,7 +224,7 @@ function jira(method, p, q, body) {
     const start = text.indexOf('\r\n\r\n') + 4;
     const end = text.lastIndexOf('\r\n--');
     const data = body.subarray(start, end);
-    const a = { id: String(state.nextId++), filename, size: data.length, data: data.toString('base64') };
+    const a = { id: String(state.nextId++), filename, size: data.length, data: data.toString('base64'), author: { accountId: state.me.accountId, key: state.me.key, name: state.me.name } };
     state.attachments[key] = [...(state.attachments[key] ?? []), a];
     return { body: [{ id: a.id, filename, size: a.size, content: `${site}/secure/attachment/${a.id}/${filename}` }] };
   }

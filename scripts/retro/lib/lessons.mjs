@@ -6,6 +6,7 @@ import path from 'node:path';
 import { IMPLEMENTER, PR_CHECK_FIXER, agentDefinition, runAgent } from '../../pipeline/lib/agents.mjs';
 import { INSTALL_ROOT, loadConfig } from '../../pipeline/lib/config.mjs';
 import { pull as sinkPull, push as sinkPush, sinkSettings } from '../../pipeline/lib/sink.mjs';
+import { bundleSettings, pullTicketBundles } from '../../pipeline/lib/trace-bundle.mjs';
 import { MANIFEST, PIN, render } from '../../factory/lib/render.mjs';
 import { openPullRequest, prPublisher } from '../../pipeline/lib/bot.mjs';
 import { deliverFinished } from '../../implement/lib/implement.mjs';
@@ -13,6 +14,8 @@ import { ciGate } from '../../implement/lib/ci-wait.mjs';
 import { hostFor } from '../../pipeline/lib/hosts/index.mjs';
 
 import { git, revExists } from '../../pipeline/lib/git.mjs';
+import { copyOverlay } from '../../pipeline/lib/overlay.mjs';
+import { agentsAtWorkspaceRoot } from '../../pipeline/lib/factory-guard.mjs';
 import { AGENT_STAGE, categoryStats, loadMetrics } from '../../feature-verification/lib/metrics.mjs';
 import { automationStatus, planStatus } from '../../feature-verification/lib/plans.mjs';
 import { automationVerifierTaskFor, planVerifierTaskFor } from '../../feature-verification/lib/workflows.mjs';
@@ -53,12 +56,16 @@ export function parseRules(text) {
 }
 
 const lessonsPath = (config, agent, root = config.root) => path.join(root, config.lessonsDir, `${agent}.md`);
+// The settings to read agent definitions with at `root`, a lessons checkout: `stage`'s settings loaded there. In a
+// workspace member that checkout is the member's folder of the workspace, which holds only the member's own settings, so
+// they are the member's settings with `root` as their root.
+const settingsAt = (config, root, stage) => (config?.workspace?.member ? { ...config, root } : loadConfig(stage, root));
 
 // The lessons files as they are, so a run knows whether they changed since the last lessons check.
 export function lessonsHash(config, root = config.root) {
   const texts = LESSON_AGENTS.map((agent) => lessonsPath(config, agent, root)).filter((f) => fs.existsSync(f)).map((f) => `${path.basename(f)}\n${fs.readFileSync(f, 'utf8')}`);
   // The check's own definition is part of it: a better check looks at the lessons it passed again.
-  return texts.length ? sha(`${agentDefinition(loadConfig('feature-verification', root), 'lessons-check').version}\n${texts.join('\n')}`, 12) : null;
+  return texts.length ? sha(`${agentDefinition(settingsAt(config, root, 'feature-verification'), 'lessons-check').version}\n${texts.join('\n')}`, 12) : null;
 }
 
 // Removes rules (`## L<n>` sections, up to the next `## ` heading) from a lessons file's text.
@@ -134,7 +141,7 @@ export function checkLessons(config, root, { runAgentImpl = runAgent } = {}) {
   if (!files.length) return waivers;
   // One agent per call: its definition and its lessons file only. With every agent in one prompt the check missed a
   // contradiction it finds when it reads the two alone (dogfood C4).
-  const definitions = loadConfig('feature-verification', root);
+  const definitions = settingsAt(config, root, 'feature-verification');
   const found = [];
   for (const x of files) {
     const task = [`## ${x.agent}`, '', '### Definition', '', '````markdown', agentDefinition(definitions, x.agent).body, '````', '', '### Lessons file', '', '````markdown', x.text.trimEnd(), '````', ''].join('\n');
@@ -342,13 +349,13 @@ function lessonsTask(config, reports, root, digest = null, factoryDir = null) {
 
 const allowedPaths = (config) => setting(config, 'retro.allowedPaths');
 
-// The review gate's approvals policy (`implement.reviewGate` of the effective config of `root`): the
+// The review gate's approvals policy (`implement.reviewGate` of the effective config of `root`, settingsAt): the
 // table and the retro's proposal settings.
 const OVERLAY = '.factory/config.json';
-function reviewPolicy(root) {
+function reviewPolicy(root, config = null) {
   let gate = null;
   try {
-    gate = loadConfig('implement', root).implement?.reviewGate ?? null;
+    gate = settingsAt(config, root, 'implement').implement?.reviewGate ?? null;
   } catch {
     gate = null;
   }
@@ -359,9 +366,9 @@ function reviewPolicy(root) {
 // a person as a reviewed PR. The proposals were computed in code with the guards (minimum sample, never
 // below 1 approval); the agent never edits the table. They are written to the repository's own
 // .factory/config.json, which overrides the engine's default table. Returns the proposals applied.
-function applyApprovalProposals(root, proposals) {
+function applyApprovalProposals(config, root, proposals) {
   const wanted = (proposals ?? []).filter((p) => p.kind === 'approvals');
-  const policy = reviewPolicy(root);
+  const policy = reviewPolicy(root, config);
   if (!wanted.length || !policy) return [];
   const file = path.join(root, OVERLAY);
   const overlay = readJson(file, {}) ?? {};
@@ -388,8 +395,9 @@ export function factorySource(config) {
   return { from: INSTALL_ROOT, source: settings.source ?? pin.source ?? ((origin.status === 0 && origin.stdout.trim()) || null) };
 }
 
-function prepareFactoryCheckout(config, root, src, branch) {
-  const dir = path.join(root, config.stateDir, 'factory-src');
+// The checkout goes under `worktree`'s state folder, which git ignores.
+function prepareFactoryCheckout(config, worktree, src, branch) {
+  const dir = path.join(worktree, config.stateDir, 'factory-src');
   fs.rmSync(dir, { recursive: true, force: true });
   fs.mkdirSync(path.dirname(dir), { recursive: true });
   const cloned = run('git', ['clone', '-q', src.from, dir]);
@@ -497,9 +505,12 @@ export function fileFactoryIssues(config, observations, { origin, push, gh = nul
 
 const inside = (file, dirs) => dirs.some((d) => file === d.replace(/\/$/, '') || file.startsWith(d.endsWith('/') ? d : `${d}/`));
 
-// Files changed in a checkout, including untracked files.
-const changedFiles = (root) =>
-  git(root, ['status', '--porcelain', '--untracked-files=all']).stdout.split('\n').filter(Boolean).map((l) => ({ file: l.slice(3).replace(/^.* -> /, ''), untracked: l.startsWith('??') }));
+// Files changed at or below `root`, including untracked files, relative to `root` (a checkout, or a folder of one: a
+// workspace member's lessons root).
+function changedFiles(root) {
+  const prefix = git(root, ['rev-parse', '--show-prefix']).stdout.trim();
+  return git(root, ['status', '--porcelain', '--untracked-files=all', '--', '.']).stdout.split('\n').filter(Boolean).map((l) => ({ file: l.slice(3).replace(/^.* -> /, '').slice(prefix.length), untracked: l.startsWith('??') }));
+}
 
 function observationsFrom(output) {
   const items = extractResult(output)?.observations;
@@ -518,11 +529,30 @@ function proposalsFrom(output) {
 const RETRO_CLI = path.join(INSTALL_ROOT, 'scripts/retro/retro.mjs');
 export const LESSONS_KEY = 'lessons';
 const LESSONS_STORY = { key: LESSONS_KEY };
+
+// The repository the lessons run makes its branch and worktree in, the branch's base, where the lessons are in it, and
+// the folder that holds its worktrees. A workspace member's lessons are the workspace's (members/<member>/ of it, which
+// render copies into the member): its branch is of the workspace repository at its HEAD, and the member's checkout is
+// never touched. Anywhere else, the checkout's own repository from its base branch.
+export function lessonsRepo(config) {
+  const member = config.workspace?.member;
+  if (member) return { root: config.workspace.root, base: 'HEAD', lessonsPrefix: `members/${member}`, worktreesDir: path.join(config.workspace.root, setting(config, 'stateDir'), 'worktrees') };
+  return { root: config.root, base: config.baseRef, lessonsPrefix: '', worktreesDir: path.join(config.root, setting(config, 'stateDir'), 'worktrees') };
+}
+const WORKTREE_PREFIX = 'retro-lessons-';
+// The run's branch: `retro/lessons-<minute>`, and in a workspace member `-<member>` after it, so the members' branches
+// and worktrees in the one workspace repository never meet.
+const lessonsBranch = (config, now = new Date()) => `retro/lessons-${now.toISOString().slice(0, 16).replace(/[:T]/g, '-')}${config.workspace?.member ? `-${config.workspace.member}` : ''}`;
+// Whether the worktree folder `name` is one of this checkout's lessons runs (in a workspace member, of this member's).
+const STAMPED = `${WORKTREE_PREFIX}0000-00-00-00-00-`.length;
+const ownWorktree = (config, name) => name.startsWith(WORKTREE_PREFIX) && (!config.workspace?.member || name.slice(STAMPED) === config.workspace.member);
+
 // Removes a retro worktree completely. `git worktree remove` leaves the folders git ignores (build output, the
 // knowledge graph, the factory checkout under .factory/state/factory-src) behind, and an agent could later read
 // that factory checkout (dogfood C4: six retro worktree folders were left, one with the factory's run notes).
 export function dropWorktree(config, dir) {
-  if (fs.existsSync(dir)) git(config.root, ['worktree', 'remove', '--force', dir]);
+  const { root } = lessonsRepo(config);
+  if (fs.existsSync(dir)) git(root, ['worktree', 'remove', '--force', dir]);
   // Read-only folders (a graphify cache) made the removal throw after the PR was opened (council C3, C7 retro run).
   try {
     fs.rmSync(dir, { recursive: true, force: true });
@@ -534,17 +564,17 @@ export function dropWorktree(config, dir) {
       log(`retro: could not remove ${dir} (${error.message}); the next run removes it`);
     }
   }
-  git(config.root, ['worktree', 'prune']);
+  git(root, ['worktree', 'prune']);
 }
 
 // Retro worktree folders no run uses any more (left by a crash, or by older versions): removed at the start of a run.
 export function sweepRetroWorktrees(config, keep = null) {
-  const dir = path.join(stateDir(config), 'worktrees');
+  const { root, worktreesDir: dir } = lessonsRepo(config);
   if (!fs.existsSync(dir)) return [];
   const real = (p) => (fs.existsSync(p) ? fs.realpathSync(p) : path.resolve(p));
-  const live = new Set(git(config.root, ['worktree', 'list', '--porcelain']).stdout.split('\n').filter((l) => l.startsWith('worktree ')).map((l) => real(l.slice(9))));
+  const live = new Set(git(root, ['worktree', 'list', '--porcelain']).stdout.split('\n').filter((l) => l.startsWith('worktree ')).map((l) => real(l.slice(9))));
   const removed = [];
-  for (const name of fs.readdirSync(dir).filter((n) => n.startsWith('retro-lessons-'))) {
+  for (const name of fs.readdirSync(dir).filter((n) => ownWorktree(config, n))) {
     const abs = path.resolve(dir, name);
     if ((keep && real(abs) === real(keep)) || live.has(real(abs))) continue;
     fs.rmSync(abs, { recursive: true, force: true });
@@ -559,9 +589,10 @@ const readRun = (config) => readJson(lessonsRunFile(config), null);
 const saveRun = (config, fields) => writeJson(lessonsRunFile(config), { ...readRun(config), ...fields });
 
 function discardRun(config, prior) {
+  const { root } = lessonsRepo(config);
   if (prior.worktree && fs.existsSync(prior.worktree)) dropWorktree(config, prior.worktree);
-  git(config.root, ['worktree', 'prune']);
-  if (prior.branch && revExists(config.root, `refs/heads/${prior.branch}`)) git(config.root, ['branch', '-D', prior.branch]);
+  git(root, ['worktree', 'prune']);
+  if (prior.branch && revExists(root, `refs/heads/${prior.branch}`)) git(root, ['branch', '-D', prior.branch]);
 }
 
 // Where a delivery keeps its worktree and its record: the lessons run's own, or the caller's (`id`'s folder, `save`,
@@ -574,7 +605,8 @@ const lessonsDelivery = (config) => ({ id: LESSONS_KEY, dir: path.join(stateDir(
 // C18): pushed, its CI proven on the head (no fixing agent: a red branch opens no PR), then the PR opens once, as the
 // pipeline's PR bot (dev-bot-<login>, lib/bot.mjs) or the developer's gh login. Where the branch push runs no pipeline,
 // the PR opens as a draft and is marked ready only when its checks are green. `delivery`: { id, dir, save, load }, the
-// delivery's name, its work folder and its record (the caller's; the lessons run's by default).
+// delivery's name, its work folder and its record (the caller's; the lessons run's by default). In a workspace member the
+// delivery worktree gets the member's overlay (copyOverlay): the delivery's steps load the member's settings there.
 export async function publish(config, { branch, push, title, body, delivery = lessonsDelivery(config) }, deps = {}) {
   if (!push) return { status: 'committed', branch };
   const publisher = deps.open ? null : deps.publisher ?? (await prPublisher(config));
@@ -583,6 +615,7 @@ export async function publish(config, { branch, push, title, body, delivery = le
   fs.mkdirSync(path.dirname(worktree), { recursive: true });
   git(config.root, ['worktree', 'add', '-q', worktree, branch], { allowFail: false });
   try {
+    copyOverlay(config.root, worktree, { log: (m) => log(`${id}: ${m}`) });
     const out = await deliverFinished(config, config, {
       id,
       keys: [],
@@ -639,13 +672,35 @@ function logWriterRules(file, plan) {
 
 // The writers' clean-code rule set written (writer-rules.mjs), and every change of it logged in the tracked stream of
 // `root`, the retro's own checkout: its commit carries the rows with the set file they explain, whether or not this
-// checkout spools its metrics (a spool is never committed).
+// checkout spools its metrics (a spool is never committed). A workspace member's records are never committed (its
+// lessons checkout is the workspace's, which render copies into the member): its rows go to its spool.
 function writeWriterRulesLogged(config, root) {
   const writer = writeWriterRules(config, root);
-  logWriterRules(trackedWriteFile({ ...config, root }, WRITER_RULES_LOG), writer.plan);
+  logWriterRules(config.workspace?.member ? metricsFile(config, WRITER_RULES_LOG) : trackedWriteFile({ ...config, root }, WRITER_RULES_LOG), writer.plan);
   return writer;
 }
 
+// A member's `--local` run writes members/<member>/ in the workspace root's own checkout, which the snapshot of a pipeline
+// agent running there puts back when that agent ends (factory-guard.mjs markRootRun): it refuses while one runs. A run
+// that takes over an interrupted one keeps that run's --local, so it is checked too.
+function refuseLocalBesideRootAgents(config, local) {
+  const prior = readRun(config);
+  if (!config.workspace?.member || !(local || (['starting', 'running'].includes(prior?.status) && prior.local))) return;
+  const running = agentsAtWorkspaceRoot(config);
+  if (running.length) throw new Error(`lessons: --local in the member ${config.workspace.member} writes ${path.join(config.workspace.root, 'members', config.workspace.member)}, where a pipeline agent of the workspace is running (${running.map((r) => `pid ${r.pid}, marked in ${r.file}`).join('; ')}); run it again when that agent has finished, or without --local to commit the lessons on a branch of the workspace`);
+}
+
+// A workspace member's lessons are merged by a person in the workspace, then rendered into the member: its run never
+// publishes.
+function committedInWorkspace(config, branch) {
+  const { root } = lessonsRepo(config);
+  log(`lessons: merge ${branch} in ${root}, then run factory render --workspace`);
+  return { status: 'committed', branch, workspace: root };
+}
+
+// The lessons worktree gets no member overlay: in a workspace member it is a worktree of the workspace repository, and
+// a manifest copied into any lessons worktree would start the render after the agent there.
+// overlay: none (lessons worktree is the workspace's)
 export async function lessonsCommand(config, { dryRun = false, local = false, ifDue = false, push = true, resume = false, since = null } = {}) {
   // `since`: an ISO date, or 'all' for the whole history in the store; by default the window starts at the last lessons commit.
   const windowStart = since === 'all' ? '1970-01-01T00:00:00.000Z' : since ? new Date(since).toISOString() : null;
@@ -654,6 +709,7 @@ export async function lessonsCommand(config, { dryRun = false, local = false, if
     log('lessons: disabled (PIPELINE_LESSONS=off); nothing written.');
     return { status: 'disabled' };
   }
+  refuseLocalBesideRootAgents(config, local);
   const lock = lessonsLock(config);
   if (!acquireLock(lock)) {
     log(`lessons: another lessons run (pid ${lockHolder(lock)}) is in progress.`);
@@ -662,6 +718,8 @@ export async function lessonsCommand(config, { dryRun = false, local = false, if
   const lastFile = path.join(stateDir(config), 'lessons-last.json');
   const swept = sweepRetroWorktrees(config);
   if (swept.length) log(`lessons: removed ${swept.length} retro worktree folder(s) no run uses: ${swept.join(', ')}`);
+  const repo = lessonsRepo(config);
+  const member = Boolean(config.workspace?.member);
   let last = null;
   try {
     // We hold the lock, so a run still recorded as working died.
@@ -671,11 +729,11 @@ export async function lessonsCommand(config, { dryRun = false, local = false, if
     if (interrupted) {
       local = interrupted.local ?? local;
       push = interrupted.push ?? push;
-      if (!local && ['committed', 'pushed'].includes(interrupted.phase) && revExists(config.root, `refs/heads/${interrupted.branch}`)) {
+      if (!local && ['committed', 'pushed'].includes(interrupted.phase) && revExists(repo.root, `refs/heads/${interrupted.branch}`)) {
         log(`lessons: resuming the interrupted run after its commit on ${interrupted.branch}.`);
         if (interrupted.worktree && fs.existsSync(interrupted.worktree)) dropWorktree(config, interrupted.worktree);
         saveRun(config, { status: 'running', ...selfProcess() });
-        const result = await publish(config, { branch: interrupted.branch, push, title: interrupted.title, body: interrupted.body });
+        const result = member ? committedInWorkspace(config, interrupted.branch) : await publish(config, { branch: interrupted.branch, push, title: interrupted.title, body: interrupted.body });
         last = { ts: nowIso(), ...interrupted.last };
         return { ...result, resumed: true };
       }
@@ -692,17 +750,33 @@ export async function lessonsCommand(config, { dryRun = false, local = false, if
       return { status: 'not-due' };
     }
     // The remote store, when it can be read back, adds the records of other machines and CI runs (and,
-    // with sink scope "all", other repositories) to this checkout's own.
+    // with sink scope "all", other repositories) to this checkout's own, and the trace bundles on the tickets add the
+    // team's runs without a store. Each source is merged on its own (state.mjs mergedSources): the store's cache only
+    // after a pull that succeeded (a failed one may leave it stale), the bundle cache whenever bundles are on, whatever
+    // this pull did (it only grows, and everything in it passed the author, hash and name checks).
+    const sources = [];
+    // Only this run's pulls say what to merge: a value inherited from the shell could merge a stale cache.
+    delete process.env.FACTORY_METRICS_MERGED;
     try {
       if (sinkSettings(config).canPull) {
         await sinkPush(config);
         const pulled = await sinkPull(config, { since: windowStart ?? retroSince(config) });
-        if (!pulled.failed) process.env.FACTORY_METRICS_MERGED = '1';
-        log(`retro: ${pulled.pulled} record(s) from the ${sinkSettings(config).type} metrics store${pulled.failed ? ' (some streams failed; using local records)' : ''}.`);
+        if (!pulled.failed) sources.push('sink');
+        log(`retro: ${pulled.pulled} record(s) from the ${sinkSettings(config).type} metrics store${pulled.failed ? ' (some streams failed; not using the store\'s records)' : ''}.`);
       }
     } catch (error) {
-      log(`retro: metrics store unavailable (${error.message}); using this checkout's records.`);
+      log(`retro: metrics store unavailable (${error.message}); not using the store's records.`);
     }
+    if (bundleSettings(config).enabled) {
+      sources.push('bundles');
+      try {
+        const bundles = pullTicketBundles(config, { since: windowStart });
+        if (!bundles.skipped) log(`retro: ${bundles.records} new record(s) from ${bundles.bundles} trace bundle(s) on the tickets${bundles.failed ? ' (some failed; using the bundles pulled before)' : ''}.`);
+      } catch (error) {
+        log(`retro: trace bundles unavailable (${error.message}); using the bundles pulled before.`);
+      }
+    }
+    if (sources.length) process.env.FACTORY_METRICS_MERGED = sources.join(',');
     const data = loadMetrics(config);
     const reports = LESSON_AGENTS.map((agent) => {
       const file = lessonsPath(config, agent);
@@ -732,26 +806,30 @@ export async function lessonsCommand(config, { dryRun = false, local = false, if
       return { status: dryRun ? 'dry-run' : 'nothing-to-do', reports, digest, writerRules: ledgerSection(writerPlan) };
     }
 
-    let root = config.root;
+    // `worktree`: the checkout the run works in (with --local, the repository's own); `root`: its lessons root.
+    let worktree = repo.root;
     let branch = null;
     if (!local) {
       // A run started over keeps the interrupted run's branch (discardRun removed it): the name is stamped to
       // the minute, and the rerun must land on the same branch whatever the minute it starts in.
-      branch = (!interrupted?.local && interrupted?.branch) || `retro/lessons-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-')}`;
-      root = path.join(stateDir(config), 'worktrees', branch.replace('/', '-'));
+      branch = (!interrupted?.local && interrupted?.branch) || lessonsBranch(config);
+      worktree = path.join(repo.worktreesDir, branch.replace('/', '-'));
     }
-    writeJson(lessonsRunFile(config), { status: 'running', ...selfProcess(), startedAt: nowIso(), requestedAt: nowIso(), phase: 'agent', local, push, branch, worktree: local ? null : root, last: summaryOfRun, ...kept });
+    const root = path.join(worktree, repo.lessonsPrefix);
+    writeJson(lessonsRunFile(config), { status: 'running', ...selfProcess(), startedAt: nowIso(), requestedAt: nowIso(), phase: 'agent', local, push, branch, worktree: local ? null : worktree, last: summaryOfRun, ...kept });
     if (!local) {
-      const base = revExists(config.root, config.baseRef) ? config.baseRef : 'HEAD';
-      const added = git(config.root, ['worktree', 'add', '-b', branch, root, base]);
+      const base = revExists(repo.root, repo.base) ? repo.base : 'HEAD';
+      const added = git(repo.root, ['worktree', 'add', '-b', branch, worktree, base]);
       if (added.status !== 0) throw new Error(`git worktree add failed: ${added.stderr}`);
     }
+    // A member the workspace holds no folder for yet gets one: its lessons start there.
+    fs.mkdirSync(root, { recursive: true });
     let factoryDir = null;
     try {
       const src = digest && !local ? factorySource(config) : null;
       if (src) {
         try {
-          factoryDir = prepareFactoryCheckout(config, root, src, `retro/${config.project?.name ?? 'app'}-${branch.split('lessons-')[1]}`);
+          factoryDir = prepareFactoryCheckout(config, worktree, src, `retro/${config.project?.name ?? 'app'}-${branch.split('lessons-')[1]}`);
         } catch (error) {
           log(`retro: no factory checkout (${error.message}); factory-level fixes are listed as proposals only.`);
         }
@@ -787,7 +865,7 @@ export async function lessonsCommand(config, { dryRun = false, local = false, if
       const contradicting = checkLessons(config, root);
       last.lessonsChecked = lessonsHash(config, root);
       // The approvals policy proposals (computed in code, guarded) go into this PR for a person to approve.
-      const policy = digest ? applyApprovalProposals(root, digest.reviews?.proposals) : [];
+      const policy = digest ? applyApprovalProposals(config, root, digest.reviews?.proposals) : [];
       const written = (digest?.reviews?.proposals ?? []).filter((p) => p.kind !== 'approvals');
       for (const agent of LESSON_AGENTS) {
         const file = lessonsPath(config, agent, root);
@@ -800,14 +878,15 @@ export async function lessonsCommand(config, { dryRun = false, local = false, if
       const toCommit = changedFiles(root).map((c) => c.file);
       if (!toCommit.length) {
         // Nothing to commit: the branch made for it is removed with its worktree (it would only hold the base).
-        dropWorktree(config, root);
-        git(config.root, ['branch', '-D', branch]);
+        dropWorktree(config, worktree);
+        git(repo.root, ['branch', '-D', branch]);
         return { status: 'no-edits', reports: actionable, proposals, upstream, observations, contradicting };
       }
       git(root, ['add', '--', ...toCommit]);
-      // Carry calibration audits run in this checkout (e.g. by CI) into the PR so they are not lost.
+      // Carry calibration audits run in this checkout (e.g. by CI) into the PR so they are not lost. A workspace member's
+      // records are never committed.
       const calibration = path.join(config.metricsDir, 'calibration.jsonl');
-      if (fs.existsSync(path.join(config.root, calibration))) {
+      if (!member && fs.existsSync(path.join(config.root, calibration))) {
         fs.mkdirSync(path.join(root, config.metricsDir), { recursive: true });
         fs.copyFileSync(path.join(config.root, calibration), path.join(root, calibration));
         git(root, ['add', '--', calibration]);
@@ -821,7 +900,7 @@ export async function lessonsCommand(config, { dryRun = false, local = false, if
       const factory =
         removedNote + (proposals.length ? `\n\n### Proposed factory changes (needs human review)\n\nFrom the decision log since ${digest.since}:\n\n${proposals.map((p) => `- \`${p.file}\`: ${p.why}`).join('\n')}` : '') +
         (policy.length || written.length
-          ? `\n\n### Proposed approvals policy changes (needs human review)\n\nFrom the review gate's pr-review records (\`implement.reviewGate.approvals\` in \`${OVERLAY}\`; never fewer than 1 approval for a PR that is not auto-merged, and only for a class with at least ${reviewPolicy(root)?.retro?.minSample ?? defaultSettings().implement.reviewGate.retro.minSample} PRs reviewed by people):\n\n${[...policy.map((p) => `- \`${p.class}\`: ${p.from} → ${p.to} approval(s): ${p.why}`), ...written.map((p) => `- \`${p.class}\`: not applied, for a person to decide: ${p.why}`)].join('\n')}`
+          ? `\n\n### Proposed approvals policy changes (needs human review)\n\nFrom the review gate's pr-review records (\`implement.reviewGate.approvals\` in \`${OVERLAY}\`; never fewer than 1 approval for a PR that is not auto-merged, and only for a class with at least ${reviewPolicy(root, config)?.retro?.minSample ?? defaultSettings().implement.reviewGate.retro.minSample} PRs reviewed by people):\n\n${[...policy.map((p) => `- \`${p.class}\`: ${p.from} → ${p.to} approval(s): ${p.why}`), ...written.map((p) => `- \`${p.class}\`: not applied, for a person to decide: ${p.why}`)].join('\n')}`
           : '');
       const upstreamNote = upstream ? `\n\n### Proposed upstream to the factory\n\n${upstream.url ? `Pull request: ${upstream.url}` : upstream.patch ? `Saved as a patch for a person to send: \`${upstream.patch}\`` : `Branch \`${upstream.branch}\` pushed to the factory; a person opens its PR${upstream.compare ? ` (${upstream.compare})` : ''}`} (${upstream.files.map((f) => `\`${f}\``).join(', ')}).` : '';
       const title = 'Update agent lessons from verifier, architecture review and PR check findings';
@@ -830,9 +909,10 @@ export async function lessonsCommand(config, { dryRun = false, local = false, if
       const body = `Generated by \`factory retro run\` from \`.factory/metrics/\`.\n\n${summary}${scorecardLine}\n\n${ledgerSection(writer.plan)}${factory}${upstreamNote}\n\nReview each rule: it should be concrete, generalize beyond the examples, and not contradict the agent definition.`;
       git(root, ['commit', '-m', message], { allowFail: false });
       saveRun(config, { phase: 'committed', title, body });
-      return { ...(await publish(config, { branch, push, title, body })), worktree: push ? undefined : root, proposals, upstream, observations, contradicting };
+      if (member) return { ...committedInWorkspace(config, branch), proposals, upstream, observations, contradicting };
+      return { ...(await publish(config, { branch, push, title, body })), worktree: push ? undefined : worktree, proposals, upstream, observations, contradicting };
     } finally {
-      if (!local) dropWorktree(config, root);
+      if (!local) dropWorktree(config, worktree);
     }
   } catch (err) {
     if (readRun(config)?.pid === process.pid) saveRun(config, { status: 'failed', error: String(err.message ?? err) });

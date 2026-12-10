@@ -10,7 +10,10 @@ import path from 'node:path';
 import { INSTALL_ROOT } from './config.mjs';
 import { activeStoryFile } from './stories.mjs';
 import { setting } from './settings.mjs';
-import { escapeRe, isInside as inside } from './util.mjs';
+import { escapeRe, isInside as inside, realTarget } from './util.mjs';
+import { READ_ALLOW_ENV } from './workspace.mjs';
+
+export { READ_ALLOW_ENV };
 
 const TICKET_KEY = /^([A-Z][A-Z0-9]*-\d+|(?:epic|spike)-[\w-]+)$/;
 
@@ -102,6 +105,24 @@ export const denyOutput = (reason) => ({
   hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: reason },
 });
 
+// The tools the read allow-list (READ_ALLOW_ENV) opens its folders to: reading, nothing else.
+const READ_TOOLS = new Set(['Read', 'Glob', 'Grep']);
+// Whether a call names a path through `..`: with a link before the `..`, the file it reads is not the one the path
+// names, so the read allow-list never applies to such a call.
+const climbs = (input, tool) => [...PATH_KEYS.map((k) => input[k]), ...(isSearch(tool) ? [] : [input.pattern]), ...['paths', 'file_paths'].flatMap((k) => (Array.isArray(input[k]) ? input[k] : []))]
+  .some((p) => typeof p === 'string' && p.split(/[\\/]/).includes('..'));
+
+// The folders outside its checkout a pipeline agent's Read, Glob or Grep may reach in this call: READ_ALLOW_ENV's
+// absolute folders (the story stage's base clones, workspace-bases.mjs), which only the harness sets (agents.mjs
+// agentChildEnv; isolation.mjs drops an inherited one). A folder inside the checkout `ownRoot`, or holding it, is
+// ignored: the list never widens what the checkout already gives.
+function readAllowList(payload, env, ownRoot) {
+  const tool = payload.tool_name;
+  if (!READ_TOOLS.has(tool) || climbs(payload.tool_input ?? {}, tool)) return [];
+  return listedFolders(env, ownRoot);
+}
+const listedFolders = (env, ownRoot) => String(env[READ_ALLOW_ENV] ?? '').split(path.delimiter).filter((f) => path.isAbsolute(f)).map((f) => path.resolve(f)).filter((f) => !inside(f, ownRoot) && !inside(ownRoot, f));
+
 // Install guard (dogfood C4): the factory install held the reference's notes on bugs a pipeline agent might be
 // asked to fix. Those are gone from the package, and a pipeline agent (PIPELINE_CHILD=1) does not read, search
 // or edit the factory install at all: it runs the factory's commands. A shell command may name an install path
@@ -126,7 +147,9 @@ export function installGuard(config, payload, env = process.env, installRoot = I
   const ownCommon = commonDir(config.root);
   const input = payload.tool_input ?? {};
   const cwd = payload.cwd || process.cwd();
-  const abs = (p) => path.resolve(cwd, String(p).replace(/^~(?=\/)/, home));
+  // The home folder as a shell names it: ~, $HOME or ${HOME}.
+  const homePrefix = /^(?:~|\$HOME|\$\{HOME\})(?=\/)/;
+  const abs = (p) => path.resolve(cwd, String(p).replace(homePrefix, home));
   // Another git repository (another checkout on the machine, such as a reference implementation) is off limits
   // too: an agent reads this repository, its worktrees and what it needs to run, nothing else.
   const otherRepo = (p) => {
@@ -143,15 +166,21 @@ export function installGuard(config, payload, env = process.env, installRoot = I
     const parent = a.slice(0, at < 0 ? a.length - escaped.length - 1 : at);
     return roots.some((r) => parent === r) || /(^|\/)claude-\d+$/.test(parent);
   };
+  // Another repository the read allow-list opens: the path and where it really leads are inside the same listed folder.
+  const allowList = readAllowList(payload, env, ownRoot);
+  const opened = (a) => allowList.some((f) => inside(a, f) && inside(realTarget(a), f));
   const off = (p) => {
     const a = abs(p);
     const real = fs.existsSync(a) ? fs.realpathSync(a) : a;
     if (inside(a, ownRoot)) return false;
     if (ownSession(a) || ownSession(real)) return false;
-    return roots.some((r) => inside(a, r) || inside(real, r)) || otherRepo(a);
+    return roots.some((r) => inside(a, r) || inside(real, r)) || (otherRepo(a) && !opened(a));
   };
   const blocked = [];
   for (const key of PATH_KEYS) if (typeof input[key] === 'string' && off(staticPrefix(input[key]))) blocked.push(input[key]);
+  // A Glob's pattern reaches its fixed part, from the Glob's folder (`path`) or the working folder.
+  const pattern = !isSearch(payload.tool_name) && typeof input.pattern === 'string' ? staticPrefix(input.pattern) : null;
+  if (pattern && off(path.isAbsolute(pattern) || /^~(?=\/)/.test(pattern) ? pattern : path.join(typeof input.path === 'string' ? input.path : '.', pattern))) blocked.push(input.pattern);
   for (const key of ['paths', 'file_paths']) if (Array.isArray(input[key])) blocked.push(...input[key].filter((p) => typeof p === 'string' && off(p)));
   if (Array.isArray(input.edits)) for (const e of input.edits) if (typeof e?.file_path === 'string' && off(e.file_path)) blocked.push(e.file_path);
   const command = typeof input.command === 'string' ? input.command : Array.isArray(input.command) ? input.command.join(' ') : null;
@@ -159,14 +188,23 @@ export function installGuard(config, payload, env = process.env, installRoot = I
     const runnable = /(?:^|\/)(?:bin\/factory(?:\.mjs)?|packs\/[^\s'"]+\.mjs|node_modules\/\.bin\/[^\s'"/]+)$/;
     const tokens = command.split(/[\s;|&<>()=]+/).map((t) => t.replace(/^['"`]+|['"`]+$/g, '')).filter(Boolean);
     tokens.forEach((t, i) => {
-      if (!/^(~\/|\/|\.\.\/|\.\.$)/.test(t) || !off(t)) return;
+      if (!(homePrefix.test(t) || /^(\/|\.\.\/|\.\.$)/.test(t)) || !off(t)) return;
       const executed = i === 0 || tokens[i - 1] === 'node' || /\/node$/.test(tokens[i - 1]);
       if (executed && inside(abs(t), path.resolve(installRoot)) && runnable.test(t)) return;
       blocked.push(t);
     });
+    // The read allow-list's folders are for Read, Glob and Grep: a command may not reach them through the variable.
+    if (command.includes(READ_ALLOW_ENV)) blocked.push(`$${READ_ALLOW_ENV}`);
   }
   if (!blocked.length) return null;
-  return `Read guard: ${[...new Set(blocked)].join(', ')} is outside what pipeline agents may read (the factory install, other agents' session stores, other repositories on the machine, or a denied path). Work from this repository's own files, and run the factory's commands with \`factory <command>\`.`;
+  // A path in a read allow-list folder was refused by that list's own rule, not because the folder is closed.
+  const bases = listedFolders(env, ownRoot);
+  const inBase = (p) => p === `$${READ_ALLOW_ENV}` || bases.some((f) => inside(abs(staticPrefix(p)), f));
+  const list = (paths) => [...new Set(paths)].join(', ');
+  return [
+    blocked.some(inBase) ? `Read guard: ${list(blocked.filter(inBase))} is in a workspace base, a read-only copy of a member's code: pipeline agents may only Read, Glob and Grep there, with paths that do not go through \`..\` (no edit, write or shell command).` : null,
+    blocked.some((p) => !inBase(p)) ? `Read guard: ${list(blocked.filter((p) => !inBase(p)))} is outside what pipeline agents may read (the factory install, other agents' session stores, other repositories on the machine, or a denied path). Work from this repository's own files, and run the factory's commands with \`factory <command>\`.` : null,
+  ].filter(Boolean).join(' ');
 }
 
 const listDir = (dir) => {

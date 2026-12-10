@@ -8,7 +8,8 @@ import { git, mergeBase, revExists } from '../pipeline/lib/git.mjs';
 import { checkScorecardPush, computeScorecard, scorecardPath, scorecardProblems, scorecardRecords, writeScorecard } from '../pipeline/lib/scorecard.mjs';
 import { lessonsDisabled } from '../pipeline/lib/run-tags.mjs';
 import { sinkSettings } from '../pipeline/lib/sink.mjs';
-import { readJson, setLogTag } from '../pipeline/lib/util.mjs';
+import { readJson, realPath, setLogTag } from '../pipeline/lib/util.mjs';
+import { REPOINT_HINT, WORKSPACE_FILE, inMergeOrder } from '../pipeline/lib/workspace.mjs';
 import { spawnBackground } from '../pipeline/lib/background.mjs';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -19,13 +20,17 @@ setLogTag('retro');
 
 const USAGE = `Usage: factory retro <command> [options]
 
-  run [--dry-run] [--local] [--if-due] [--no-push] [--resume] [--since <ISO date>|all]
+  run [--dry-run] [--local] [--if-due] [--no-push] [--resume] [--since <ISO date>|all] [--workspace]
                           read the metrics (this checkout's, plus the remote store's when it can be
                           read back), update the lessons files, hold the factory retro over the
                           decision log, and open the pull requests: one in this repository (lessons,
                           agent addenda, policy) and, for root causes every codebase would hit, one
                           against the factory. --local edits this checkout instead of a branch;
-                          --dry-run only reports what it would ask for
+                          --dry-run only reports what it would ask for. In a workspace member the
+                          lessons are the workspace's: the run commits them on a branch of the
+                          workspace (retro/lessons-<date>-<member>) for a person to merge, then
+                          render. --workspace (in the workspace or a member) runs every member's
+                          retro, in merge order
   calibrate [--stage plan|automation] [--sample <n>]
                           audit recent passing verifier verdicts with a stricter auditor
   scorecard [--check]     compute the council scorecard from the records and write it beside the lessons
@@ -45,6 +50,30 @@ Hooks (called by the dispatcher)
 
 const SELF = fileURLToPath(import.meta.url);
 
+// `run --workspace`: each member's lessons run, in merge order, with the member's own settings and none of the previous
+// member's store records. A member that fails is printed and the others still run. Exit 1 when any failed.
+async function runWorkspace(config, options) {
+  if (!config.workspace) {
+    console.error(`${config.root} is neither a workspace nor a member of one: run retro run --workspace in the folder holding ${WORKSPACE_FILE}, or in one of its members after a render`);
+    return 64;
+  }
+  const results = {};
+  for (const member of inMergeOrder(config.workspace.members)) {
+    delete process.env.FACTORY_METRICS_MERGED;
+    try {
+      const own = loadConfig('feature-verification', member.folder);
+      if (own.workspace?.member !== member.name || realPath(own.workspace.root) !== realPath(config.workspace.root)) throw new Error(`${member.folder} is not rendered as the member ${member.name} of the workspace ${config.workspace.root}; ${REPOINT_HINT}`);
+      results[member.name] = await lessonsCommand(own, options);
+    } catch (error) {
+      console.error(`retro: ${member.name}: ${error.message}`);
+      results[member.name] = { status: 'failed', error: error.message };
+    }
+  }
+  delete process.env.FACTORY_METRICS_MERGED;
+  console.log(JSON.stringify(results, null, 2));
+  return Object.values(results).some((r) => r.status === 'failed') ? 1 : 0;
+}
+
 async function main() {
   const [command, ...rest] = process.argv.slice(2);
   const { positional, flags } = parseArgs(rest, new Set(['stage', 'sample', 'since']));
@@ -56,7 +85,9 @@ async function main() {
   const config = loadConfig('feature-verification');
   switch (command) {
     case 'run': {
-      const result = await lessonsCommand(config, { dryRun: Boolean(flags['dry-run']), local: Boolean(flags.local), ifDue: Boolean(flags['if-due']), push: !flags['no-push'], resume: Boolean(flags.resume), since: typeof flags.since === 'string' ? flags.since : null });
+      const options = { dryRun: Boolean(flags['dry-run']), local: Boolean(flags.local), ifDue: Boolean(flags['if-due']), push: !flags['no-push'], resume: Boolean(flags.resume), since: typeof flags.since === 'string' ? flags.since : null };
+      if (flags.workspace) return runWorkspace(config, options);
+      const result = await lessonsCommand(config, options);
       console.log(JSON.stringify(result, null, 2));
       return 0;
     }

@@ -21,6 +21,17 @@ const settings = (config) => ({ ...defaultSettings().prCheck.hook, ...config.prC
 
 export const hookSkipped = (config) => process.env.PR_CHECK_SKIP === '1' || !settings(config).enabled;
 
+const ids = (findings) => findings.map((f) => f.id).join(', ');
+// Where the findings the code agent cannot resolve go: test gaps to feature verification as required cases (whatever
+// they ask of the tests: a new test, a changed one, one removed), the rest to the PR check's fixer.
+function handedTo(gaps, elsewhere) {
+  const rest = elsewhere.filter((f) => !gaps.includes(f));
+  const both = gaps.length && rest.length;
+  return [
+    gaps.length ? `feature verification takes ${both ? ids(gaps) : 'them'} as required cases: its next test automation run updates the test plan and the tests to cover each one (adding, changing or removing tests as the finding asks)` : null,
+    rest.length ? `the PR check's fixer resolves ${both ? ids(rest) : 'them'}` : null,
+  ].filter(Boolean).join('; ');
+}
 
 const formatFindings = (findings) => findings.map((f, i) => `${i + 1}. [${f.severity}] ${f.id} (${f.lens}) ${f.title}`).join('\n');
 
@@ -44,7 +55,7 @@ function deliver(config, story, pc, payload) {
     bump();
     const gaps = elsewhere.filter((f) => f.resolves.some((r) => r === 'tests' || r === 'plan'));
     if (gaps.length) addRequired(config, story.key, gaps.map((f) => ({ id: f.id, source: 'pr-check', title: f.title, fix: f.fix ?? null })));
-    const handed = elsewhere.length ? `\n\nNot for you (${elsewhere.map((f) => f.id).join(', ')}): ${gaps.length ? 'feature verification adds the missing tests as required cases' : 'the PR check\'s fixer resolves them'}.` : '';
+    const handed = elsewhere.length ? `\n\nNot for you (${ids(elsewhere)}): ${handedTo(gaps, elsewhere)}.` : '';
     if (!mine.length) return notice(`PR check: ${story.key} scored ${pc.score}/10; its open findings are not about the production code.${handed}`);
     // route: routeToRole
     return block(`The PR check of ${story.key} scored ${pc.score}/10 against its story. ${pc.reason ?? ''}\n\nOpen findings (details and fixes in ${pc.report}):\n${formatFindings(mine)}${handed}\n\nFix them, then finish your turn; the check runs again after the architecture review and feature verification pass.`);
@@ -57,6 +68,8 @@ function deliver(config, story, pc, payload) {
   }
   if (pc.deliveries <= 2) {
     updateState(config, story.key, (s) => (s.prCheck.deliveries = 3));
+    // Findings the agent was never given are not its to chase.
+    if (!mine.length) return null;
     return notice(`PR check: ${story.key} still has ${pc.openFindings.length} open finding(s) and the code has not changed. Run \`node scripts/pr-check/pr-check.mjs status ${story.key}\` for details.`);
   }
   return null;
@@ -247,7 +260,8 @@ export function sessionContext(config, story) {
   if (recovered) return `PR check: ${recovered}`;
   if (pc.status !== 'done') return `PR check for ${story.key}: ${pc.status === 'idle' ? 'not run' : pc.status}${pc.reason ? ` (${pc.reason})` : ''}.`;
   const line = `PR check for ${story.key}: ${pc.verdict} ${pc.score}/10 (report: ${pc.report}).`;
-  // The session's context reaches the code agent: only what it can resolve.
+  // The session's context reaches the code agent: only what it can resolve, and no list when nothing is its to resolve.
   // route: routeToRole
-  return pc.verdict === 'PASS' ? line : `${line}\nOpen findings to fix:\n${formatFindings(routeToRole(pc.openFindings ?? [], 'implementer').mine)}`;
+  const mine = pc.verdict === 'PASS' ? [] : routeToRole(pc.openFindings ?? [], 'implementer').mine;
+  return mine.length ? `${line}\nOpen findings to fix:\n${formatFindings(mine)}` : line;
 }

@@ -16,13 +16,14 @@ import { decisionForPr, supersedingStop, failureComment, resolveCheck, resolvedL
 import { fileFollowUps, followUpsFromPrBody, upsertEpicEvidence } from './lib/epics.mjs';
 import { captureApiEvidence, featureVideo } from './lib/evidence.mjs';
 import { fetchCommand, migrateCommand, newCommand, publishCommand } from './lib/ticket-commands.mjs';
-import { EVENTS, SETTLED, applyEvent, bugComment, cardFlow, claimComment, eventsForState, failStory, issueComments, owner, readFlow, testingComment } from './lib/flow.mjs';
+import { EVENTS, SETTLED, applyEvent, bugComment, cardFlow, claimComment, eventsForState, failStory, issueComments, ownerLabel, readFlow, testingComment } from './lib/flow.mjs';
 import { resolvedItems, syncBoard } from './lib/sync.mjs';
 import { linkPullRequest } from './lib/link.mjs';
 import { trackerFor } from './lib/trackers/index.mjs';
 import { hostFor } from '../pipeline/lib/hosts/index.mjs';
 import { ticketId } from './lib/trackers/shared.mjs';
 import { setting } from '../pipeline/lib/settings.mjs';
+import { attachTraceBundle, nextRun } from '../pipeline/lib/trace-bundle.mjs';
 
 setLogTag('board');
 const CONFIG_FILE = path.join(SCRIPTS_DIR, 'board', 'config.json');
@@ -75,7 +76,9 @@ Cards
                                 move a card by hand (${COLUMNS.join(', ')}); only forward unless --force
   review <story> [--pr <url>] [--epic-branch <branch>] [--id <id>]
                                 move to Pending Review and attach the evidence (API requests and
-                                responses, or the UI video) to the issue and to its epic
+                                responses, or the UI video) to the issue and to its epic; with
+                                metrics.ticketBundles.enabled, the ticket's trace bundle too (and the
+                                epic's once its last story is in review)
   epic-pr <epic issue> --pr <url> [--branch <name>] [--video <url>] [--group <id> [--title <text>] [--tickets K1,K2]]
                                 record an epic delivered as one branch (or, with --group, one PR group
                                 of a bug epic) on the epic's evidence comment
@@ -458,13 +461,12 @@ function describeClaim(config, o) {
   if (o.status === 'error') return `${o.key}: board unavailable (${o.reason}); not claimed.`;
   if (o.status === 'out-of-scope') return outOfScope(o.key);
   if (o.status === 'hands-off') return handsOff(o.key);
-  if (o.status === 'refused' || o.status === 'not-allowed') return `${o.key}: not claimed: ${o.owner ? `${o.owner} holds it in ${lane(config, o.from)}` : `the card is in ${lane(config, o.from)}`} (--force to take it over).`;
+  if (o.status === 'refused' || o.status === 'not-allowed') return `${o.key}: not claimed: ${o.owner ? `${o.owner} holds it in ${lane(config, o.from)} (--takeover to take it over)` : `the card is in ${lane(config, o.from)} (--force to run it again)`}.`;
   return `${o.key}: claimed (${o.status}).`;
 }
 
 function claim(config, key, { force, takeover, how, id }) {
-  const [login, ...host] = owner(config).split('@');
-  return applyEvent(config, key, { type: 'claim', id: id ?? `claim:${nowIso()}`, force, takeover, body: claimComment(config, { who: `@${login} on \`${host.join('@') || os.hostname()}\``, how }) }, { log });
+  return applyEvent(config, key, { type: 'claim', id: id ?? `claim:${nowIso()}`, force, takeover, body: claimComment(config, { who: ownerLabel(config), how }) }, { log });
 }
 
 // A pipeline event with its comment. `verified` posts the review notes and the evidence.
@@ -574,9 +576,28 @@ function markReadyForReview(config, story, { pr, epicBranch = null, id = null })
   const verifiedHash = state.automation?.verifiedHash;
   const r = applyEvent(config, story.key, { type: 'verified', id: id ?? (verifiedHash ? `verified:${verifiedHash}` : `verified:${nowIso()}`), body: lines.join('\n') }, { log });
   if (r.status === 'applied') updateEpic(config, issue.number, story.key, { status: 'review', pr, epicBranch, branch: currentBranch(config.root) || null, video, apiEvidence: kind === 'api' ? r.commentUrl : null });
+  if (r.status === 'applied' && r.from !== 'review' && r.to === 'review') attachTraceBundles(config, story.key, issue);
   if (pr) linkPullRequest(config, issue, pr, story, { log });
   const message = r.status === 'applied' ? `${story.key} (#${issue.number}) ${r.moved ? 'moved to' : 'is in'} ${lane(config, r.to)}; review notes posted.` : describe(config, story.key, 'verified', r);
   return { message, result: r };
+}
+
+// The trace bundles at the Code Review handoff: the ticket's, and the epic's rollup once its last story is in review
+// (the epic reads as review and carries no bundle yet). Never after the review lane, and never an error: logged only.
+function attachTraceBundles(config, key, issue) {
+  try {
+    const tracker = trackerFor(config);
+    const ticket = attachTraceBundle(config, key, { tracker, log });
+    if (['disabled', 'unsupported'].includes(ticket.skipped)) return;
+    const parent = tracker.tickets.parent(issue.number);
+    if (!parent || issueItem(config, parent).column !== 'review') return;
+    const epic = tracker.tickets.get(parent.number)?.key ?? String(parent.number);
+    const carriesBundle = nextRun(tracker.tickets.attachments(epic), epic) > 1;
+    if (carriesBundle) return;
+    attachTraceBundle(config, epic, { tracker, log, epic: true });
+  } catch (error) {
+    log(`${key}: trace bundles not attached: ${String(error.message).split('\n')[0]}`);
+  }
 }
 
 const showId = (id) => (typeof id === 'number' ? `#${id}` : String(id));

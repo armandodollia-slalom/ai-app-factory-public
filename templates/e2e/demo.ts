@@ -78,7 +78,8 @@ function escapeHtml(value: string) {
 // factory install), else a built-in subset: common token shapes and `<credential word>[:=]<value>`.
 type Detect = (text: string) => { text: string; hits: string[] };
 const BUILTIN: [string, RegExp][] = [
-  ['github-token', /\b(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{60,})\b/g],
+  // No leading word boundary (as redact.mjs and gitleaks): `prefix_ghp_<36>` has none inside `_ghp_`.
+  ['github-token', /(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{60,})\b/g],
   ['aws-access-key', /\b(?:AKIA|ASIA)[A-Z0-9]{16}\b/g],
   ['slack-token', /\bxox[abprs]-[A-Za-z0-9-]{10,}\b/g],
   ['api-key', /\b(?:sk|pk|rk)-[A-Za-z0-9_-]{20,}\b/g],

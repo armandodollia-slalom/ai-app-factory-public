@@ -14,6 +14,7 @@ import path from 'node:path';
 import { runAgentAsync } from '../../pipeline/lib/agents.mjs';
 import { councilFor } from '../../pipeline/lib/council.mjs';
 import { addWorktree, git } from '../../pipeline/lib/git.mjs';
+import { copyOverlay } from '../../pipeline/lib/overlay.mjs';
 import { setting } from '../../pipeline/lib/settings.mjs';
 import { packById } from '../../factory/lib/detect.mjs';
 import { COUNCIL_STAGE, PRODUCER, councilVerifier, formatGaps } from '../../feature-verification/lib/verify.mjs';
@@ -23,6 +24,7 @@ import { adapterHash } from './closure.mjs';
 import { ADAPTER, adapterDir, readLock } from './store.mjs';
 import { INPUT_RULE } from './entries.mjs';
 import { writeText } from '../../pipeline/lib/redact.mjs';
+import { log } from '../../pipeline/lib/util.mjs';
 import { renderReviewComment } from '../../board/lib/escalation.mjs';
 import { trackerFor } from '../../board/lib/trackers/index.mjs';
 import { readIfExists } from './kernels.mjs';
@@ -99,7 +101,8 @@ export function adapterReview(config, rule, { branch, sha, files, adapterHash, s
 // Writes and reviews a rule's adapter, then asks the owner to approve it. Returns { status: 'review' | 'waiting' |
 // 'not-passed' | 'not-supported', branch, worktree, merged, issue, reason }. A rule whose adapter already waits for the
 // owner is not written again. `trial`: the adapter's run as the gate runs it (gate.mjs adapterTrial, loaded when used:
-// the gate imports this module).
+// the gate imports this module). In a workspace member the worktree gets the member's overlay (copyOverlay), so the agents
+// there load the member's settings; the copies are excluded, and the adapter's change holds its own folder only.
 export async function writeAdapter(config, rule, { run = (o) => runAgentAsync(config, o), runMember = null, base = 'HEAD', trial = async (...a) => (await import('./gate.mjs')).adapterTrial(...a) } = {}) {
   const approach = proofApproach(config, rule);
   const pack = packById(config.installRoot, approach.pack);
@@ -109,6 +112,7 @@ export async function writeAdapter(config, rule, { run = (o) => runAgentAsync(co
   const branch = `rules/${rule.id}-adapter`;
   const worktree = path.join(config.root, setting(config, 'stateDir'), 'rules-adapter', rule.id);
   if (!fs.existsSync(worktree)) addWorktree(config.root, ['-q', '-B', branch, worktree, base]);
+  copyOverlay(config.root, worktree, { log: (m) => log(`${rule.id}'s adapter: ${m}`) });
   const folder = path.relative(config.root, adapterDir(config, rule.id));
   const template = path.join(pack.dir, 'rules', ADAPTER);
   if (fs.existsSync(template)) fs.cpSync(template, path.join(worktree, folder), { recursive: true });

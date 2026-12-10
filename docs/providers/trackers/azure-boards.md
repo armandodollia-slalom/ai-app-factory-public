@@ -26,6 +26,8 @@
 
 The key is `AB-<id>`; `tracker.keyPrefix` changes the prefix.
 
+**Trace bundles:** the board attaches them like on any tracker with attachments ([trace bundles](../../observability.md#trace-bundles)), but an Azure Boards attachment names no uploader, so `factory sink pull --tickets` and the retro reject every bundle there for now.
+
 ## Capabilities
 
 <!-- generated:capabilities-azure-boards -->

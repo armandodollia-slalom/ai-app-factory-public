@@ -2,12 +2,17 @@
 // `factory sink`: the remote store for the agents' observability data (scripts/pipeline/lib/sink.mjs).
 import { loadConfig } from '../pipeline/lib/config.mjs';
 import { KNOWN_STREAMS, pull, push, sinkAdapter, sinkSettings, SINK_TYPES, status } from '../pipeline/lib/sink.mjs';
+import { pullTicketBundles } from '../pipeline/lib/trace-bundle.mjs';
 
 const USAGE = `Usage: factory sink <command>
 
   status                 which service is configured, what it can do, what is waiting to be shipped
   push                   ship the records each .factory/metrics stream gained since the last push
   pull [--since <iso>]   bring the store's records into the local cache (the retro does this itself)
+  pull --tickets [--since <iso>]
+                         bring the trace bundles on the tickets updated since then (default: since the last
+                         pull) into a cache of their own, from the accounts in metrics.ticketBundles.authors
+                         and your own only (the retro does this itself when metrics.ticketBundles.enabled)
   test                   send one test record (and read it back when the service can be read)
 
 Configure the service in .factory/config.json under metrics.sink (types: ${Object.keys(SINK_TYPES).join(', ')}),
@@ -36,6 +41,12 @@ async function main() {
       return r.failed ? 1 : 0;
     }
     case 'pull': {
+      if (rest.includes('--tickets')) {
+        const b = pullTicketBundles(config, { since });
+        if (b.skipped) return console.log('Nothing pulled.'), 0;
+        console.log(`Pulled ${b.records} record(s) from ${b.bundles} trace bundle(s) on ${b.tickets} ticket(s)${b.rejected ? `; ${b.rejected} bundle(s) rejected` : ''}.`);
+        return b.failed ? 1 : 0;
+      }
       const r = await pull(config, { since });
       if (r.skipped) return console.log(`Nothing pulled: ${r.skipped}.`), 0;
       console.log(`Pulled ${r.pulled} record(s) into the local cache.`);

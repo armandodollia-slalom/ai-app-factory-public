@@ -16,8 +16,11 @@ import path from 'node:path';
 import { APP_FILE, appSettingsProblems, MANIFEST_FILE, OVERLAY_FILE } from './config.mjs';
 import { manifestDirs, readProfile } from './policy-topology.mjs';
 import { touchedPaths } from './story-guard.mjs';
+import { LOCAL_FILE, POINTER_FILE, RECORDS_DIR, ROOT_FOLDERS, WORKSPACE_FILE } from './workspace.mjs';
+import { mainCheckoutOf } from './git.mjs';
 import { resolveAnalysis } from './analysis/config.mjs';
-import { defaultSettings } from './settings.mjs';
+import { defaultSettings, setting } from './settings.mjs';
+import { bootId, isProcessAlive, log, readJson, realPath, selfProcess, writeJson } from './util.mjs';
 
 export const PROTECTED_DEFAULT = defaultSettings().factoryGuard.protected;
 export const WRITERS_DEFAULT = defaultSettings().factoryGuard.writers;
@@ -372,7 +375,49 @@ export function analysisProtected(config) {
   }
 }
 
-export const protectedList = (config) => [...(config.factoryGuard?.protected ?? PROTECTED_DEFAULT), ...manifestPaths(config), ...analysisProtected(config)];
+// The files that decide which workspace settings load (workspace.mjs): protected in every repository, whatever its
+// factoryGuard.protected says. In workspace mode the manifest too (it decides whether a member's pointer counts), and at
+// the workspace root its own folders (the retro, a writer, still updates the lessons under members/).
+const WORKSPACE_PROTECTED = [WORKSPACE_FILE, LOCAL_FILE, POINTER_FILE];
+// The workspace's own files a checkout's settings are read from, wherever the checkout is.
+const WORKSPACE_ROOT_PROTECTED = [WORKSPACE_FILE, LOCAL_FILE, ...ROOT_FOLDERS];
+const workspaceProtected = (config) => [...WORKSPACE_PROTECTED, ...(config.workspace ? [MANIFEST_FILE] : []), ...(config.workspace?.member === null ? ROOT_FOLDERS : [])];
+
+export const protectedList = (config) => [...(config.factoryGuard?.protected ?? PROTECTED_DEFAULT), ...workspaceProtected(config), ...manifestPaths(config), ...analysisProtected(config)];
+
+// Every path an agent's tool call may not write, absolute: the checkout's protected list, and the files outside it that
+// decide which settings it loads. Under the main checkout of a linked worktree the workspace files (in a workspace
+// member its whole protected list: its manifest and pointer name the worktree's workspace); under the workspace root,
+// its files and folders.
+function guardedPaths(config) {
+  const own = protectedList(config);
+  const at = (root, rels) => rels.map((p) => path.resolve(root, p));
+  const main = config.mainRoot && config.mainRoot !== config.root ? config.mainRoot : null;
+  return [
+    ...at(config.root, own),
+    ...(main ? at(main, config.workspace?.member ? own : WORKSPACE_PROTECTED) : []),
+    ...(config.workspace?.root ? at(config.workspace.root, WORKSPACE_ROOT_PROTECTED) : []),
+  ];
+}
+
+// The files outside the checkout at `root` that the snapshot keeps, by folder: the main checkout's workspace files (in
+// workspace mode its manifest too, and in a member its app.json, which no agent changes there), and the workspace's two
+// files. The workspace root's folders are guarded at each tool
+// call only.
+function outsideFiles(config, root) {
+  const out = new Map();
+  const add = (dir, rels) => {
+    if (!dir || path.resolve(dir) === path.resolve(root)) return;
+    out.set(path.resolve(dir), [...new Set([...(out.get(path.resolve(dir)) ?? []), ...rels])]);
+  };
+  add(mainCheckoutOf(root), [...WORKSPACE_PROTECTED, ...(config.workspace ? [MANIFEST_FILE] : []), ...(config.workspace?.member ? [APP_FILE] : [])]);
+  add(config.workspace?.root, [WORKSPACE_FILE, LOCAL_FILE]);
+  return [...out].map(([dir, paths]) => ({ root: dir, paths }));
+}
+
+// In a workspace member app.json is governance: render writes it from the workspace, and a change in the checkout could
+// never be committed (overlay files are excluded from git), so no agent changes it.
+const APP_IN_MEMBER = `in a workspace member ${APP_FILE} comes from the workspace (members/<name>/${APP_FILE}), where a person changes it`;
 
 const guardApplies = (config, agent, env = process.env) => config.factoryGuard?.enabled !== false && env.PIPELINE_DISABLE !== '1' && !(config.factoryGuard?.writers ?? WRITERS_DEFAULT).includes(agent);
 
@@ -388,25 +433,106 @@ function filesUnder(root, rel) {
   return fs.readdirSync(abs).flatMap((n) => filesUnder(root, path.join(rel, n)));
 }
 
-// The protected files of the checkout an agent runs in, with their hashes (and contents, to restore them).
+// The files under `root` that `paths` name, with their hashes and contents (to restore them).
+function filesOf(root, paths) {
+  const files = new Map();
+  for (const rel of new Set(paths.flatMap((p) => filesUnder(root, p)))) {
+    const data = fs.readFileSync(path.join(root, rel));
+    files.set(rel, { sha: crypto.createHash('sha256').update(data).digest('hex'), data });
+  }
+  return files;
+}
+
+// The protected files of the checkout an agent runs in, and those outside it that decide its settings (outsideFiles),
+// with their hashes (and contents, to restore them). At the workspace root the run records (records/) are guarded at each
+// tool call only: the harness copies a stage command's records there (overlay.mjs syncRecords) while an agent may be
+// running, and the snapshot would put them back.
 export function protectedSnapshot(config, cwd, agent, env = process.env) {
   if (!guardApplies(config, agent, env)) return null;
   const top = spawnSync('git', ['rev-parse', '--show-toplevel'], { cwd, encoding: 'utf8', timeout: 60_000 });
   const root = top.status === 0 ? top.stdout.trim() : cwd;
-  const files = new Map();
-  for (const rel of new Set(protectedList({ ...config, root }).flatMap((p) => filesUnder(root, p)))) {
-    const data = fs.readFileSync(path.join(root, rel));
-    files.set(rel, { sha: crypto.createHash('sha256').update(data).digest('hex'), data });
-  }
+  const marker = markRootRun(config, root);
+  const paths = protectedList({ ...config, root }).filter((p) => config.workspace?.member !== null || p !== RECORDS_DIR);
   const appAbs = path.join(root, APP_FILE);
   const app = fs.existsSync(appAbs) ? fs.readFileSync(appAbs) : null;
   const head = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8', timeout: 60_000 });
-  return { root, files, paths: protectedList({ ...config, root }), app, head: head.status === 0 ? head.stdout.trim() : null };
+  const outside = outsideFiles(config, root).map((o) => ({ ...o, files: filesOf(o.root, o.paths) }));
+  return { root, files: filesOf(root, paths), paths, outside, app, member: Boolean(config.workspace?.member), head: head.status === 0 ? head.stdout.trim() : null, marker };
 }
 
-// After the run: protected files the agent changed, added or removed are put back, and listed.
+// While a pipeline agent runs in the workspace root's own checkout, its run is marked in the root's state folder, so a
+// harness writer that would change that checkout's protected files (a member's `retro run --local`, which writes
+// members/<member>/) refuses instead of having its writes put back by the run's snapshot. Removed by enforceProtected.
+// Best effort: a mark that cannot be written is logged, and the agent runs unmarked.
+const rootRunsDir = (config) => path.join(config.workspace.root, setting(config, 'stateDir'), 'agents-at-root');
+let rootRuns = 0;
+function markRootRun(config, root) {
+  if (config.workspace?.member !== null || realPath(root) !== realPath(config.workspace.root)) return null;
+  const file = path.join(rootRunsDir(config), `${process.pid}-${++rootRuns}.json`);
+  try {
+    writeJson(file, selfProcess());
+    return file;
+  } catch (error) {
+    log(`factory guard: the run at the workspace root is not marked (${file}: ${error.message})`);
+    return null;
+  }
+}
+
+// The pipeline agents running in the workspace root's checkout now (markRootRun): [{ pid, boot, file }]. Only the
+// `.json` files are marks (writeJson's temporary file is not). The marks of runs whose process is gone (a crash, or a
+// mark without a boot where the boot is known: from before a reboot) are removed. `config`: of the workspace root or
+// any member.
+export function agentsAtWorkspaceRoot(config) {
+  const dir = rootRunsDir(config);
+  if (!fs.existsSync(dir)) return [];
+  const live = [];
+  for (const name of fs.readdirSync(dir).filter((n) => n.endsWith('.json'))) {
+    const file = path.join(dir, name);
+    const run = readJson(file, null);
+    if (run && (run.boot || !bootId()) && isProcessAlive(run.pid, run.boot)) live.push({ ...run, file });
+    else fs.rmSync(file, { force: true });
+  }
+  return live;
+}
+
+// Puts the files `paths` names under `root` back as `files` holds them: changed ones rewritten, new ones removed, removed
+// ones written again. Returns each one it put back, as `name` gives it.
+function restoreFiles({ root, files, paths }, name = (rel) => rel) {
+  const changed = [];
+  const now = new Set(paths.flatMap((p) => filesUnder(root, p)));
+  for (const rel of now) {
+    const before = files.get(rel);
+    const data = fs.readFileSync(path.join(root, rel));
+    if (!before) {
+      changed.push(name(rel));
+      fs.rmSync(path.join(root, rel), { force: true });
+    } else if (crypto.createHash('sha256').update(data).digest('hex') !== before.sha) {
+      changed.push(name(rel));
+      fs.writeFileSync(path.join(root, rel), before.data);
+    }
+  }
+  for (const [rel, before] of files) {
+    if (now.has(rel)) continue;
+    changed.push(name(rel));
+    fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
+    fs.writeFileSync(path.join(root, rel), before.data);
+  }
+  return changed;
+}
+
+// After the run: protected files the agent changed, added or removed are put back, and listed, and the run's mark at the
+// workspace root (markRootRun) removed.
 export function enforceProtected(snapshot) {
   if (!snapshot) return [];
+  try {
+    return putBack(snapshot);
+  } finally {
+    if (snapshot.marker) fs.rmSync(snapshot.marker, { force: true });
+  }
+}
+
+// enforceProtected's put-back.
+function putBack(snapshot) {
   const changed = [];
   // Commits the agent made to protected paths: their content goes back to the snapshot's commit (the next
   // commit of the harness records the restore, so the branch's net change to them is nothing).
@@ -422,30 +548,15 @@ export function enforceProtected(snapshot) {
       }
     }
   }
-  const now = new Set(snapshot.paths.flatMap((p) => filesUnder(snapshot.root, p)));
-  for (const rel of now) {
-    const before = snapshot.files.get(rel);
-    const data = fs.readFileSync(path.join(snapshot.root, rel));
-    if (!before) {
-      changed.push(rel);
-      fs.rmSync(path.join(snapshot.root, rel), { force: true });
-    } else if (crypto.createHash('sha256').update(data).digest('hex') !== before.sha) {
-      changed.push(rel);
-      fs.writeFileSync(path.join(snapshot.root, rel), before.data);
-    }
-  }
-  for (const [rel, before] of snapshot.files) {
-    if (now.has(rel)) continue;
-    changed.push(rel);
-    fs.mkdirSync(path.dirname(path.join(snapshot.root, rel)), { recursive: true });
-    fs.writeFileSync(path.join(snapshot.root, rel), before.data);
-  }
-  // app.json may change, but only within the application's topology.
+  changed.push(...restoreFiles(snapshot));
+  // Outside the checkout, named by their full path.
+  for (const outside of snapshot.outside ?? []) changed.push(...restoreFiles(outside, (rel) => path.join(outside.root, rel)));
+  // app.json may change, but only within the application's topology, and never in a workspace member.
   const appAbs = path.join(snapshot.root, APP_FILE);
   if (fs.existsSync(appAbs) && (!snapshot.app || !fs.readFileSync(appAbs).equals(snapshot.app))) {
     let problems;
     try {
-      problems = appSettingsProblems(JSON.parse(fs.readFileSync(appAbs, 'utf8')), policyContext(snapshot.root, fs.readFileSync(appAbs, 'utf8')));
+      problems = snapshot.member ? [APP_IN_MEMBER] : appSettingsProblems(JSON.parse(fs.readFileSync(appAbs, 'utf8')), policyContext(snapshot.root, fs.readFileSync(appAbs, 'utf8')));
     } catch (error) {
       problems = [error.message];
     }
@@ -491,14 +602,19 @@ export function factoryGuard(config, payload, env = process.env) {
   const protectedPaths = protectedList(config);
   const fold = caseInsensitive(config.root) ? (p) => p.toLowerCase() : (p) => p;
   const key = (p) => fold(canonical(p));
-  const abs = protectedPaths.map((p) => key(path.resolve(config.root, p)));
+  const abs = guardedPaths(config).map(key);
   const input = payload.tool_input ?? {};
   const command = typeof input.command === 'string' ? input.command : Array.isArray(input.command) ? input.command.join(' ') : '';
   const cwd = payload.cwd || process.cwd();
   const candidates = shell ? shellWriteTargets(command, cwd) : touchedPaths(payload, protectedPaths);
   const blocked = candidates.filter((p) => abs.some((a) => inside(key(p), a) || inside(a, key(p))));
-  // app.json (application topology) is the agents' to change, within its allowed keys.
+  // app.json (application topology) is the agents' to change, within its allowed keys, except in a workspace member (the
+  // main checkout's too, from a worktree of one).
   const appFile = path.resolve(config.root, APP_FILE);
+  if (config.workspace?.member) {
+    const apps = [config.root, config.mainRoot].filter(Boolean).map((r) => key(path.resolve(r, APP_FILE)));
+    if (candidates.some((c) => apps.includes(key(c)))) return `Factory guard: ${APP_IN_MEMBER}.`;
+  }
   // The content app.json would have after this tool call: a Write's content, or the current file with the
   // Edit / MultiEdit replacements applied.
   const afterEdit = () => {

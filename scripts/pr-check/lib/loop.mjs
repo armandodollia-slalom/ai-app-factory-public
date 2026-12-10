@@ -6,6 +6,7 @@ import { recordAnalysis, reportFor } from '../../pipeline/lib/analysis/fixloop.m
 import { evidenceText } from '../../pipeline/lib/analysis/report.mjs';
 import { describesUserError, describesWeakerAuthz } from '../../pipeline/lib/user-errors.mjs';
 import { wantsSlot, withAgentSlot } from '../../feature-verification/lib/slots.mjs';
+import { harnessLoadsScenario, scenarioLoadCommand } from '../../feature-verification/lib/workflows.mjs';
 import { stampKeptCases } from './pr-notes.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -601,6 +602,16 @@ async function fixHandoff(config, ctx, round, upheld) {
   ctx.guidance = (reused ? await guide(config, ask) : ctx.orchestrator).guidance ?? [];
 }
 
+// D-C8-4: the fixer may run the e2e specs; under `implement run` it does so on a leased slot of its own, never on
+// slot 0 (which the teststack refuses to agents there). No slot free: it works without a stack and says so. With a
+// stack (a slot, or slots off), in harness mode it loads the story's scenario itself before the specs.
+export function fixerStackLines(config, story, env) {
+  const load = harnessLoadsScenario(config) && story?.scenario ? [`Run \`${scenarioLoadCommand(config, story)}\` after \`factory teststack up\` and before each run of the e2e specs.`] : [];
+  if (env.TESTSTACK_SLOT) return ['', [`Your test stack is slot ${env.TESTSTACK_SLOT} (TESTSTACK_SLOT, ${env.TESTSTACK_URL}); \`factory teststack up\` and the e2e specs use it.`, ...load].join(' ')];
+  if (wantsSlot(config)) return ['', 'No test stack slot is free for you: do not start a stack; feature verification runs the e2e specs after your fix.'];
+  return load.length ? ['', ...load] : [];
+}
+
 async function fixRound(config, ctx, files, round, upheld, { onGuidance = () => {} } = {}) {
   writeJson(files.rulingsAbs, { round, upheld });
   const before = git(ctx.workRoot, ['rev-parse', 'HEAD']).stdout.trim();
@@ -609,8 +620,6 @@ async function fixRound(config, ctx, files, round, upheld, { onGuidance = () => 
   onGuidance();
   const selfDo = ctx.orchestrator.decision === 'self' ? ctx.orchestrator : null;
   const guidance = guidanceText(ctx.guidance);
-  // D-C8-4: the fixer may run the e2e specs; under `implement run` it does so on a leased slot of its own, never on
-  // slot 0 (which the teststack refuses to agents there). No slot free: it works without a stack and says so.
   const slotConfig = { ...config, root: ctx.workRoot };
   const fixer = (env) => callAgent(config, ctx, files, {
     role: 'fixer',
@@ -620,7 +629,7 @@ async function fixRound(config, ctx, files, round, upheld, { onGuidance = () => 
     timeoutSec: config.prCheck.fixTimeoutSec,
     env,
     selfDo,
-    task: [header(config, ctx, round, files), '', '## Fix these upheld findings', '', `Also in ${files.rulingsFile}.`, '', json(upheld), ...(guidance ? ['', guidance] : []), ...(env.TESTSTACK_SLOT ? ['', `Your test stack is slot ${env.TESTSTACK_SLOT} (TESTSTACK_SLOT, ${env.TESTSTACK_URL}); \`factory teststack up\` and the e2e specs use it.`] : wantsSlot(slotConfig) ? ['', 'No test stack slot is free for you: do not start a stack; feature verification runs the e2e specs after your fix.'] : []), ...(ctx.council ? ['', councilActionsText({ refuse: 'put the finding in `notFixed`', owns: false }), '', fixDeclarationText(fixesFile(ctx.workRoot, config.stateDir, { stage: 'prCheck', story: ctx.story?.key ?? 'pr' }), upheld)] : [])].join('\n'),
+    task: [header(config, ctx, round, files), '', '## Fix these upheld findings', '', `Also in ${files.rulingsFile}.`, '', json(upheld), ...(guidance ? ['', guidance] : []), ...fixerStackLines(slotConfig, ctx.story, env), ...(ctx.council ? ['', councilActionsText({ refuse: 'put the finding in `notFixed`', owns: false }), '', fixDeclarationText(fixesFile(ctx.workRoot, config.stateDir, { stage: 'prCheck', story: ctx.story?.key ?? 'pr' }), upheld)] : [])].join('\n'),
     validate: (r) => Array.isArray(r.fixed),
   });
   const leased = await withAgentSlot(slotConfig, ctx.story.key, fixer, undefined, { stage: 'pr-check fixer', owner: `pr-check-fixer-${ctx.id}`, waitSec: 300 });

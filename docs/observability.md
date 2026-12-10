@@ -22,6 +22,8 @@ every branch file and, on the main checkout, the spool together. The main stream
 These files are the **local spool**. A stage appends to them and never waits on a remote service. Pipeline
 branches commit them with their work; the main checkout never writes the tracked files and spools its own
 commands' records to `.factory/state/metrics-spool/` instead ([configuration](configuration.md#where-metrics-are-written)).
+In a [workspace member](workspace.md#metrics) nothing is committed: every checkout and worktree of the member spools to
+the main checkout's spool. The workspace root spools its own records too.
 
 Other records stay on the machine (`.factory/state/`, ignored by git): each run's record
 (`implement/<KEY>.json` with its phase, `<KEY>.result.json` with its outcome, push, open and ready times,
@@ -44,6 +46,7 @@ review gate's notice.
 
 ```bash
 factory sink status | test | push | pull [--since <iso>]
+factory sink pull --tickets [--since <iso>]      # the trace bundles on the tickets (below)
 ```
 
 - **Push** ships what each stream gained since the last push (a byte offset per stream in
@@ -55,8 +58,59 @@ factory sink status | test | push | pull [--since <iso>]
 - Secrets are written as `${ENV_VAR}` in the config and read from the environment when used.
 - `"scope": "all"` on a readable sink lets the retro read every project in the store.
 
+In a workspace member the sink's cursors and cache live in the main checkout's `.factory/state/sink/`, and the retro
+of a member keeps only the store's records of its own project.
+
 A sink that cannot be read back (OTLP) is for dashboards. The retro then covers only the checkout it runs
 in; `factory sink status` and `factory retro status` both say so.
+
+## Trace bundles
+
+With `metrics.ticketBundles.enabled`, a ticket's records travel on the ticket itself, so a team without a shared store
+still sees each other's runs in its retro. It is off by default: a card's move then attaches nothing and logs nothing
+about bundles, and the retro pulls none.
+
+**The attach.** When a card moves to Pending Review from another lane (`factory board review`, or the end of a run),
+the board gathers every record of the shipped streams whose `story`, `ticket` or `stories` names the ticket, from this
+checkout (its metrics files and its spool), and attaches them as `factory-trace-<KEY>-run<n>.jsonl.gz`. `<n>` counts
+the ticket's bundles, so a later handoff after a failure attaches `run2`. A bundle bigger than
+`metrics.ticketBundles.maxBytes` (10 MiB gzipped) is split into `-part1`, `-part2` and so on, each readable alone. When
+the last story of an epic reaches Pending Review and the epic has no bundle yet, the epic gets one of its own records.
+Every error is logged and the card's move stands. A tracker without attachments logs one line and attaches nothing.
+Of the built-in trackers, Jira and Azure Boards take attachments.
+
+A bundle is read by everyone who can open the ticket, so it carries less than the sink:
+
+- Each record passes the [redaction](#redaction) boundary, and one its gate still refuses is dropped and counted.
+- The envelope's `_host` is left out, a path in the user's home folder starts with `~`, and raw tool output (`errors`,
+  `stderrTail`, `stdoutTail`) is replaced by `<field>Dropped: true`.
+- The first line is a manifest (`kind`, `version`, `key`, `run`, `part`, `parts`, the workspace member, the factory
+  version, the record counts) with a SHA-256 of the other lines. It holds no environment.
+
+**The pull.** `factory sink pull --tickets [--since <iso>]` (and the retro, before it reads, when bundles are on) lists
+the tickets updated since then on the board's scope and reads each one's bundles:
+
+- Without `--since`, it starts one day before the last pull (the tracker may read the time in the searching user's
+  time zone), and the first time `retro.windowDays` ago. Bundles it has seen are not downloaded again.
+- A bundle counts only when its uploader is in `metrics.ticketBundles.authors` or is the account the tracker token
+  belongs to. An attachment with no uploader is rejected, and so is one over `maxBytes`. These are checked again on
+  every pull, so adding an author to the list lets that author's bundles in next time.
+- A downloaded bundle must name its ticket, match its hash and its name, and inflate to at most 20 times `maxBytes`.
+  One that fails is rejected and remembered, and never downloaded again.
+- Accepted records go to `.factory/state/sink/bundles/<stream>`, marked with `_bundleAuthor` and without duplicates.
+  Only the shipped streams are kept. `bundles.json` beside it holds the last pull, the bundles seen and the ones
+  rejected.
+
+The retro then reads local records, the sink's cache and the bundles' cache together. It reads the sink's cache only
+after a sink pull that did not fail, and the bundles' cache whenever bundles are on.
+
+In a [workspace](workspace.md), run `factory sink pull --tickets` in a member, not at the workspace root. Each member's
+retro reads the bundles' cache of its own main checkout, so a pull at the root fills a cache no retro reads. Run it in
+each member whose cache you want filled before its retro (a member's retro also pulls for itself before it reads).
+
+`authors` holds tracker account ids, matched exactly (case counts). On Jira Cloud that is the `accountId`. On Jira
+Data Center it is the user key (`JIRAUSER10001`, or an older lower-case key) ([Jira](providers/trackers/jira.md#trace-bundles)).
+Azure Boards names no uploader for an attachment, so every bundle there is rejected for now.
 
 ## Redaction
 

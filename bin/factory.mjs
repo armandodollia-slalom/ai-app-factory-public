@@ -41,7 +41,7 @@ export const TOOLS = {
   arch: 'architecture-policy/hooks/arch.py',
 };
 // Commands of the generator itself (scripts/factory/factory.mjs keeps the command name).
-export const FACTORY_COMMANDS = ['init', 'render', 'check', 'doctor', 'upgrade', 'install-setup', 'detect', 'uninstall', 'version', 'python', 'config', 'prune', 'automations', 'adapter'];
+export const FACTORY_COMMANDS = ['init', 'render', 'check', 'doctor', 'upgrade', 'install-setup', 'detect', 'uninstall', 'version', 'python', 'config', 'prune', 'automations', 'adapter', 'workspace'];
 // `factory lsp <sub> ...`
 export const LSP = { mcp: 'mcp.mjs', lspd: 'lspd.mjs', hook: 'hook.mjs', check: 'check.mjs', scope: 'scope.mjs', setup: 'setup.mjs' };
 

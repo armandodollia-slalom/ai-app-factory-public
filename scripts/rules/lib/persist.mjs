@@ -97,6 +97,8 @@ function commitOnto(config, rev, add, message) {
 export const checkoutCommit = (config) => commitOnto(config, 'HEAD', [], 'rules: the checkout under test');
 
 // A fresh export of `rev`: a detached worktree of its own (`prefix` names its temp folder). Returns { dir, remove }.
+// The gate reads the base branch's settings (trustedConfig), never the checkout's, so the export needs no workspace overlay.
+// overlay: none (the gate's export is exactly the commit, as in CI: exportDrift fails on any other file)
 export function exportOf(config, rev, prefix = 'rules-export-') {
   // Its real path (council round 12, SOL-46: macOS's temp folder is a link, and a language server knows files by their
   // real paths).

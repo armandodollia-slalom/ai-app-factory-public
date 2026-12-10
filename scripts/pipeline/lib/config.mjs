@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import { registerConfigSecrets } from './redact.mjs';
 import path from 'node:path';
@@ -7,19 +8,14 @@ import { councilProblems, fixedSeatProblems, intercomProblems } from './council-
 import { ORCHESTRATED, poolProblems, poolWarnings } from './pool.mjs';
 import { configAnalysisProblems } from './analysis/config.mjs';
 import { withAnalysisGate } from './analysis/ci.mjs';
-import { INSTALL_ROOT, SCRIPTS_DIR, allowedValues, defaultSettings, settingsProblems } from './settings.mjs';
+import { INSTALL_ROOT, SCRIPTS_DIR, allowedValues, baseRefOf, defaultSettings, setting, settingsProblems } from './settings.mjs';
+import { ConfigError, readJsonFile } from './config-error.mjs';
+import { mainCheckoutOf } from './git.mjs';
+import { LOCAL_FILE, MANIFEST_FILE, WORKSPACE_FILE, insidePath, workspaceOf } from './workspace.mjs';
 
 export const PIPELINE_DIR = path.join(SCRIPTS_DIR, 'pipeline');
 
-// A configuration that cannot load (not JSON, an invalid setting): the CLIs print its message, never a stack trace.
-export class ConfigError extends Error {
-  constructor(message) {
-    super(message);
-    this.name = 'ConfigError';
-    this.code = 'config';
-  }
-}
-export { INSTALL_ROOT, SCRIPTS_DIR };
+export { ConfigError, INSTALL_ROOT, SCRIPTS_DIR };
 
 export function repoRoot(cwd = process.cwd()) {
   if (process.env.PIPELINE_ROOT) return path.resolve(process.env.PIPELINE_ROOT);
@@ -53,8 +49,24 @@ const OPT_IN = ['analysis'];
 // engine runs) is governance and stays in config.json, which only people and the retro change. Only these
 // keys may appear in app.json; anything else fails loading, and the factory guard reverts it after a run.
 export const APP_FILE = `${FACTORY_DIR}/app.json`;
-// What `factory render` writes: the list of generated files, and the pin of the factory version.
-export const MANIFEST_FILE = `${FACTORY_DIR}/manifest.json`;
+
+// A workspace member keeps its run records (test plans, scenarios) under .factory/, which render excludes from git as a
+// whole: anywhere else they would show in the team's git status, and a pipeline commit would carry them into the team's
+// branch. The folder setting's value relative to the checkout (`/`-separated), or null when it is not below .factory/.
+export function memberRecordDir(value) {
+  const dir = String(value ?? '').replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+$/, '');
+  return insidePath(dir) && dir.startsWith(`${FACTORY_DIR}/`) ? dir : null;
+}
+
+// The problems with a workspace member's record folders in `settings` (memberRecordDir), one per setting.
+export function memberRecordProblems(settings) {
+  const folders = [['featureVerification.plansDir', setting(settings, 'featureVerification.plansDir')], ['teststack.scenariosDir', setting(settings, 'teststack.scenariosDir')]];
+  return folders.filter(([, value]) => !memberRecordDir(value)).map(([name, value]) => `${name} is ${JSON.stringify(value)}, and a workspace member keeps its run records under ${FACTORY_DIR}/ (excluded from git as a whole): set it to a folder there, or leave it unset`);
+}
+
+// What `factory render` writes: the list of generated files (MANIFEST_FILE, workspace.mjs), and the pin of the factory
+// version.
+export { MANIFEST_FILE };
 export const PIN_FILE = `${FACTORY_DIR}/factory.json`;
 export const APP_KEYS = {
   project: ['services', 'frontendPaths', 'testRoots'],
@@ -107,29 +119,36 @@ export function appSettingsProblems(doc, { profile = null, dirs = new Set(), roo
   return problems;
 }
 
-function readJsonFile(file, label) {
-  if (!fs.existsSync(file)) return null;
-  try {
-    return JSON.parse(fs.readFileSync(file, 'utf8'));
-  } catch (error) {
-    throw new ConfigError(`${label} is not valid JSON: ${error.message}`);
-  }
-}
-
-// The repository's settings: config.json (governance and everything else) with app.json (topology) on top. `check: false`
-// (factory doctor only, which reports each problem as a row) reads them without refusing a settings problem.
-export function repoOverlay(root, { check = true } = {}) {
-  const checked = (overlay) => (check ? checkedOverlay(overlay) : overlay);
+// The checkout's own settings: config.json (governance and everything else) with app.json (topology) on top.
+function ownOverlay(root) {
   const config = readJsonFile(path.join(root, OVERLAY_FILE), OVERLAY_FILE) ?? {};
   const app = readJsonFile(path.join(root, APP_FILE), APP_FILE);
-  if (!app) return checked(config);
+  if (!app) return config;
   // The policy section is the architecture policy's (the engine reads it from app.json and reports a bad declaration
   // as TOPOLOGY-001 at every checkpoint), so it neither stops the settings from loading nor merges into them.
   const problems = appSettingsProblems(app, { policy: false });
   if (problems.length) throw new ConfigError(`${APP_FILE}: ${problems.join('; ')}`);
   const { policy: _policy, ...topology } = app;
-  return checked(deepMerge(config, topology));
+  return deepMerge(config, topology);
 }
+
+// Where the settings of a checkout come from, as a settings problem names it.
+function settingsLabel(workspace) {
+  if (!workspace) return OVERLAY_FILE;
+  const own = workspace.member === null ? [] : [`members/${workspace.member}/${OVERLAY_FILE}`];
+  return `workspace settings (${[WORKSPACE_FILE, ...own, LOCAL_FILE].join(', ')})`;
+}
+
+// The repository's settings: its own (ownOverlay). In workspace mode (`workspace`, workspace.mjs workspaceOf, resolved
+// once by a caller that also needs it) the workspace's shared settings come first, the member's own over them (none at
+// the workspace root), and the developer's factory-workspace.local.json settings last. `check: false` (factory doctor
+// only, which reports each problem as a row) reads them without refusing a settings problem.
+export function repoOverlay(root, { check = true, workspace = workspaceOf(root) } = {}) {
+  const overlay = workspace ? deepMerge(deepMerge(workspace.settings, workspace.member === null ? {} : ownOverlay(root)), workspace.localSettings) : ownOverlay(root);
+  return check ? checkedOverlay(overlay, settingsLabel(workspace)) : overlay;
+}
+// The settings of the workspace member `name` (`ws`: readWorkspace's), read with its folder of the workspace as its own.
+export const memberOverlay = (ws, name) => repoOverlay(path.join(ws.root, 'members', name), { workspace: { ...ws, member: name } });
 // The repository's own settings at `root`, unchecked, for code that has a checkout but no loaded config (the commit
 // gate, the records commit, render): read them with setting(repoSettings(root), '<name>'), which falls back to the
 // defaults. An unreadable overlay is none.
@@ -141,9 +160,9 @@ export function repoSettings(root) {
   }
 }
 
-function checkedOverlay(overlay) {
+function checkedOverlay(overlay, label) {
   const problems = overlayProblems(overlay);
-  if (problems.length) throw new ConfigError(`${OVERLAY_FILE}: ${problems.join('; ')}`);
+  if (problems.length) throw new ConfigError(`${label}: ${problems.join('; ')}`);
   return overlay;
 }
 
@@ -174,25 +193,23 @@ export function splitTopology(config) {
 // Defaults for a tool outside the stage dispatcher (lsp, stack, teststack) merged with its overlay section.
 // `settings`, when given, is the section to apply instead of the checkout's own (the rule gate's, from the base branch).
 export function toolConfig(section, defaults, root = repoRoot(), settings = null) {
-  const overlay = repoOverlay(root);
-  return { ...deepMerge(defaults, settings ?? overlay[section] ?? {}), project: projectModel(root, overlay) };
+  const workspace = workspaceOf(root);
+  const overlay = repoOverlay(root, { workspace });
+  return { ...deepMerge(defaults, settings ?? overlay[section] ?? {}), project: projectModel(root, overlay, workspace) };
 }
 
 const slug = (text) => String(text).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'app';
 
 // The project model: what the codebase is, in terms every stage shares. `name` names machine-wide state
-// (stack project, LSP sockets, bot credentials), so two repositories on one machine never collide.
-export function projectModel(root, overlay = repoOverlay(root)) {
+// (stack project, LSP sockets, bot credentials), so two repositories on one machine never collide. It defaults to a
+// workspace member's name (the same on every developer's machine, whatever its folder is called), else the main
+// checkout's folder name (a worktree's folder name is not the repository's). `workspace`: the checkout's resolved
+// workspace (workspaceOf) when the caller has it, else it is resolved here when the name needs it.
+export function projectModel(root, overlay = repoOverlay(root), workspace) {
   const project = overlay.project ?? {};
-  const name = slug(project.name ?? path.basename(mainCheckout(root)));
+  const member = () => (workspace === undefined ? workspaceOf(root) : workspace)?.member;
+  const name = slug(project.name ?? member() ?? path.basename(mainCheckoutOf(root)));
   return { ...defaultSettings().project, ...project, name };
-}
-
-// A worktree's folder name is not the repository's: name the project after the main checkout.
-function mainCheckout(root) {
-  const common = run('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], { cwd: root });
-  const dir = common.status === 0 ? common.stdout.trim() : '';
-  return dir && path.basename(dir) === '.git' ? path.dirname(dir) : root;
 }
 
 function originRepo(root) {
@@ -220,7 +237,12 @@ export const VIDEO_SCRIPT_SCOPES = allowedValues('video.script.scope');
 export const videoScriptProblems = (config) => partProblems(config, 'video.script.');
 
 const cache = new Map();
-const warned = new Set();
+// The config warnings this command printed: one hash per warning, inherited through FACTORY_CONFIG_WARNED by the
+// processes it starts (the hook dispatcher's stage processes, agents and the factory commands they run), so a command
+// prints each warning once however many processes load the config.
+const WARNED_ENV = 'FACTORY_CONFIG_WARNED';
+const warned = new Set(String(process.env[WARNED_ENV] ?? '').split(',').filter(Boolean));
+const warnedId = (warning) => createHash('sha256').update(warning).digest('hex').slice(0, 12);
 
 // The `prune` settings' problems (scripts/factory/lib/prune.mjs reads them; a config that has problems does not load).
 export const pruneProblems = (prune) => partProblems({ prune }, 'prune');
@@ -263,10 +285,10 @@ export function configWarnings(config) {
 // The settings an overlay gives in the checkout at `root`: every section's defaults (scripts/<dir>/config.json;
 // settings.mjs), an opt-in section's only when the overlay names it (its presence turns it on), the overlay over them, the
 // project model, and the ticket and board defaults. loadConfig's, and the rule gate's from the base branch's overlay
-// (rules/lib/select.mjs trustedConfig).
-export function settingsOf(root, overlay) {
+// (rules/lib/select.mjs trustedConfig). `workspace` as projectModel takes it.
+export function settingsOf(root, overlay, workspace) {
   const config = deepMerge(Object.fromEntries(Object.entries(defaultSettings()).filter(([k]) => !(OPT_IN.includes(k) && (overlay[k] === undefined || overlay[k] === null)))), overlay);
-  config.project = projectModel(root, overlay);
+  config.project = projectModel(root, overlay, workspace);
   // The ticket repository defaults to this checkout's GitHub origin.
   if (config.tickets && !config.tickets.repo) config.tickets.repo = originRepo(root);
   // So does the story board: same repository, its owner, and a project named after the project.
@@ -285,35 +307,50 @@ export function loadConfig(stage = null, root = repoRoot()) {
   if (cache.has(cacheKey)) return cache.get(cacheKey);
   // Every section's defaults (scripts/<dir>/config.json; settings.mjs), whichever stage loads them.
   // An opt-in section's defaults apply only when the repository names the section (its presence turns it on).
-  const overlay = repoOverlay(root);
-  const config = settingsOf(root, overlay);
+  // The workspace is resolved once, so the merged settings and config.workspace come from the same read.
+  const workspace = workspaceOf(root);
+  const overlay = repoOverlay(root, { workspace });
+  const config = settingsOf(root, overlay, workspace);
+  const label = settingsLabel(workspace);
+  if (workspace) config.workspace = deepFreeze({ root: workspace.root, member: workspace.member, members: workspace.members });
+  const records = workspace?.member ? memberRecordProblems(config) : [];
+  if (records.length) throw new ConfigError(`${label}: ${records.join('; ')}`);
   config.installRoot = INSTALL_ROOT;
-  config.mainRoot = mainCheckout(root);
+  config.mainRoot = mainCheckoutOf(root);
   ensureToolPath(config.project.toolPaths, process.env, { root });
   config.root = root;
   config.stage = stage;
   config.agent.cmd = process.env.PIPELINE_AGENT_CMD || null;
-  config.baseRef = process.env.PIPELINE_BASE_REF || config.baseRef;
+  config.baseRef = baseRefOf(config);
   config.abs = (rel) => path.join(root, rel);
   // The pool, and every setting that names one of its entries, fails here, not halfway through a run.
   const pool = poolProblems(config);
-  if (pool.length) throw new ConfigError(`${OVERLAY_FILE}: ${pool.join('; ')}`);
+  if (pool.length) throw new ConfigError(`${label}: ${pool.join('; ')}`);
   const council = [...councilProblems(config.council), ...['implement', 'architectureReview', 'testPlan', 'testAutomation', 'prCheck'].flatMap((s) => (config[s]?.councilIntercom !== undefined ? intercomProblems(config[s].councilIntercom, `${s}.councilIntercom`, config.council?.intercom) : []))];
-  if (council.length) throw new ConfigError(`${OVERLAY_FILE}: ${council.join('; ')}`);
+  if (council.length) throw new ConfigError(`${label}: ${council.join('; ')}`);
   // Static analysis (opt-in): a bad tool, parser, scope, slot or pin fails here, not halfway through a pair round.
   const analysis = configAnalysisProblems(config);
-  if (analysis.length) throw new ConfigError(`${OVERLAY_FILE}: ${analysis.join('; ')}`);
-  // Settings that work but not as written: a warning, once per process, never a failure.
+  if (analysis.length) throw new ConfigError(`${label}: ${analysis.join('; ')}`);
+  // Settings that work but not as written: a warning, once per command, never a failure.
   config.warnings = [...poolWarnings(config), ...configWarnings(config)];
   for (const w of config.warnings) {
-    if (warned.has(`${root}\0${w}`)) continue;
-    warned.add(`${root}\0${w}`);
-    console.error(`warning: ${OVERLAY_FILE}: ${w}`);
+    if (warned.has(warnedId(w))) continue;
+    warned.add(warnedId(w));
+    process.env[WARNED_ENV] = [...warned].join(',');
+    console.error(`warning: ${label}: ${w}`);
   }
   if (config.analysis) withAnalysisGate(config);
   cache.set(cacheKey, config);
   registerConfigSecrets(config);
   return config;
+}
+
+function deepFreeze(value) {
+  if (value && typeof value === 'object') {
+    for (const v of Object.values(value)) deepFreeze(v);
+    Object.freeze(value);
+  }
+  return value;
 }
 
 export const isDisabled = () => process.env.PIPELINE_DISABLE === '1' || process.env.PIPELINE_CHILD === '1';

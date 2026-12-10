@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { frontendPatterns, matchesAnyPath } from '../../implement/lib/project.mjs';
 import { currentBranch, git, revExists } from '../../pipeline/lib/git.mjs';
+import { copyOverlay } from '../../pipeline/lib/overlay.mjs';
 import { activeStory, resolveStory } from '../../pipeline/lib/stories.mjs';
 import { epicTickets, loadTicket, mockupFiles } from '../../pipeline/lib/tickets.mjs';
 import { log } from '../../pipeline/lib/util.mjs';
@@ -25,7 +26,7 @@ function storyFromText(config, texts) {
   return null;
 }
 
-function checkoutAt(config, id, sha) {
+export function checkoutAt(config, id, sha) {
   const dir = path.join(config.root, config.stateDir, 'pr-check-checkouts', id);
   if (fs.existsSync(dir)) {
     git(config.root, ['worktree', 'remove', '--force', dir]);
@@ -34,6 +35,8 @@ function checkoutAt(config, id, sha) {
   }
   fs.mkdirSync(path.dirname(dir), { recursive: true });
   git(config.root, ['worktree', 'add', '--detach', dir, sha], { allowFail: false });
+  // A workspace member's overlay (settings, agents, pointer, records): the critics run in this checkout.
+  copyOverlay(config.root, dir, { log });
   // Critics query graphify first; the main checkout's graph is close enough for a PR's worth of change.
   copyGraph(path.join(config.root, 'graphify-out'), path.join(dir, 'graphify-out'));
   return dir;

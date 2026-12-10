@@ -13,7 +13,7 @@ import { caseIdOf, parseResult, planCases } from './script.mjs';
 
 // The recorded test of a case (its last attempt), with or without a video.
 export const apiTestOfCase = (manifest, caseId) => (manifest?.tests ?? []).filter((t) => caseIdOf(t.title) === caseId).sort((a, b) => (a.retry ?? 0) - (b.retry ?? 0)).at(-1) ?? null;
-import { isBug } from './bugpair.mjs';
+import { isBug, namesCase } from './bugpair.mjs';
 import { defaultSettings, setting } from '../../pipeline/lib/settings.mjs';
 
 // The defaults are in scripts/pr-video/config.json (`video.apiEvidence`).
@@ -1037,10 +1037,10 @@ export function backendBugs({ root, cases = null, specs, stateDir = '.factory/st
   for (const c of all) if (c.layer === 'e2e' && isBug(root, c.plan, stateDir)) (byKey.get(c.plan) ?? byKey.set(c.plan, []).get(c.plan)).push(c);
   const out = [];
   for (const [key, list] of byKey) {
-    const runs = list.filter((c) => texts.some(([, t]) => usesRepro(t) && new RegExp(`\\b${c.id}\\b`).test(t)));
+    const runs = list.filter((c) => texts.some(([, t]) => usesRepro(t) && namesCase(t, c.id)));
     if (!runs.length) continue;
     const ordered = [...runs].sort((a, b) => a.priority.localeCompare(b.priority) || (a.type === 'sad' ? 0 : 1) - (b.type === 'sad' ? 0 : 1) || b.coversCount - a.coversCount || a.id.localeCompare(b.id));
-    out.push({ key, caseIds: ordered.map((c) => c.id), specs: texts.filter(([, t]) => ordered.some((c) => new RegExp(`\\b${c.id}\\b`).test(t))).map(([f]) => f), cases: ordered });
+    out.push({ key, caseIds: ordered.map((c) => c.id), specs: texts.filter(([, t]) => ordered.some((c) => namesCase(t, c.id))).map(([f]) => f), cases: ordered });
   }
   return out;
 }

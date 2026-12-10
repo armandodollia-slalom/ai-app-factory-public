@@ -31,11 +31,12 @@ export const RULES = [
   // A key block: the first end marker at least 16 characters after its begin marker (a forward pass, privateKeySpans; the
   // equivalent lazy regex, quadratic on repeated begin markers, is the oracle of its test).
   { id: 'private-key', scan: (t) => privateKeySpans(t) },
-  { id: 'github-pat', re: /\bghp_[0-9A-Za-z]{36}\b/g },
-  { id: 'github-fine-grained-pat', re: /\bgithub_pat_[0-9A-Za-z_]{82}\b/g },
-  { id: 'github-oauth', re: /\bgho_[0-9A-Za-z]{36}\b/g },
-  { id: 'github-app-token', re: /\b(?:ghu|ghs)_[0-9A-Za-z]{36}\b/g },
-  { id: 'github-refresh-token', re: /\bghr_[0-9A-Za-z]{36,76}\b/g },
+  // No leading word boundary on the GitHub prefixes (as gitleaks): `prefix_ghp_<36>` has none inside `_ghp_`.
+  { id: 'github-pat', re: /ghp_[0-9A-Za-z]{36}\b/g },
+  { id: 'github-fine-grained-pat', re: /github_pat_[0-9A-Za-z_]{82}\b/g },
+  { id: 'github-oauth', re: /gho_[0-9A-Za-z]{36}\b/g },
+  { id: 'github-app-token', re: /(?:ghu|ghs)_[0-9A-Za-z]{36}\b/g },
+  { id: 'github-refresh-token', re: /ghr_[0-9A-Za-z]{36,76}\b/g },
   { id: 'gitlab-pat', re: /\bglpat-[0-9A-Za-z_-]{20,}\b/g },
   { id: 'aws-access-token', re: /\b(?:A3T[A-Z0-9]|AKIA|ASIA|ABIA|ACCA)[A-Z2-7]{16}\b/g },
   { id: 'slack-token', re: /\bxox[abposr]-[0-9A-Za-z-]{10,}\b/g },

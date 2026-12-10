@@ -3,7 +3,8 @@
 import fs from 'node:fs';
 import { parseArgs as parse, readPayload, readStdin, requireStory, runMain } from '../pipeline/lib/cli.mjs';
 import { isDisabled, loadConfig } from '../pipeline/lib/config.mjs';
-import { changedFiles, fsReader, git, gitReader, mergeBase, revExists } from '../pipeline/lib/git.mjs';
+import { changedFiles, fsReader, git, mergeBase, revExists } from '../pipeline/lib/git.mjs';
+import { recordReader } from '../pipeline/lib/overlay.mjs';
 import { loadState, updateState } from '../pipeline/lib/state.mjs';
 import { CASE_ID, activeStory, listStories } from '../pipeline/lib/stories.mjs';
 import { keysFromPaths, keysInText, loadTicket, storyOf } from '../pipeline/lib/tickets.mjs';
@@ -109,7 +110,7 @@ function prePush(config, input) {
     const [localRef, localSha, , remoteSha] = line.split(' ');
     if (!localSha || /^0+$/.test(localSha)) continue;
     const from = /^0+$/.test(remoteSha ?? '') || !revExists(config.root, remoteSha) ? mergeBase(config.root, config.baseRef) : remoteSha;
-    const reader = gitReader(config.root, localSha);
+    const reader = recordReader(config, localSha);
     const texts = [localRef ?? '', ...commitTexts(config, from, localSha)];
     failed += checkStories(config, touchedStories(config, changedFiles(config.root, from, localSha), reader, texts), reader, { allowMissing: true });
   }
@@ -165,7 +166,7 @@ async function main() {
       let reader = fsReader(config.root);
       let stories;
       if (flags['pre-push']) return prePush(config, await readStdin());
-      if (flags.rev) reader = gitReader(config.root, flags.rev);
+      if (flags.rev) reader = recordReader(config, flags.rev);
       if (flags.all) {
         stories = allStories(config, reader);
         return checkStories(config, stories, reader, { allowMissing: true }) ? 1 : 0;

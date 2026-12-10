@@ -41,6 +41,23 @@ Many teams share one Jira project, so the factory acts only on its team's ticket
 - A new ticket "blocked by" a ticket that is off the board or in a hands-off status is created without that `Blocks` link (it would write to the blocker); nothing is written to the blocker and the create returns it in `skippedBlockers` with the reason. A `tracker.board.id` that cannot be read is a `config` error naming the id.
 - `tracker.handsOff` names statuses that belong to people (`QA`, `Ready for Regression`, even in the Done category). A ticket in one has no lane and reads as open. The factory never moves, comments on or changes it (every write is refused), but still reads its comments and fields, and open lists include it. `board sync` leaves it where it is.
 
+## Trace bundles
+
+With `metrics.ticketBundles.enabled`, the board attaches each ticket's [trace bundle](../../observability.md#trace-bundles)
+(`factory-trace-<KEY>-run<n>.jsonl.gz`) when the card moves to Pending Review. It is an ordinary issue attachment, so
+the token's user needs the attachment permission, and the write follows the board scope and `tracker.handsOff` like
+every other: a ticket outside the scope or in a hands-off status gets nothing.
+
+Jira records the attachment's author as the account the API token belongs to. `factory sink pull --tickets` and the
+retro accept a bundle only from an account in `metrics.ticketBundles.authors` or their own. List each teammate whose
+machine uploads bundles:
+
+- **Cloud:** the `accountId` (`5b10ac8d82e05b22cc7d4ef5`), as the user's profile URL or `/rest/api/3/myself` shows it.
+- **Data Center:** the user key, `JIRAUSER10001` (or, for an older account, its lower-case key), as
+  `/rest/api/2/myself` shows it in `key`.
+
+Ids are compared exactly, case included.
+
 ## Capabilities
 
 <!-- generated:capabilities-jira -->

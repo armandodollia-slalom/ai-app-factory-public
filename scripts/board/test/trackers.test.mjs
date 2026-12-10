@@ -10,7 +10,6 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { Worker } from 'node:worker_threads';
 import { adfToMd, htmlToMd, mdToAdf, mdToHtml, mdToWiki, wikiToMd } from '../lib/trackers/markdown.mjs';
 import { TrackerError, trackerFor, trackerType } from '../lib/trackers/index.mjs';
 import { expandEnv, laneOf } from '../lib/trackers/shared.mjs';
@@ -24,9 +23,9 @@ import { upsertEpicEvidence } from '../lib/epics.mjs';
 import { syncVideos } from '../lib/sync.mjs';
 import { seedTicket } from '../../pipeline/test/fixtures/tickets.mjs';
 import { fakeGitHub } from './fake-github.mjs';
+import { startFakeTracker } from './fixtures/fake-tracker.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const SERVER = path.join(here, 'fixtures', 'fake-tracker-server.mjs');
 const BOARD_CLI = path.resolve(here, '..', 'board.mjs');
 const TEMPLATE = /## Template\n\n```markdown\n([\s\S]*?)```/.exec(fs.readFileSync(path.join(here, '../../../docs/ai-pipeline/writing-stories.md'), 'utf8'))[1];
 const RICH = `${TEMPLATE}
@@ -62,22 +61,6 @@ const temps = [];
 after(() => {
   for (const t of temps) fs.rmSync(t, { recursive: true, force: true });
 });
-
-async function startFake(kind, { prefix = '', auth }) {
-  const worker = new Worker(SERVER, { workerData: { kind, prefix, auth } });
-  const { port } = await new Promise((resolve, reject) => {
-    worker.once('message', resolve);
-    worker.once('error', reject);
-  });
-  const root = `http://127.0.0.1:${port}`;
-  return {
-    url: `${root}${prefix}`,
-    state: async () => (await fetch(`${root}/__fake/state`)).json(),
-    seed: async (data) => fetch(`${root}/__fake/seed`, { method: 'POST', body: JSON.stringify(data) }),
-    fail: async (rule) => fetch(`${root}/__fake/fail`, { method: 'POST', body: JSON.stringify(rule) }),
-    close: () => worker.terminate(),
-  };
-}
 
 const LANES = { backlog: 'Backlog', ready: 'Ready', inProgress: 'In Progress', testing: 'Testing', review: 'Pending Review', failed: 'Failed', done: 'Done' };
 const baseConfig = (tracker) => ({ root: os.tmpdir(), stateDir: '.factory/state', board: { columns: LANES, epicLabel: 'epic', spikeLabel: 'spike', storyLabel: 'story', blockedLabel: 'needs-human' }, tracker });
@@ -142,7 +125,7 @@ describe('Jira Cloud (REST v3, ADF)', () => {
   before(async () => {
     process.env.TRACKER_TEST_JIRA_USER = 'me@example.com';
     process.env.TRACKER_TEST_JIRA_TOKEN = 'jira-secret';
-    fake = await startFake('jira-cloud', { auth });
+    fake = await startFakeTracker('jira-cloud', { auth });
     tracker = trackerFor(baseConfig({ type: 'jira', deployment: 'cloud', url: fake.url, project: 'SHOP', auth: { user: '${TRACKER_TEST_JIRA_USER}', token: '${TRACKER_TEST_JIRA_TOKEN}' }, board: { id: 7 }, fields: { severity: 'customfield_10050', impact: 'customfield_10051', confidence: 'customfield_10052' } }));
   });
   after(() => fake.close());
@@ -284,7 +267,7 @@ describe('Jira Data Center (REST v2, wiki markup, self-hosted base path)', () =>
   let tracker;
   before(async () => {
     process.env.TRACKER_TEST_JIRA_PAT = 'dc-pat';
-    fake = await startFake('jira-dc', { prefix: '/jira', auth: 'Bearer dc-pat' });
+    fake = await startFakeTracker('jira-dc', { prefix: '/jira', auth: 'Bearer dc-pat' });
     tracker = trackerFor(baseConfig({ type: 'jira', url: fake.url, project: 'SHOP', auth: { token: '${TRACKER_TEST_JIRA_PAT}' }, fields: { epicLink: 'customfield_10014' } }));
   });
   after(() => fake.close());
@@ -334,7 +317,7 @@ describe('Jira board scope', () => {
   before(async () => {
     process.env.TRACKER_TEST_JIRA_USER = 'me@example.com';
     process.env.TRACKER_TEST_JIRA_TOKEN = 'jira-secret';
-    fake = await startFake('jira-cloud', { auth });
+    fake = await startFakeTracker('jira-cloud', { auth });
     await fake.seed({ filters: { 10: { field: 'customfield_10050', value: 'Payments' } }, issues: { 'SHOP-1': issue('SHOP-1', 'Payments', { labels: ['factory-key-PROMO-1'], summary: 'Coupon entry' }), 'SHOP-2': issue('SHOP-2', 'Payments', { summary: 'Coupon list' }), 'SHOP-3': issue('SHOP-3', 'Other', { labels: ['factory-key-PROMO-9'], summary: 'Coupon admin' }) } });
     tracker = trackerFor(jiraConfig());
   });
@@ -465,7 +448,7 @@ describe('Jira hands-off statuses', () => {
   before(async () => {
     process.env.TRACKER_TEST_JIRA_USER = 'me@example.com';
     process.env.TRACKER_TEST_JIRA_TOKEN = 'jira-secret';
-    fake = await startFake('jira-cloud', { auth });
+    fake = await startFakeTracker('jira-cloud', { auth });
     await fake.seed({ issues: { 'SHOP-4': issue('SHOP-4', 'Regression', 'done'), 'SHOP-5': issue('SHOP-5', 'QA', 'indeterminate'), 'SHOP-6': issue('SHOP-6', 'Done', 'done') } });
     tracker = trackerFor(jiraConfig());
   });
@@ -619,7 +602,7 @@ describe('Jira lanes as a label on a status', () => {
   before(async () => {
     process.env.TRACKER_TEST_JIRA_USER = 'me@example.com';
     process.env.TRACKER_TEST_JIRA_TOKEN = 'jira-secret';
-    fake = await startFake('jira-cloud', { auth });
+    fake = await startFakeTracker('jira-cloud', { auth });
     await fake.seed({ issues: { 'SHOP-2': issue('SHOP-2', 'Ready', 'new', ['story']), 'SHOP-3': issue('SHOP-3', 'Pending Review', 'indeterminate', ['factory-failed']) } });
     tracker = trackerFor(jiraConfig());
   });
@@ -699,7 +682,7 @@ describe('Azure Boards (Azure DevOps Server base path)', () => {
   const auth = `Basic ${Buffer.from(':ado-pat').toString('base64')}`;
   before(async () => {
     process.env.TRACKER_TEST_ADO_PAT = 'ado-pat';
-    fake = await startFake('azure', { prefix: '/tfs/DefaultCollection', auth });
+    fake = await startFakeTracker('azure', { prefix: '/tfs/DefaultCollection', auth });
     tracker = trackerFor(baseConfig({ type: 'azure-boards', url: fake.url, project: 'Shop', auth: { token: '${TRACKER_TEST_ADO_PAT}' }, board: { team: 'Shop Team', board: 'Stories' }, fields: { severity: 'Custom.Severity', impact: 'Custom.Impact' } }));
   });
   after(() => fake.close());
@@ -818,7 +801,7 @@ describe('Jira created tickets', () => {
   before(async () => {
     process.env.TRACKER_TEST_JIRA_USER = 'me@example.com';
     process.env.TRACKER_TEST_JIRA_TOKEN = 'jira-secret';
-    fake = await startFake('jira-cloud', { auth });
+    fake = await startFakeTracker('jira-cloud', { auth });
     await fake.seed({ filters: { 10: { field: 'customfield_10050', value: 'Payments' } } });
   });
   after(() => fake.close());

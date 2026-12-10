@@ -34,6 +34,8 @@ a watchdog thread in each test file's process ends it after `FACTORY_TEST_STALL_
 naming the file and the processes it started, and a run told to stop (`timeout`'s SIGTERM) kills its whole process
 group after `FACTORY_TEST_STOP_GRACE_MS` (30 s) (`scripts/pipeline/test/temp-preload.mjs`, `run.mjs`).
 
+Run one test file with `node scripts/pipeline/test/run.mjs <file>`. For an e2e or implement test file, set what `npm test` sets: `FACTORY_METRICS_SPOOL=0 FACTORY_METRICS_SHARD=0 node scripts/pipeline/test/run.mjs <file>`. Without them those files fail in ways that look like a regression and are not.
+
 The stage tests copy `scripts/` into a temporary repository and run the pipeline there with `scripts/pipeline/test/fixtures/fake-agent.mjs`. A new top-level folder under `scripts/` that a stage imports must be added to the copy list of those fixtures (`scripts/pipeline/test/e2e.test.mjs`, `scripts/implement/test/implement.test.mjs`, `orchestrate-e2e.test.mjs`, `lsp.test.mjs`).
 
 ## Layout
@@ -43,7 +45,7 @@ The stage tests copy `scripts/` into a temporary repository and run the pipeline
 | `bin/factory.mjs` | the one entry point: routes to the stages, the tools and the generator |
 | `scripts/pipeline/` | the dispatcher, shared libraries (config, agents, state, metrics sink, guards) and `stages.json` |
 | `scripts/<stage>/` | one stage or tool each, with its tests and its default `config.json` |
-| `scripts/factory/` | `detect`, `init`, `render`, `check`, `uninstall`, `upgrade`, `doctor`, `sink` |
+| `scripts/factory/` | `detect`, `init`, `render`, `check`, `uninstall`, `upgrade`, `doctor`, `sink`, `workspace` (vendoring, and the overlay render, check, uninstall and doctor of [workspace members](workspace.md)) |
 | `agents/` | base agent definitions |
 | `packs/<language>/` | what the factory knows about one language |
 | `templates/` | what `init` and `render` copy into a repository |
@@ -64,6 +66,7 @@ The stage tests copy `scripts/` into a temporary repository and run the pipeline
 3. **Everything written into a repository goes through `render`.** A file outside `.factory/` must be an output in `scripts/factory/lib/render.mjs`, so it lands in the manifest and `factory uninstall` removes it.
 4. **Agents are stack-neutral.** A base definition says what the role does and how; what the codebase looks like comes from the addendum.
 5. **Windows, macOS and Linux.** New tooling is Node, not shell. Do not spawn extensionless scripts or rely on `sh`.
+6. **Every worktree gets the overlay.** A new function that adds a git worktree calls `copyOverlay(root, worktree)` (`scripts/pipeline/lib/overlay.mjs`) right after the add, so a workspace member's settings, agents and guard reach the agents and tools that run there. A worktree that must not have it (one that has to match CI's tree or a commit exactly) carries `// overlay: none (<reason>)` directly above its function instead. `scripts/pipeline/test/overlay-coverage.test.mjs` fails on an add with neither ([internals.md](internals.md#workspace-mode)).
 
 ## Add a language pack
 

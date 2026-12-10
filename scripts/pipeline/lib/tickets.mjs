@@ -25,6 +25,9 @@ export function resetTicketMemo() {
   misses.clear();
 }
 
+// The name of a ticket's scenario folder (under teststack.scenariosDir).
+export const scenarioName = (key) => key.toLowerCase();
+
 // A story object from a cached ticket's metadata.
 export function storyOf(config, meta) {
   const key = meta.key;
@@ -38,7 +41,7 @@ export function storyOf(config, meta) {
     dir: rel(config, ticketDir(config, key)),
     mockupsDir: rel(config, path.join(ticketDir(config, key), 'mockups')),
     planDir: config.featureVerification.plansDir ? `${config.featureVerification.plansDir}/${slug}` : null,
-    scenario: key.toLowerCase(),
+    scenario: scenarioName(key),
     epic: meta.parent ?? null,
     blockedBy: meta.blockedBy ?? [],
     issue: meta.issue ?? null,

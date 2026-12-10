@@ -13,6 +13,7 @@
 import os from 'node:os';
 import path from 'node:path';
 import { git } from '../../pipeline/lib/git.mjs';
+import { redact } from '../../pipeline/lib/redact.mjs';
 import { nowIso, readJson, writeJson } from '../../pipeline/lib/util.mjs';
 import { addLabel, findIssue, issueItem, removeLabel, setColumn, syncEpicColumns } from './board.mjs';
 import { trackerFor } from './trackers/index.mjs';
@@ -90,20 +91,43 @@ export function allocateSeq(flow, id, last) {
   return seq;
 }
 
-let ownerMemo = null;
-// Who applies events from this machine: the tracker user (the gh user on GitHub) and the host name.
+let accountMemo = null;
+// The tracker account this machine acts as ({ id, login }; the gh user on GitHub), read once per process.
+function account(config) {
+  if (!accountMemo) {
+    try {
+      accountMemo = config ? trackerFor(config).identity() : hostFor({}).sync.identity();
+    } catch {
+      accountMemo = { id: null, login: os.userInfo().username };
+    }
+  }
+  return accountMemo;
+}
+
+// Who applies events from this machine: the tracker account's id and the host name. The id, not the login: Jira
+// Cloud's login is the e-mail its credentials name (`auth.user`), which the config loader registers as a secret, so a
+// marker holding it would be written redacted and never match this machine again. Jira's accountId (Data Center's key)
+// is no secret, and is what an uploaded attachment names as its author.
 export function owner(config = null) {
   if (process.env.PIPELINE_BOARD_OWNER) return process.env.PIPELINE_BOARD_OWNER;
-  if (!ownerMemo) {
-    let login;
-    try {
-      login = config ? trackerFor(config).identity().login : hostFor({}).sync.identity().login;
-    } catch {
-      login = os.userInfo().username;
-    }
-    ownerMemo = `${login}@${os.hostname()}`;
-  }
-  return ownerMemo;
+  const a = account(config);
+  return `${a.id ?? a.login}@${os.hostname()}`;
+}
+
+// Every owner this machine's markers carry: owner(), and the `<login>@<host>` of markers written before the owner was
+// the account id, as it was written (redacted on its way out when the login is a value the config names).
+export function ownerForms(config = null) {
+  const me = owner(config);
+  if (process.env.PIPELINE_BOARD_OWNER) return new Set([me]);
+  const legacy = `${account(config).login}@${os.hostname()}`;
+  return new Set([me, legacy, redact(legacy)]);
+}
+
+// How a claim comment names this machine: `@<login> on <host>`.
+export function ownerLabel(config) {
+  const env = process.env.PIPELINE_BOARD_OWNER;
+  const [login, ...host] = env ? env.split('@') : [account(config).login, os.hostname()];
+  return `@${login} on \`${host.join('@') || os.hostname()}\``;
 }
 
 // The ticket's comments: [{ id, author, body, createdAt, url }].
@@ -134,11 +158,12 @@ export function applyEvent(config, key, event, { log = () => {} } = {}) {
   if (seq <= last) return { status: 'stale', seq, last, issue };
 
   const me = owner(config);
+  const mine = ownerForms(config);
   const item = issueItem(config, issue);
   if (item.inScope === false) return { status: 'out-of-scope', issue };
   if (item.handsOff) return { status: 'hands-off', issue };
   const from = item.column;
-  const holder = ACTIVE.has(from) && remote.owner && remote.owner !== me ? remote.owner : null;
+  const holder = ACTIVE.has(from) && remote.owner && !mine.has(remote.owner) ? remote.owner : null;
   if (event.type === 'claim' && holder && !event.takeover) return { status: 'refused', owner: holder, from, seq, issue };
   if (!['claim', 'closed', 'reopened'].includes(event.type) && holder) return { status: 'not-owner', owner: holder, from, seq, issue };
   // A machine re-running its own story keeps the card where it is (Testing is left only on a bug).

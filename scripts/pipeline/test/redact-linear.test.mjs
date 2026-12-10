@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Worker } from 'node:worker_threads';
-import { RULES } from '../lib/redact.mjs';
+import { RULES, redactText } from '../lib/redact.mjs';
 
 // Deterministic pseudo-random text (no value in this file is a credential: everything is generated at run time).
 const prng = (seed) => () => {
@@ -78,6 +78,19 @@ test('the generic credential rule finds and replaces exactly what the earlier ru
     if (a.found.length) cases++;
   }
   assert.ok(cases > 500, `the corpus exercises detections (${cases})`);
+});
+
+// gitleaks has no leading word boundary on the GitHub token prefixes: `prefix_ghp_<36>` has none inside `_ghp_`.
+test('a GitHub token after a word character is still found', () => {
+  const rnd = prng(11);
+  const tokens = { 'github-pat': `ghp_${word(rnd, 36)}`, 'github-oauth': `gho_${word(rnd, 36)}`, 'github-app-token': `ghs_${word(rnd, 36)}`, 'github-refresh-token': `ghr_${word(rnd, 40)}`, 'github-fine-grained-pat': `github_pat_${word(rnd, 82, `${ALNUM}_`)}` };
+  for (const [rule, token] of Object.entries(tokens)) {
+    for (const text of [`prefix_${token}`, `x${token} tail`, `"${token}"`]) {
+      const r = redactText(text, { env: {} });
+      assert.ok(!r.text.includes(token), `${rule} in ${text.slice(0, 12)}... was left`);
+      assert.ok(r.hits.includes(rule), `${rule} hit`);
+    }
+  }
 });
 
 // Repeated begin markers of a private-key block with no end marker took 25 s on a megabyte (the lazy body scanned to the

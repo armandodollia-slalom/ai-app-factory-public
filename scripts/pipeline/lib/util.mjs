@@ -67,6 +67,14 @@ export const realPath = (p) => {
   }
 };
 
+// Where a path really leads, whether or not it exists: its nearest existing folder's real path (through its links), with
+// the rest of the path after it.
+export function realTarget(p) {
+  let dir = path.resolve(p);
+  while (!fs.existsSync(dir) && dir !== path.dirname(dir)) dir = path.dirname(dir);
+  return path.join(realPath(dir), path.relative(dir, path.resolve(p)));
+}
+
 // A file's path inside the checkout `root`, relative and with `/` separators (how the gate and git name it).
 export const checkoutPath = (root, file) => path.relative(root, file).split(path.sep).join('/');
 

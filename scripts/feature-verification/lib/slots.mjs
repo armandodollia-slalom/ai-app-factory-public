@@ -63,10 +63,26 @@ export const defaultSlotDeps = {
   teststack: (root, slot, args, timeoutSec, config) => runAsync(process.execPath, [teststackCli(), '--root', root, '--slot', String(slot), ...args], { cwd: root, timeoutSec, env: stackChildEnv(config) }),
 };
 
+const outputLines = (result) => `${result.stderr ?? ''}\n${result.stdout ?? ''}`.trim().split('\n');
+// The last lines of a teststack command's output (stderr, then stdout), for a message about its failure.
+export const lastOutputLines = (result, count = 25) => outputLines(result).slice(-count).join('\n');
+
+// Who loads the story's scenario on the stack (`featureVerification.scenarioLoad`): `harness` loads it before each
+// stack run and each demo recording, for test suites that never call the factory's scenario loader (a team that keeps
+// factory code out of its test projects); `tests` (the default) leaves it to the stack tests.
+export const harnessLoadsScenario = (config) => setting(config, 'featureVerification.scenarioLoad') === 'harness';
+
+// Harness mode: loads the scenario folder `file` (an absolute path, so a stack built from another checkout, such as a
+// bug's base, gets this checkout's scenario) on `slot` of the stack of the checkout `stackRoot`. Returns the error when
+// the load fails, else null.
+export async function loadScenarioFolder(config, { stackRoot, slot, file, teststack = defaultSlotDeps.teststack }) {
+  const result = await teststack(stackRoot, slot, ['load', file], setting(config, 'featureVerification.timeoutsSec.tests'), config);
+  return result.status === 0 ? null : `The harness could not load the scenario ${path.basename(file)} (teststack load exit ${result.status}): ${lastOutputLines(result)}`;
+}
+
 function stackDownMessage(slot, up) {
-  const output = `${up.stderr ?? ''}\n${up.stdout ?? ''}`.trim().split('\n');
-  const baseline = output.filter((l) => /Baseline:|No baseline build/.test(l));
-  return `The test stack did not build or start (slot ${slot}, exit ${up.status}), so no end-to-end test ran. This is not a test result and not a product bug of this story unless the baseline says the change breaks the build.\n${baseline.join('\n') || 'No baseline verdict was reported.'}\nLast output:\n${output.slice(-25).join('\n')}`;
+  const baseline = outputLines(up).filter((l) => /Baseline:|No baseline build/.test(l));
+  return `The test stack did not build or start (slot ${slot}, exit ${up.status}), so no end-to-end test ran. This is not a test result and not a product bug of this story unless the baseline says the change breaks the build.\n${baseline.join('\n') || 'No baseline verdict was reported.'}\nLast output:\n${lastOutputLines(up)}`;
 }
 
 // One record per lease attempt (run-conditions.jsonl), for the PR body and the retro.

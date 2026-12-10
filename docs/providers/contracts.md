@@ -39,7 +39,7 @@ The mode column says what an operation does: `read` changes nothing, `write` cha
 | `tickets.comments` | read | required | a ticket's comments | `id` | `[{ id, author, body, createdAt, url }]` |
 | `tickets.editComment` | write | `commentEdit` | edits a comment | `id, commentId, body` | `nothing` |
 | `tickets.attach` | write | `attachments` | attaches a file (a mockup) | `id, { name, data }` | `{ url, name }` |
-| `tickets.attachments` | read | `attachments` | a ticket's files | `id` | `[{ name, url, size, sha256? }]` |
+| `tickets.attachments` | read | `attachments` | a ticket's files | `id` | `[{ id?, name, url, size, sha256?, author? }] (author: the uploader's account id, as identity() gives it)` |
 | `tickets.download` | read | `attachments` | one attachment to a local file | `attachment, dest` | `nothing` |
 | `tickets.link` | write | required | links a pull request (which may live on another product) to the ticket | `id, { url, title }` | `nothing` |
 | `tickets.history` | read | `bodyHistory` | earlier versions of the description, newest first | `id` | `[body]` |

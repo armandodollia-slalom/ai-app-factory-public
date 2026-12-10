@@ -77,6 +77,24 @@ The rule store lives in the repository: approving a rule writes the rule file an
 `board resolve-check` runs. Run it (or `factory story write <KEY>`) in the checkout that ran the stage, then commit the
 store. Closing an issue as not planned uses GitHub's reason; other trackers close it.
 
+## From a workspace
+
+A product of several repositories set up as a [workspace](../workspace.md) writes its stories from the workspace root:
+`factory story write request.md` there uses the workspace's shared and local settings and its shared tracker. The
+stage's agents cannot read the members' checkouts. Before the first agent starts, the harness fetches each member's
+base branch (`git fetch origin <branch>` in the member) and brings a clean copy of it, outside the workspace and every
+member, to that commit (`<machine cache>/workspace-bases/...`). The writer's and each council member's task list those
+copies (`<member> at <baseRef>, read-only: <path>`), so the Technical Notes can quote the code that exists.
+
+- A Claude agent may read the copies with Read, Glob and Grep, and nothing else: an edit, a write or a shell command
+  there is denied.
+- A Codex or Copilot agent has no such tool. Its task says it cannot read the members' code, so it works from what
+  the task gives it.
+- A member whose folder is missing, or that has no `origin/<branch>`, stops the stage and the message says what to do.
+- The members' checkouts are never changed: a member on a feature branch with local changes stays as it was.
+
+Details: [workspace.md](../workspace.md#story-writing-from-the-workspace).
+
 ## Settings
 
 | Setting | Default | Allowed values |

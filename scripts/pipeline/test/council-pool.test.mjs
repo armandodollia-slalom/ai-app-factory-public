@@ -59,6 +59,15 @@ test('a one-family pool loads, with a warning that councils cannot be diverse', 
   assert.deepEqual(loadConfig(null, repo(t, { models: { pool: POOL, agents: { default: 'sonnet' } } })).warnings.filter((w) => /model family/.test(w)), []);
 });
 
+test('the one-family warning prints once per command, not once per stage process the hook dispatches', (t) => {
+  const dir = repo(t, { models: { pool: POOL.slice(0, 2), agents: { default: 'sonnet' } } });
+  const env = { ...process.env, PIPELINE_ROOT: dir };
+  for (const name of ['PIPELINE_CHILD', 'PIPELINE_DISABLE', 'FACTORY_CONFIG_WARNED']) delete env[name];
+  const r = spawnSync(process.execPath, [path.resolve(import.meta.dirname, '../pipeline.mjs'), 'hook', 'session-start'], { cwd: dir, env, input: '{}', encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stderr.match(/councils cannot be diverse/g)?.length, 1, r.stderr);
+});
+
 test('a settings file with a replaced model setting fails to load and names the pool', (t) => {
   const cases = [
     [{ agent: { allowedModels: ['opus'] } }, /agent\.allowedModels was renamed: use models\.pool/],

@@ -64,7 +64,7 @@ Then follow [setup.md](docs/ai-pipeline/setup.md#add-it-to-a-repository) to fini
 | Status | What |
 | --- | --- |
 | **Proven live** | On one codebase (eShop, .NET, several services), run on macOS, with GitHub as code host, GitHub Issues and Projects as tracker and GitHub Actions as CI: see the dated list below the table |
-| **Covered by tests or fixtures only** | every other code host, tracker and CI adapter (against fakes built from the vendors' documentation; [status per adapter](docs/providers/README.md#verified-live-or-only-against-fakes)); feature epics split into several PRs (`--prs per-ticket` and `grouped`); narration scope `all` and `none`; `video.bugPair.requireBefore`; council adjudication; the council intercom inside a full pipeline run, and its Copilot or custom members; crash recovery; holding an open PR whose check failed and fixing it; the commercial scanners |
+| **Covered by tests or fixtures only** | every other code host, tracker and CI adapter (against fakes built from the vendors' documentation; [status per adapter](docs/providers/README.md#verified-live-or-only-against-fakes)); feature epics split into several PRs (`--prs per-ticket` and `grouped`); narration scope `all` and `none`; `video.bugPair.requireBefore`; council adjudication; the council intercom inside a full pipeline run, and its Copilot or custom members; workspace mode and trace bundles; crash recovery; holding an open PR whose check failed and fixing it; the commercial scanners |
 | **Not proven** | other codebases and languages end to end (the Python, Go, Java and Rust analysis tools are not exercised end to end, and the Rust and Java language servers were written from documentation); Linux and Windows machines; write access through any non-GitHub adapter. Some third-party items run with a warning while their licence review is pending ([analysis.md](docs/ai-pipeline/analysis.md#licences-and-paid-client-work), [pr-demo-video.md](docs/ai-pipeline/pr-demo-video.md#toolchain-and-licences)) |
 
 Proven live, by date (on the codebase and services named in the table unless an entry says otherwise):
@@ -120,6 +120,7 @@ not masked and finished video frames are not scanned ([what the video checks cov
 | Code host, PR identity, ticket board, CI | [providers](docs/providers/README.md), [board.md](docs/ai-pipeline/board.md) | [`setup-host`](skills/setup-host/SKILL.md), [`setup-board`](skills/setup-board/SKILL.md) skills, `factory init` |
 | Observability and cost records | [observability.md](docs/observability.md), [costs.md](docs/ai-pipeline/costs.md) | [`setup-observability`](skills/setup-observability/SKILL.md) skill |
 | Retro: lessons for the agents, proposals for the factory | [retro.md](docs/ai-pipeline/retro.md) | [`setup-retro`](skills/setup-retro/SKILL.md) skill |
+| Workspace mode: several repositories set up from one workspace, nothing committed in them | [workspace.md](docs/workspace.md) | `factory-workspace.json`, `factory render --workspace` |
 
 Language knowledge lives in `packs/<language>/` (dotnet, typescript, rust, java, python, go). A language
 without a pack still works; its commands are written into the config by hand or by the skills. The files the

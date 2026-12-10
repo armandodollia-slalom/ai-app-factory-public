@@ -1,6 +1,7 @@
 import { activeStory, resolveStory } from './stories.mjs';
 import { setting } from './settings.mjs';
-import { isDisabled } from './config.mjs';
+import { isDisabled, repoRoot } from './config.mjs';
+import { syncRecords } from './overlay.mjs';
 
 export function parseArgs(argv, valueFlags = new Set()) {
   const positional = [];
@@ -85,10 +86,33 @@ export function requireStory(config, arg, { fallbackActive = false, update = fal
 // so a large JSON result read by another process was cut at 8 KiB (`retro run --dry-run --since all`).
 export const exitFlushed = (code) => process.stdout.write('', () => process.stderr.write('', () => process.exit(code)));
 
+// After a command (never a hook's, which runs inside an agent's or git's call), a workspace member's plans and scenarios
+// go back to the workspace (overlay.mjs syncRecords). Outside a repository there is nothing to copy. A failure is
+// reported and never changes the command's exit code.
+function syncRunRecords(tag) {
+  const [command] = process.argv.slice(2);
+  if (command === 'hook' || command === 'git-hook') return;
+  let root;
+  try {
+    root = repoRoot();
+  } catch {
+    return;
+  }
+  try {
+    syncRecords(root, { log: (line) => console.error(`[${tag}] ${line}`) });
+  } catch (error) {
+    console.error(`[${tag}] the run records could not be copied to the workspace: ${error.message}`);
+  }
+}
+
 export function runMain(main, tag) {
   main().then(
-    (code) => exitFlushed(code ?? 0),
+    (code) => {
+      syncRunRecords(tag);
+      exitFlushed(code ?? 0);
+    },
     (error) => {
+      syncRunRecords(tag);
       const [command, event] = process.argv.slice(2);
       if (command === 'hook' || (command === 'git-hook' && event !== 'pre-push')) {
         if (event === 'stop') process.stdout.write(JSON.stringify({ systemMessage: `${tag} hook error: ${error.message}` }));

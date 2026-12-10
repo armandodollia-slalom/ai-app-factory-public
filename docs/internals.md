@@ -121,11 +121,59 @@ never affected.
 - **Read guard.** Agents the pipeline starts stay inside their own repository: no reading of the factory
   install, other agents' session stores, any other git repository on the machine, or paths in
   `FACTORY_GUARD_DENY` or `storyGuard.denyPaths`. Toolchains and caches outside any repository stay readable.
+  A Glob's pattern is checked as a path too, from the Glob's folder. The one opening is the story stage's read
+  allow-list at a workspace root ([below](#workspace-mode)).
 - **Network guard.** Pipeline agents stay on this repository's GitHub (`board.repo`, else `origin`): `gh` aimed at
   another repository, `gh search`, git network commands, curl and web fetches of another repository's GitHub
   URLs, any host in `storyGuard.denyHosts`, and web searches naming a repository in `storyGuard.denyRepos` are
   denied. Documentation sites, package registries and the application's own stack stay reachable.
   `storyGuard.networkOpen: true` turns this guard off.
+
+## Workspace mode
+
+How the engine runs in a workspace's members ([workspace.md](workspace.md) is the user's page). The code is
+`scripts/pipeline/lib/workspace.mjs` (the files, the trust rules, the pointer), `overlay.mjs` (worktree copies and
+records), `workspace-bases.mjs` (the story stage's base clones) and `scripts/factory/lib/workspace-render.mjs` and
+`vendor.mjs` (render, check, uninstall, doctor, vendoring).
+
+**The pointer and what trusts it.** `workspaceOf(root)` is the one resolver, called once per `loadConfig`. A root
+`factory-workspace.json` counts only in a main checkout whose index tracks it (`git ls-files --error-unmatch`). A
+member's pointer (`.factory/workspace`) counts only when the main checkout's `.factory/manifest.json` `overlay` names
+the same workspace and member, and a pointer it does not name is a `ConfigError`, never a plain repository. A pipeline
+agent (`PIPELINE_CHILD=1`) at a workspace needs `FACTORY_WORKSPACE` equal to its main checkout, and every workspace
+file is read from that main checkout. `agentChildEnv` sets `FACTORY_WORKSPACE` from `config.workspace.root` and, for
+a Claude agent only, `FACTORY_GUARD_READ_ALLOW` from `config.workspaceBases`, after a pool entry's `env` and the
+caller's extras, so neither can replace them. `isolatedEnv` drops both from the parent's environment, whatever
+`isolation.keepEnv` or `isolation.env` say. No call site sets them itself.
+
+**The guard fails closed.** `factory hook pre-tool` under `PIPELINE_CHILD=1` (and without `PIPELINE_DISABLE=1`)
+denies every tool call when the settings do not load, with the load error in the reason (`settingsOrDeny` in
+`scripts/pipeline/pipeline.mjs`). It covers a moved workspace, an untrusted pointer, a missing `FACTORY_WORKSPACE`, an
+invalid `factory-workspace.json`, and a broken `.factory/config.json` in a plain repository. Outside a pipeline agent
+the error goes to stderr and the call proceeds, as before.
+
+**The protected workspace files.** The factory guard always protects `factory-workspace.json`,
+`factory-workspace.local.json` and `.factory/workspace`, in every repository, beside the manifest paths and outside
+the replaceable `factoryGuard.protected` list. In a workspace it adds `.factory/manifest.json`, and at the workspace
+root `members/`, `vendor/` and `records/` (the retro, a writer, may write lessons under `members/`). In a member, the
+paths are checked under the main checkout and the workspace too, and `.factory/app.json` is denied. The snapshot around
+each agent run also holds the main checkout's and the workspace's copies of these files (not the workspace's folders)
+and puts them back. At the workspace root it holds `members/` and `vendor/`, but not `records/`, which only the
+tool-call check covers, since the harness writes there while agents run.
+
+**Every worktree creator copies the overlay.** A function under `scripts/` that adds a git worktree calls
+`copyOverlay(root, worktree)` right after the add (a no-op without a trusted pointer), or carries a comment
+`// overlay: none (<reason>)` directly above it. `scripts/pipeline/test/overlay-coverage.test.mjs` fails, naming
+`file:line function`, for any add that has neither. Today three carry the marker: `runAnalysisJobs` (CI's tree has no
+overlay), `exportOf` (the rule gate's export is exactly the commit) and `lessonsCommand` (its worktree is the
+workspace's).
+
+**Records go back to the workspace.** `runMain` (`scripts/pipeline/lib/cli.mjs`) calls `syncRecords` after every
+stage command but `hook` and `git-hook`, which costs one or two git calls at exit. A failure is logged and never changes
+the exit code.
+
+**Imports.** `workspace.mjs`, `overlay.mjs` and `trace-bundle.mjs` import nothing from `scripts/factory/`, and
+`workspace.mjs` imports nothing from `config.mjs` or `state.mjs` (both import it).
 
 ## Instruction check
 
@@ -167,7 +215,9 @@ its final message with `AGENT_RESULT: {json}`, which the stage parses. See [agen
 (`tickets.mjs`), per-story state, escalations, the agent runner, background runs and the redaction boundary.
 
 - **Config:** `scripts/pipeline/config.json` is merged with the stage's own `scripts/<stage>/config.json`, then
-  the repository's `.factory/config.json` ([configuration.md](configuration.md)). Environment overrides:
+  the repository's `.factory/config.json` ([configuration.md](configuration.md)). In a workspace member the
+  workspace's shared settings come before the member's own and the developer's local file after them
+  ([workspace.md](workspace.md#the-settings-order)). Environment overrides:
   `PIPELINE_AGENT_CLI`, `PIPELINE_AGENT_CMD`, `PIPELINE_BASE_REF`, `PIPELINE_ROOT`.
 - **State:** `.factory/state/` (not committed) holds the active story, one `stories/<KEY>.json` per story with a
   section per stage, locks, logs and escalations (`escalations/<KEY>-<stage>.md`).
@@ -229,5 +279,8 @@ factory pr-check run --pr 42 [--no-fix]
 factory review-gate assess|publish|regate|status|explain|enforce
 factory pr-video local|embed|specs|scope|publish|api|cleanup
 factory board setup|guide|fetch|new|publish|move|review|fail|sync|status   # board.md
+factory render|check|uninstall|doctor --workspace [--member <name>]       # workspace.md
+factory workspace vendor [--id <id>]
+factory sink pull --tickets [--since <iso>]                                # observability.md
 npm test                             # every stage's tests (fake agent, no AI calls)
 ```

@@ -16,6 +16,9 @@
 | `.factory/bin/`, `githooks/`, `manifest.json` | the launcher that finds the engine, git hooks, the list of generated files | generated |
 | `.claude/`, `.codex/`, `.gemini/`, `.cursor/`, `.mcp.json`, the CI files (`.github/workflows/factory-*.yml`, `.gitlab/ci/factory-*.yml` with an include block in `.gitlab-ci.yml`, `.azure-pipelines/factory-*.yml`, or the factory's file for Jenkins, CircleCI or Bitbucket Pipelines with `.factory/ci/factory-ci.sh`), the e2e fixtures with the `demoVideo` feature, blocks in `AGENTS.md` and `.gitattributes` | what the agent tools and CI require at fixed paths | generated; only the factory's entries |
 
+In a [workspace member](workspace.md) none of this is committed: the factory writes it as an untracked overlay that the
+member's `.git/info/exclude` hides, and the settings live in the workspace repository.
+
 Generated files are never edited by hand: `factory check` (run in CI) fails when one was, and `factory render`
 writes them again. `factory uninstall` removes everything in the manifest, which is how you prove the application
 does not depend on the factory. Pipeline agents are blocked from editing the factory's files (the
@@ -31,6 +34,10 @@ Later entries override earlier ones. Objects merge key by key; a list replaces t
 3. `<repo>/.factory/config.json`: the repository's overlay. Drafted by `factory init`, then yours.
 4. `<repo>/.factory/app.json`: the application's topology, merged on top of config.json. Only these keys: `project.services`, `project.frontendPaths`, `project.testRoots`, `stack.ports`, `stack.urls`, `stack.baseUrl`, `stack.env`, `stack.services` (`project`, `image`, `inputs` per service), `stack.rebuildAll`, `stack.publishAppHost`, `stack.publishOverrides` (the test-only overrides of a published stack), `teststack.services`, `teststack.stores`, `teststack.infrastructureServices`, `teststack.restartAfterLoad`, `policy.services` (NEW services for the architecture policy: id, the roots of their projects, the datastores they own; a project's class is derived from the project itself: docs/architecture-policy.md, "Who classifies a project"). The agents that change the application may change it with the file-editing tools (a story that adds a service registers it here; the factory guard checks each edit and the file after every run, and refuses shell commands that write it). Any other key fails loading, except under `policy`: the policy engine reports a bad declaration there as TOPOLOGY-001, and `policy` is not merged into the settings. Models, gates, review, policy, the guard and every command the engine runs are governance and stay in config.json, which only people and the retro change. `factory config split` moves the topology keys of an older config.json here.
 5. Environment variables and `git config` switches, for one shell or one developer (listed at the end).
+
+In a workspace member, steps 3 and 4 are the workspace's: its shared `settings`, then the member's own
+`members/<name>/.factory/config.json` and `app.json`, then the developer's `factory-workspace.local.json`
+([workspace.md](workspace.md#the-settings-order)).
 
 Three sections of the overlay (`lsp`, `stack`, `teststack`) belong to tools with their own defaults (`scripts/lsp/config.json`, `scripts/stack/config.json`, `scripts/teststack/config.json`) and merge the same way.
 
@@ -59,6 +66,28 @@ Three sections of the overlay (`lsp`, `stack`, `teststack`) belong to tools with
 | `features.demoVideo` | demo videos and API summaries, produced on the machine that runs the pipeline before a PR opens ([pr-demo-video.md](ai-pipeline/pr-demo-video.md)); render keeps the shared e2e fixtures (`fixtures.ts`, `demo.ts`, `video-reporter.ts`) in step and copies the CI toolchain skeleton once. No CI system gets a demo-video job |
 
 After changing the pin or the overlay, run `factory render`. Every file it writes outside `.factory/` is listed in `.factory/manifest.json`; `factory uninstall` removes exactly those.
+
+### Upgrading from 0.2.120
+
+- New: [workspace mode](workspace.md), for repositories whose teams do not want the factory's files committed. A
+  repository with no `factory-workspace.json` and no `.factory/workspace` pointer works as before, but for the changes
+  below, which reach plain repositories too.
+- A pipeline agent's guard now denies every tool call when the settings do not load, with the load error in the reason.
+  That includes a broken `.factory/config.json` in a plain repository, which used to print the error and let the call
+  through. Outside a pipeline agent nothing changed.
+- Agents may not write `factory-workspace.json`, `factory-workspace.local.json` or `.factory/workspace`, in any
+  repository, whatever `factoryGuard.protected` says.
+- The read guard checks a Glob's pattern as a path for every agent, so `Glob { pattern: "/other/repo/**" }` is denied
+  wherever a Read of `/other/repo` would be.
+- The read guard resolves `$HOME/` and `${HOME}/` at the start of a path in a Bash command to the home folder, as it did
+  `~/`: `cat $HOME/other-repo/x` is denied wherever `cat ~/other-repo/x` was.
+- Redaction catches GitHub tokens that follow a word character (`x_ghp_...`), which it used to miss. So does the
+  built-in detector of the e2e demo fixture (`e2e/demo.ts`), which render refreshes.
+- New settings, all off or empty by default: `sessions.env` ([above](#interactive-sessions-sessionsenv)),
+  `featureVerification.scenarioLoad` and `metrics.ticketBundles` ([trace bundles](observability.md#trace-bundles)).
+- `tickets.attachments` of a tracker adapter may return each attachment's `id` and `author` (the uploader's account,
+  as `identity()` gives it). A custom adapter without `author` works, but its trace bundles are never accepted on a pull
+  ([contracts](providers/contracts.md)).
 
 ### Upgrading from 0.2.99
 
@@ -377,17 +406,31 @@ Each stage page under [ai-pipeline/](ai-pipeline/README.md) explains its own set
 | `lsp` | `servers[]`: for each language server its command, file extensions, whether it is heavy (`leased`), an optional `prepare` and `scope` helper | [code-intelligence.md](code-intelligence.md) |
 | `stack` | compose file, ports and URLs per slot, services and how each is built | [test-stack.md](test-stack.md) |
 | `teststack` | scenario folders, the data stores and how a scenario loads into each | [test-stack.md](test-stack.md) |
+| `featureVerification.scenarioLoad` | who loads the story's scenario before a stack run: the tests themselves (`tests`, the default), or the harness (`harness`, with `teststack load` before each stack run and each demo recording, for test suites that cannot call the factory's loader) | [feature-verification.md](ai-pipeline/feature-verification.md#workflow-2-implementation-to-automated-tests) |
 | `prune` | the disk prune (`enabled`, `minFreeGb`, `worktreeDays`, ...); `afterDelivery` (alpha, default `false`: off, nothing of a delivered run is removed; `true` removes what the run made once the remote confirms it) and `keepLocal` (default `false`), both `true` or `false` or the config does not load | [disk.md](ai-pipeline/disk.md#settings) |
 
 ## Metrics: `metrics.sink`
 
 Where agent run records go besides the local files in `.factory/metrics/`. Types: `none` (default), `directory`, `http`, `command`, `otlp`. Values of the form `${NAME}` are read from the environment, so secrets stay out of the file. See [observability.md](observability.md); the [`setup-observability`](../skills/setup-observability/SKILL.md) skill writes this section for you.
 
+`metrics.ticketBundles` (off by default) puts each ticket's records on the ticket itself, as a redacted, gzipped
+attachment, when its card moves to Pending Review, and lets the retro and `factory sink pull --tickets` read the team's
+bundles back. `authors` lists the tracker accounts whose bundles are accepted besides your own, and `maxBytes` the
+largest file. A team without a shared store gets the other developers' records this way
+([trace bundles](observability.md#trace-bundles)).
+
 ### Where metrics are written
 
-Pipeline branches (story, group and epic worktrees) append to their own file of each stream, `.factory/metrics/<stream>.jsonl.d/<branch>.jsonl`, and commit it with their work, so a merged PR brings it to the base branch and no two branches write the same file (`FACTORY_METRICS_SHARD=0` writes the stream's own file instead; the engine's tests use it). The older shared `<stream>.jsonl` files are still read, and `.gitattributes` merges them as a union. The main checkout (the main worktree, on the base branch) never writes the tracked files: its own commands (`board sync`, the review gate's bookkeeping, `retro run`) spool to `.factory/state/metrics-spool/` (ignored), the sink ships the spool with its own cursors, and every reader sees the tracked records and the spooled ones. So `git pull`, merge and rebase of the main checkout never meet local metric edits. `FACTORY_METRICS_SPOOL=1|0` forces it on or off.
+Pipeline branches (story, group and epic worktrees) append to their own file of each stream, `.factory/metrics/<stream>.jsonl.d/<branch>.jsonl`, and commit it with their work, so a merged PR brings it to the base branch and no two branches write the same file (`FACTORY_METRICS_SHARD=0` writes the stream's own file instead; the engine's tests use it). The older shared `<stream>.jsonl` files are still read, and `.gitattributes` merges them as a union. The main checkout (the main worktree, on the base branch) never writes the tracked files: its own commands (`board sync`, the review gate's bookkeeping, `retro run`) spool to `.factory/state/metrics-spool/` (ignored), the sink ships the spool with its own cursors, and every reader sees the tracked records and the spooled ones. So `git pull`, merge and rebase of the main checkout never meet local metric edits. `FACTORY_METRICS_SPOOL=1|0` forces it on or off, except in a workspace member, where every checkout and worktree spools to the main checkout's spool and nothing is committed, and at a workspace root, which always spools.
 
 GitHub's mergeability ignores merge drivers, so two open pipeline PRs that both appended to a shared metrics file looked conflicting once one merged; the per-branch files avoid that. The runner merges the latest base into a branch before it pushes it, and `board sync` merges the base into each open pipeline PR GitHub reports as conflicting (or not yet computed) when git merges it cleanly, then pushes it so its checks run again.
+
+## Interactive sessions: `sessions.env`
+
+Variables every interactive agent session in the repository gets, such as the name of the test environment a
+developer's session should use. `factory render` writes them into the `env` of the Claude Code settings it renders,
+beside the hooks. Keys the team already has there stay theirs. In a workspace each member gets its merged settings'
+map. An empty map adds no `env` key.
 
 ## Retro: `retro.factory`
 
@@ -496,6 +539,7 @@ An environment variable that overrides a setting is listed on that setting's row
 | Setting | Effect |
 | --- | --- |
 | `FACTORY_HOME` | where the engine is installed |
+| `FACTORY_CACHE_DIR` | the machine cache: pinned analysis tools, rule sources, tool data and the workspace members' base clones (default: the platform's user cache folder). It must lie outside every workspace and member |
 | `PIPELINE_AGENT_CMD` | a command that runs every agent instead of an agent CLI (it reads the prompt on stdin) |
 | `PIPELINE_AGENT_CLI` | `claude`, `copilot` or `codex`: every agent runs on a `models.pool` entry of that CLI (the entry of the same model when the pool has one, else the CLI's first); a CI job that installs one CLI sets it |
 | `PIPELINE_DISABLE=1` | turn off every hook |
@@ -732,6 +776,7 @@ the allowed values, and a name not listed here.
 | `featureVerification.slots.enabled` | Lets a test run borrow its own copy of the app instead of sharing the main one. | on/off | `true`, `false` | `true` | `FV_USE_SLOTS` |
 | `featureVerification.plansDir` | The folder where test plans are written, one folder per ticket. | text | a folder relative to the repository | `.factory/plans` | none |
 | `featureVerification.testExtensions` | File extensions of test files. | list | list of extension | `[]` | none |
+| `featureVerification.scenarioLoad` | Who loads the story's scenario on the test stack: `tests` (the stack tests load it themselves, and the precheck asks for it) or `harness` (the harness runs `teststack load` before each stack run and each demo recording, for test suites that cannot call the factory's loader). | choice | `tests`, `harness` | `tests` | none |
 | `featureVerification.slotWaitSec` | How long a test run waits for a free copy of the app. | whole number | whole number of 0 or more seconds | `21600` | none |
 | `featureVerification.enabled` | Runs the automatic test planning and test writing for each ticket. | on/off | `true`, `false` | `true` | `FV_SKIP` |
 
@@ -922,6 +967,9 @@ the allowed values, and a name not listed here.
 | `metrics.sink.pull` | The command a `command` sink reads records back with. | text | text, or `null` | none | none |
 | `metrics.sink.streams` | More metrics streams to ship besides the pipeline's own. | list | list of stream name | none | none |
 | `metrics.sink.scope` | On a readable sink, `all` lets the retro read every project in the store. | choice | `project`, `all` | none | none |
+| `metrics.ticketBundles.enabled` | Attaches each ticket's records, redacted and gzipped, to the ticket when it moves to review, and lets the retro read the bundles back. | on/off | `true`, `false` | `false` | none |
+| `metrics.ticketBundles.maxBytes` | The largest gzipped bundle file: a bigger bundle is split into parts, a record that alone exceeds it is dropped and counted, and a pulled bundle over it is rejected. | whole number | whole number of 1024 or more bytes | `10485760` | none |
+| `metrics.ticketBundles.authors` | The tracker accounts whose bundles the retro accepts, besides your own. | list | list of account id | `[]` | none |
 
 ### `metricsDir`
 
@@ -1115,6 +1163,12 @@ the allowed values, and a name not listed here.
 | `rules.parseTimeoutSec` | How long the rule gate's own parse of a file set may take (Python's ast, Go's go/types, javac's tree: parsed.mjs), and building the Go helper. A parse still running is stopped and the check fails closed: never a pass. Read from the base branch's settings, never the change's. | whole number | whole number from 10 to 3600 seconds | `300` | none |
 | `rules.verifierTimeoutSec` | How long each step of a rule's proof check may take (a Lean build, rulecheck, the kernel replay, a native verifier's run: lean.mjs and native.mjs). Each step runs on its own, without blocking the gate; one still running is stopped and the rule fails at that step: never a pass. Read from the base branch's settings, never the change's. | whole number | whole number from 1 to 7200 seconds | `1800` | none |
 | `rules.approvals.trustedAuthors` | The accounts whose comment on an owner review's issue the rule gate trusts as the record of an approval (approval.mjs): the dedicated account `board resolve-check` posts the record as, the pipeline's PR bot (its login, `<app>[bot]` on GitHub) or an account set up for it. Empty by default, so no approval is admitted until it names one; the shared CI account (`github-actions[bot]`) is never trusted, even named here, since every workflow posts as it. A change that brings a rule's new version into `rules.lock` passes only with such a record of exactly that version. Read from the base branch's settings, never the change's. | list | list of account login | `[]` | none |
+
+### `sessions`
+
+| Setting | What it does | Type | Allowed values | Default | Environment variable |
+| --- | --- | --- | --- | --- | --- |
+| `sessions.env` | Variables every interactive agent session in the repository gets: `factory render` writes them into the `env` of the Claude Code settings it renders (in a workspace, the member's merged settings). The team's own keys there stay theirs. | map | names to string | `{}` | none |
 
 ### `stack`
 

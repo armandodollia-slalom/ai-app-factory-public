@@ -10,7 +10,9 @@ import path from 'node:path';
 import { INSTALL_ROOT } from '../config.mjs';
 import { forkPoint, git } from '../git.mjs';
 import { changedLines, lintable } from '../lint.mjs';
-import { runAsync, tail } from '../util.mjs';
+import { log, runAsync, tail } from '../util.mjs';
+import { copyOverlay } from '../overlay.mjs';
+import { machineCache } from '../machine-cache.mjs';
 import { redact, rememberSecret } from '../redact.mjs';
 import { findingLine, matchedSecret } from './secrets.mjs';
 import { acquire } from '../../../implement/lib/semaphore.mjs';
@@ -24,7 +26,7 @@ import { isSecretTool } from './secrets.mjs';
 import { changedMap, decide, settleSecretFindings } from './decide.mjs';
 import { ruleSetDir } from './fetch.mjs';
 import { matchesAny } from '../../../implement/lib/plan.mjs';
-import { setting } from '../settings.mjs';
+import { engineVersion, setting } from '../settings.mjs';
 import { CLEAN_CODE_LENS } from '../clean-code.mjs';
 
 // Whether a tool applies: `when` (globs one tracked file must match: a GitHub workflow linter only where workflows
@@ -43,14 +45,8 @@ export const REPORT_VERSION = 1;
 // The factory state folder of the main checkout (shared by its worktrees): reports, merge-base caches, pinned tools.
 export const analysisDir = (config) => path.join(config.mainRoot ?? config.root, setting(config, 'stateDir'), 'analysis');
 
-// One cache per machine for pinned tool binaries, rule sources and tool data (an offline vulnerability database):
-// FACTORY_CACHE_DIR, else the platform's user cache folder. `factory prune` removes what no configuration pins.
-export function machineCache(env = process.env) {
-  if (env.FACTORY_CACHE_DIR) return env.FACTORY_CACHE_DIR;
-  if (process.platform === 'win32') return path.join(env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'), 'ai-app-factory', 'cache');
-  if (process.platform === 'darwin') return path.join(os.homedir(), 'Library', 'Caches', 'ai-app-factory');
-  return path.join(env.XDG_CACHE_HOME || path.join(os.homedir(), '.cache'), 'ai-app-factory');
-}
+// The machine's cache (machine-cache.mjs), re-exported for the analysis modules and `factory prune`.
+export { machineCache };
 export const toolsDir = () => path.join(machineCache(), 'tools');
 export const toolDataDir = (tool) => path.join(machineCache(), 'data', tool.id);
 // The prepared data's timestamp as a cache-key suffix ('' for a tool without prepared data).
@@ -325,6 +321,9 @@ export async function baseFindings(config, tool, { cwd, mergeBase, files, exec =
   const add = git(cwd, ['-c', 'core.hooksPath=/dev/null', 'worktree', 'add', '--detach', '--quiet', wt, mergeBase]);
   if (add.status !== 0) return null;
   try {
+    // A workspace member's overlay, as in the checkout the change is analysed in: a finding in an overlay file is then
+    // on both sides, never introduced by the change.
+    copyOverlay(cwd, wt, { log: (line) => log(`${tool.id} at the merge-base: ${line}`) });
     const there = files.filter((f) => fs.existsSync(path.join(wt, f)));
     const r = await runTool(config, tool, { cwd: wt, files: there, base: mergeBase, mergeBase, outDir: path.join(wt, '.factory-analysis-out'), exec, signal, extraVars });
     if (!['ok', 'findings', 'skipped'].includes(r.status)) return null;
@@ -435,7 +434,7 @@ export async function runSlot(config, slot, { cwd = config.root, base, ids = nul
 // them (a report from before a parser or runner fix is not reused by a fixed engine).
 const ENGINE_VERSION = (() => {
   try {
-    return JSON.parse(fs.readFileSync(path.join(INSTALL_ROOT, 'package.json'), 'utf8')).version;
+    return engineVersion();
   } catch {
     return 'unknown';
   }

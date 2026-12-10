@@ -21,7 +21,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { setMetricsMerger, stateDir, trackedStreamFiles } from './state.mjs';
+import { METRICS_SOURCES, setMetricsMerger, spoolDir, spoolStateDir, trackedStreamFiles } from './state.mjs';
 import { log, parseJsonl, readJson, readJsonl, writeJson } from './util.mjs';
 import { fetchWithTimeout } from './external.mjs';
 import { expandEnv as expandEnvShared } from './env.mjs';
@@ -44,27 +44,32 @@ export function sinkSettings(config) {
 }
 
 const metricsDir = (config) => path.join(config.root, config.metricsDir);
-const sinkDir = (config) => path.join(stateDir(config), 'sink');
+// Beside the spool it ships (state.mjs spoolStateDir): one set of cursors for every checkout of a workspace member.
+const sinkDir = (config) => path.join(spoolStateDir(config), 'sink');
 const cursorsFile = (config) => path.join(sinkDir(config), 'cursors.json');
 export const cacheFile = (config, stream) => path.join(sinkDir(config), 'cache', stream);
+// The trace bundles pulled from the tickets (trace-bundle.mjs pullTicketBundles): a cache of their own, because a sink
+// pull replaces its cache, and what was pulled, rejected and when.
+export const bundleCacheFile = (config, stream) => path.join(sinkDir(config), 'bundles', stream);
+export const bundlesStateFile = (config) => path.join(sinkDir(config), 'bundles.json');
 // Only the pipeline's own streams (and any a repository names in sink.streams) are shipped (council C7: a throwaway
 // probe file under .factory/metrics became a stream in the store).
+export const shippedStreams = (config) => [...new Set([...KNOWN_STREAMS, ...(config.metrics?.sink?.streams ?? [])])];
 export const streams = (config) => {
   if (!fs.existsSync(metricsDir(config))) return [];
-  const allowed = new Set([...KNOWN_STREAMS, ...(config.metrics?.sink?.streams ?? [])]);
+  const allowed = new Set(shippedStreams(config));
   return [...new Set(fs.readdirSync(metricsDir(config)).filter((f) => f.endsWith('.jsonl') || f.endsWith('.jsonl.d')).map((f) => f.replace(/\.d$/, '')))].filter((s) => allowed.has(s)).sort();
 };
 // Each tracked file of a stream (its own file and the branch shards, state.mjs), with a cursor of its own.
 const trackedSources = (config) => streams(config).flatMap((s) => trackedStreamFiles(metricsDir(config), s).filter((f) => fs.existsSync(f)).map((file) => ({ stream: s, file, cursor: path.relative(metricsDir(config), file).replace(/\\/g, '/') })));
-// The main checkout's spooled records (pipeline/lib/state.mjs): the same streams, read from the spool, with
-// cursors of their own.
-const spoolPath = (config) => path.join(stateDir(config), 'metrics-spool');
-const spooledStreams = (config) => (fs.existsSync(spoolPath(config)) ? fs.readdirSync(spoolPath(config)).filter((f) => f.endsWith('.jsonl')).sort() : []);
-const sources = (config) => [...trackedSources(config), ...spooledStreams(config).map((s) => ({ stream: s, file: path.join(spoolPath(config), s), cursor: `spool/${s}` }))];
+// The spooled records (pipeline/lib/state.mjs spoolDir): the same streams, read from the spool, with cursors of their
+// own.
+const spooledStreams = (config) => (fs.existsSync(spoolDir(config)) ? fs.readdirSync(spoolDir(config)).filter((f) => f.endsWith('.jsonl')).sort() : []);
+const sources = (config) => [...trackedSources(config), ...spooledStreams(config).map((s) => ({ stream: s, file: path.join(spoolDir(config), s), cursor: `spool/${s}` }))];
 
 // A record as the store sees it: the original fields plus where it came from. `_id` is the hash of the
 // original line, so the same record shipped twice (a branch merged into another checkout) is one record.
-function envelope(settings, stream, line) {
+export function envelope(settings, stream, line) {
   let record;
   try {
     record = JSON.parse(line);
@@ -249,17 +254,22 @@ export const KNOWN_STREAMS = ['decisions.jsonl', 'decision-outcomes.jsonl', 'ver
 // boundary-cases.jsonl: a proven rule's boundary inputs for its differential test (rules/RULE-n/adapter), read, not written.
 export const LOCAL_STREAMS = ['boundary-cases.jsonl', 'calls.jsonl', 'graphify-calls.jsonl', 'images.jsonl', 'redact-seen.jsonl'];
 
-// Local records plus what the last pull cached, without duplicates: what a reader that wants the whole
-// picture (the retro) uses in place of the local file alone. Envelope fields are kept; readers ignore them.
-export function mergedRecords(config, stream, localRecords) {
-  const file = cacheFile(config, stream);
-  if (!fs.existsSync(file)) return localRecords;
+// Local records plus, of the `sources` named (state.mjs mergedSources), what the last sink pull cached (`sink`) and the
+// pulled trace bundles (`bundles`), without duplicates: what a reader that wants the whole picture (the retro) uses in
+// place of the local file alone. Envelope fields are kept; readers ignore them. In a workspace member only the member's
+// own records of the store count: the other members' (sink scope "all", or a bundle on a ticket another member worked
+// on) teach it nothing.
+export function mergedRecords(config, stream, localRecords, sources = METRICS_SOURCES) {
+  const cacheOf = { sink: cacheFile, bundles: bundleCacheFile };
+  const files = sources.map((s) => cacheOf[s](config, stream)).filter((f) => fs.existsSync(f));
+  if (!files.length) return localRecords;
   const key = (r) => {
     const { _id, _project, _stream, _host, ...rest } = r;
     return _id ?? lineId(JSON.stringify(rest));
   };
   const seen = new Set(localRecords.map((r) => lineId(JSON.stringify(r))));
-  const remote = readJsonl(file);
+  const project = config.workspace?.member ? sinkSettings(config).project : null;
+  const remote = files.flatMap((f) => readJsonl(f)).filter((r) => !project || r._project === project);
   const extra = remote.filter((r) => !seen.has(key(r)) && seen.add(key(r)));
   return [...localRecords, ...extra].sort((a, b) => String(a.ts ?? '').localeCompare(String(b.ts ?? '')));
 }

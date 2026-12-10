@@ -6,7 +6,7 @@ The retro turns what the agents logged into changes a
 person reviews: lessons for this repository's agents, and fixes to the factory itself.
 
 ```bash
-factory retro run [--dry-run] [--local] [--if-due] [--no-push]
+factory retro run [--dry-run] [--local] [--if-due] [--no-push] [--workspace]
 factory retro calibrate [--stage plan|automation] [--sample 3]
 factory retro scorecard [--check]
 factory retro status
@@ -20,7 +20,8 @@ the retro was part of feature verification.)
 
 1. **Reads the metrics.** This checkout's `.factory/metrics/`, plus, when the
    [metrics store](../observability.md) can be read back, the records other machines and CI shipped since
-   the last lessons commit on the base branch.
+   the last lessons commit on the base branch, and, with `metrics.ticketBundles.enabled`, the records the team's
+   [trace bundles](../observability.md#trace-bundles) carry on the tickets.
 2. **Works out the lessons.** For each agent, from denial categories that recur across stories: add a rule,
    strengthen one whose category keeps recurring, retire one that has not been needed, revert one that made
    things worse. Thresholds are in `lessons.*`.
@@ -171,6 +172,22 @@ proposes good changes.
 - There is no cross-repository promotion rule ("the same root cause in two repositories"); routing is by
   the agent's judgment and the allowed paths. A store with `scope: "all"` gives the agent the other
   repositories' records to judge from.
+
+## In a workspace member
+
+A [workspace member](../workspace.md#lessons-and-the-retro) keeps its lessons in the workspace repository
+(`members/<name>/.factory/lessons/`), and render copies them in. So its retro works in a worktree of the workspace at
+its HEAD, on the branch `retro/lessons-<date>-<member>`, under the workspace's `.factory/state/worktrees/`, and the
+agent may change only that member's lessons and allowed paths under `members/<name>/`. The run commits there and stops:
+no push, no pull request, and no records committed. A person merges the branch in the workspace, then runs
+`factory render --workspace`. A resumed run that had committed ends the same way.
+
+- `factory retro run --workspace`, from the workspace or any member, runs each member's retro in `mergeOrder`, with its
+  own settings. A member that fails is printed and the others still run, and the command exits 1.
+- `--local` edits `members/<name>/` in the workspace's own working tree. It refuses to start while a pipeline agent runs
+  at the workspace root, since that agent puts back any change under `members/` when it ends.
+- A shared store's records of other members are left out, and trace bundles are pulled first when they are on
+  ([trace bundles](../observability.md#trace-bundles)).
 
 ## Crash recovery
 

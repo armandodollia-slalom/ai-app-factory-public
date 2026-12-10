@@ -5,8 +5,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { APP_FILE, INSTALL_ROOT, loadConfig, OVERLAY_FILE, repoOverlay, repoRoot, splitTopology } from '../pipeline/lib/config.mjs';
-import { setting, settingsProblems } from '../pipeline/lib/settings.mjs';
+import { APP_FILE, FACTORY_DIR, INSTALL_ROOT, loadConfig, OVERLAY_FILE, repoOverlay, repoRoot, splitTopology } from '../pipeline/lib/config.mjs';
+import { engineVersion, setting, settingsProblems } from '../pipeline/lib/settings.mjs';
 import { agentTextProblems } from '../pipeline/lib/instruction-check.mjs';
 import { lintable } from '../pipeline/lib/lint.mjs';
 import { councilDoctorRows } from '../pipeline/lib/council.mjs';
@@ -31,6 +31,9 @@ const resolveHostToken = (host) => {
 import { installSetup } from './install-setup.mjs';
 import { codeOwnerReview, factoryCodeOwners } from '../review-gate/lib/codeowners.mjs';
 import { check, FEATURE_DEFAULTS, MANIFEST, PIN, readPin, render, TOOLS, uninstall } from './lib/render.mjs';
+import { checkMember, memberDoctor, renderWorkspace, uninstallMember } from './lib/workspace-render.mjs';
+import { vendor, vendorStates } from './lib/vendor.mjs';
+import { LOCAL_FILE, POINTER_FILE, RECORDS_DIR, WORKSPACE_FILE, readWorkspace, workspaceOf, workspaceRootOf } from '../pipeline/lib/workspace.mjs';
 import { loadAdapter, productRows } from './lib/adapters.mjs';
 import { sweep } from './lib/automations.mjs';
 import { CI_INFO, parseRemote, originRemote, products } from './lib/hosting.mjs';
@@ -52,13 +55,24 @@ const USAGE = `Usage: factory <command> [options]
   check                      exit 1 when a generated file is missing, outdated or was edited by hand (CI)
   uninstall [--all] [--dry-run]
                              remove everything in .factory/manifest.json (--all: .factory/ too)
+  render|check|uninstall --workspace [--member <name>]
+                             the same for every member of the workspace (or the one named), from the workspace
+                             or any member; inside a member, the plain commands act on that member
+  workspace vendor [--id <id>]
+                             in a workspace (or from a member): copy each vendor entry's listed paths at its
+                             pinned commit from its local source repository (never fetched, never changed) into
+                             vendor/<id>/tree/, with the patches in vendor/<id>/patches/ applied; render copies them
+                             into the members the entry lists
   upgrade <version> [--install]
-                             pin another engine version (--install fetches it into ~/.ai-app-factory)
+                             pin another engine version (--install fetches it into ~/.ai-app-factory); in a
+                             workspace, factory.version in factory-workspace.json
   adapter check <tracker|host|ci|scanner> [--write [--yes]] [--json]
                              every operation of the configured adapter against the live service, read-only;
                              --write also creates one test ticket or draft pull request and removes it
   doctor                     what this machine and repository still need, including each configured code
                              host and tracker (token set, API reachable, permissions, required check)
+  doctor --workspace         in a workspace (or from a member): its own files and vendored trees, then each
+                             member's rows (checkout, origin, baseRef, overlay, hooks) and its doctor rows
   prune [--dry-run] [--json] remove the pipeline's disk use no run needs any more: build output of idle worktrees,
                              old stack-slot build folders, superseded stack images, unpinned engine installs and
                              the worktrees of merged or closed tickets (settings: \`prune\` in .factory/config.json)
@@ -74,7 +88,6 @@ Tools: ${TOOLS.join(', ')} (default: all). Features: ${Object.entries(FEATURE_DE
 
 const APP_COMMENT = "The application's topology: its services, how the test stack builds and reaches them, when they are ready. Agents that change the application keep it in step (a new service is registered here). Models, gates, review, policy and commands are governance and live in config.json. See docs/configuration.md in the factory.";
 
-const engineVersion = () => JSON.parse(fs.readFileSync(path.join(INSTALL_ROOT, 'package.json'), 'utf8')).version;
 const engineSource = () => {
   const r = spawnSync('git', ['remote', 'get-url', 'origin'], { cwd: INSTALL_ROOT, encoding: 'utf8', timeout: 60_000 });
   return r.status === 0 && r.stdout.trim() ? r.stdout.trim() : null;
@@ -88,7 +101,7 @@ function parse(argv) {
     const a = argv[i];
     if (!a.startsWith('--')) positional.push(a);
     else if (a.slice(2) === 'set') (flags.set ??= []).push(argv[++i]);
-    else if (['tools', 'with', 'without', 'owners', 'answers', 'kind', 'only'].includes(a.slice(2))) flags[a.slice(2)] = argv[++i];
+    else if (['tools', 'with', 'without', 'owners', 'answers', 'kind', 'only', 'member', 'id'].includes(a.slice(2))) flags[a.slice(2)] = argv[++i];
     else flags[a.slice(2)] = true;
   }
   return { flags, positional };
@@ -124,11 +137,28 @@ const defaultOwners = (root) => {
   return [`@${String(host.repo).split('/')[0]}`];
 };
 
-async function doctor(root, { load = (kind) => loadAdapter(kind, INSTALL_ROOT) } = {}) {
+// doctor's rows for the checkout at `root`: { rows: [[what, ok, note]], warnings: [[what, note]], optional }. In a
+// workspace member the member's rows (memberDoctor) come first, in place of the plain repository's generated files and
+// git hooks rows. `workspace` (workspaceOf's) and `member` (memberDoctor's) are passed by doctor --workspace; otherwise the
+// workspace is read here, and one that cannot be read is a failed row (doctor never aborts on one).
+async function doctorReport(root, { load = (kind) => loadAdapter(kind, INSTALL_ROOT), workspace, member } = {}) {
   const pin = readPin(root);
-  // config.json with app.json (the application's topology) on top, as the engine reads them.
-  // Read without refusing a settings problem: each is a row below (doctor never aborts on one).
-  const config = fs.existsSync(path.join(root, OVERLAY_FILE)) ? repoOverlay(root, { check: false }) : null;
+  const head = [];
+  let ws = workspace;
+  if (ws === undefined) {
+    try {
+      ws = workspaceOf(root);
+      if (ws) head.push(['workspace', true, ws.member ? `the member ${ws.member} of ${ws.root}` : `the workspace ${ws.root}`]);
+    } catch (error) {
+      ws = null;
+      head.push(['workspace', false, error.message]);
+    }
+  }
+  const memberReport = member ?? (ws?.member ? memberDoctor(ws, ws.member, INSTALL_ROOT) : null);
+  const manifestOverlay = memberReport ? null : readJsonSafe(path.join(root, MANIFEST))?.overlay;
+  // config.json with app.json (the application's topology) on top, as the engine reads them (in a member, over the
+  // workspace's settings). Read without refusing a settings problem: each is a row below.
+  const config = ws?.member || fs.existsSync(path.join(root, OVERLAY_FILE)) ? repoOverlay(root, { check: false, workspace: ws }) : null;
   const used = products(root, { config: config ?? {} });
   // Products that authenticate through a signed-in CLI (GitHub's gh) say so; the REST ones are checked by productRows.
   const cliAuth = (() => {
@@ -137,13 +167,24 @@ async function doctor(root, { load = (kind) => loadAdapter(kind, INSTALL_ROOT) }
     return [...out.values()];
   })();
   const hooksPath = spawnSync('git', ['config', 'core.hooksPath'], { cwd: root, encoding: 'utf8', timeout: 60_000 }).stdout.trim();
+  // The checkout's generated files and git hooks: in a member the overlay's rows come first instead, and a member's
+  // overlay whose workspace cannot be read is a failure.
+  const checkoutRows = memberReport
+    ? []
+    : manifestOverlay
+      ? [['the overlay in step with the workspace', false, `the workspace cannot be read for the member ${manifestOverlay.member} of ${manifestOverlay.workspace} (${MANIFEST}): run factory render --workspace there`]]
+      : [
+          ['generated files in step', fs.existsSync(path.join(root, MANIFEST)) && check(root, INSTALL_ROOT).filter((p) => !p.notice).length === 0, 'run `factory check` for the list'],
+          ['git hooks', !pin.features.gitHooks || hooksPath === '.factory/githooks', hooksPath ? `core.hooksPath is ${hooksPath}` : 'run `git config core.hooksPath .factory/githooks`'],
+        ];
   const rows = [
+    ...head,
+    ...(memberReport?.rows ?? []),
     ['Node.js 20 or later', Number(process.versions.node.split('.')[0]) >= 20, process.versions.node],
     ['.factory/config.json', Boolean(config), config ? `${config.project?.services?.length ?? 0} service(s), languages: ${(config.project?.languages ?? []).join(', ') || 'none'}` : 'run `factory init`'],
     ['engine version matches the pin', !pin.version || pin.version === engineVersion(), `pinned ${pin.version ?? 'none'}, installed ${engineVersion()}`],
     ['commands have no generator placeholders left', !config || unfilledPlaceholders(config, loadPacks(INSTALL_ROOT)).length === 0, config ? unfilledPlaceholders(config, loadPacks(INSTALL_ROOT)).map((k) => `{${k}} in .factory/config.json`).join(', ') : ''],
-    ['generated files in step', fs.existsSync(path.join(root, MANIFEST)) && check(root, INSTALL_ROOT).filter((p) => !p.notice).length === 0, 'run `factory check` for the list'],
-    ['git hooks', !pin.features.gitHooks || hooksPath === '.factory/githooks', hooksPath ? `core.hooksPath is ${hooksPath}` : 'run `git config core.hooksPath .factory/githooks`'],
+    ...checkoutRows,
     ['an agent CLI (claude, copilot or codex)', ['claude', 'copilot', 'codex'].some((c) => have(c)), 'needed for every agent the pipeline starts'],
     ...cliAuth.map((c) => [c.name, c.check(), c.note]),
     (() => {
@@ -248,7 +289,7 @@ async function doctor(root, { load = (kind) => loadAdapter(kind, INSTALL_ROOT) }
   }
   // Warnings: a gate that exists but that the code host does not enforce, reported loudly, not a failure, because only
   // the repository's owner can change it; and a setting the host cannot honour that runs with a fallback.
-  const warnings = [...intercom.warnings, ...preOpenWarns, ...analysisWarnings];
+  const warnings = [...(memberReport?.warnings ?? []), ...intercom.warnings, ...preOpenWarns, ...analysisWarnings];
   // The application's own test jobs that the host does not require (council C10, Opus 5): a person merging by hand is not
   // stopped by them. Named, with why: a job that runs for every PR under a name of its own is required by `review-gate enforce`.
   try {
@@ -315,10 +356,69 @@ async function doctor(root, { load = (kind) => loadAdapter(kind, INSTALL_ROOT) }
   }
   // Optional tools: reported, never a failure.
   const optional = pin.features.demoVideo ? [['ffmpeg', have('ffmpeg', ['-version']), 'optional: animated previews in PR descriptions and faster frame extraction for the PR check (Playwright is the fallback)']] : [];
-  for (const [what, ok, note] of rows) console.log(`${ok ? 'ok     ' : 'MISSING'}  ${what}${note ? `  (${note})` : ''}`);
-  for (const [what, note] of warnings) console.log(`WARN     ${what}  (${note})`);
-  for (const [what, ok, note] of optional) console.log(`${ok ? 'ok     ' : 'absent '}  ${what}${note ? `  (${note})` : ''}`);
-  return rows.every(([, ok]) => ok) ? 0 : 1;
+  return { rows, warnings, optional };
+}
+
+// Prints doctor's reports, each row's name after `prefix` (a member's name in doctor --workspace); 1 when any row is
+// MISSING.
+function printReports(reports) {
+  for (const { prefix = '', rows, warnings = [], optional = [] } of reports) {
+    for (const [what, ok, note] of rows) console.log(`${ok ? 'ok     ' : 'MISSING'}  ${prefix}${what}${note ? `  (${note})` : ''}`);
+    for (const [what, note] of warnings) console.log(`WARN     ${prefix}${what}  (${note})`);
+    for (const [what, ok, note] of optional) console.log(`${ok ? 'ok     ' : 'absent '}  ${prefix}${what}${note ? `  (${note})` : ''}`);
+  }
+  return reports.every((r) => r.rows.every(([, ok]) => ok)) ? 0 : 1;
+}
+
+const doctor = async (root) => printReports([await doctorReport(root)]);
+
+// Whether `root` is a workspace's root (not a member); a pointer that cannot be read is doctor's row, not this.
+function atWorkspaceRoot(root) {
+  try {
+    return workspaceRootOf(root)?.member === null;
+  } catch {
+    return false;
+  }
+}
+
+// `factory doctor --workspace`, from the workspace or a member: the workspace's own rows (factory-workspace.json valid,
+// the developer's files ignored by its git, each vendored tree at its pinned commit), then each member's rows prefixed
+// with its name (memberDoctor's, then its own doctor rows), or only the member `only`'s. A pointer, a member's overlay
+// without its pointer or a factory-workspace.json that cannot be read is a failed row.
+async function workspaceDoctor(root, { only = null } = {}) {
+  const pointerRow = (note) => printReports([{ rows: [[`this checkout's workspace pointer (${POINTER_FILE})`, false, note]] }]);
+  let where;
+  try {
+    where = workspaceRootOf(root);
+  } catch (error) {
+    return pointerRow(error.message);
+  }
+  const orphan = where ? null : overlayWithoutPointer(root);
+  if (orphan) return pointerRow(orphan);
+  if (!where) return console.error(`${root} is neither a workspace nor a member it rendered: run factory doctor --workspace in the folder holding ${WORKSPACE_FILE} (tracked), or in one of its members after a render`), 64;
+  let ws;
+  try {
+    ws = readWorkspace(where.root);
+  } catch (error) {
+    return printReports([{ rows: [[`${WORKSPACE_FILE} valid`, false, error.message]] }]);
+  }
+  if (only && !ws.members.some((m) => m.name === only)) return console.error(`${path.join(ws.root, WORKSPACE_FILE)} lists no member "${only}"`), 1;
+  const own = [LOCAL_FILE, '.factory/state/'];
+  const ignore = spawnSync('git', ['check-ignore', ...own], { cwd: ws.root, encoding: 'utf8', timeout: 60_000 });
+  const ignored = ignore.status === 0 || ignore.status === 1 ? ignore.stdout.split('\n').filter(Boolean) : null;
+  const notIgnored = own.filter((p) => !ignored?.includes(p));
+  const rows = [
+    [`${WORKSPACE_FILE} valid`, true, `${ws.members.length} member(s): ${ws.members.map((m) => m.name).join(', ')}`],
+    [`${own.join(' and ')} ignored by the workspace's git`, notIgnored.length === 0, ignored ? (notIgnored.length ? `add ${notIgnored.join(' and ')} to ${ws.root}/.gitignore` : 'git check-ignore') : `git check-ignore failed: ${ignore.stderr.trim()}`],
+    ...vendorStates(ws).map((v) => [`vendor ${v.id} at the pinned commit`, !v.problem, v.problem ?? `vendor/${v.id}/vendored.json is at ${v.commit}`]),
+  ];
+  const reports = [{ rows }];
+  for (const { name } of ws.members.filter((m) => !only || m.name === only)) {
+    const member = memberDoctor(ws, name, INSTALL_ROOT);
+    const report = member.root ? await doctorReport(member.root, { workspace: { ...ws, member: name }, member }) : member;
+    reports.push({ ...report, prefix: `${name}: ` });
+  }
+  return printReports(reports);
 }
 
 // What init says it left to the user: configuration sources it could not find, the starter content it copied and the
@@ -330,6 +430,95 @@ function initNotes(config, copied, packs) {
   if (left.length) console.log(`Fill in .factory/config.json: ${left.map((k) => `{${k}}`).join(', ')} (several candidates and none named by CI; the language pack's commands.json says what each one is).`);
 }
 
+// The commands that act on workspace members, and every command that sets up a checkout's factory files.
+const MEMBER_COMMANDS = ['render', 'check', 'uninstall'];
+const SETUP_COMMANDS = [...MEMBER_COMMANDS, 'init', 'upgrade'];
+
+// What is wrong with --member on `command` (a name is needed, and it goes with --workspace), or null.
+function memberFlagError(command, flags) {
+  if ('member' in flags && (typeof flags.member !== 'string' || flags.member.startsWith('--'))) return '--member needs a member name: --workspace --member <name>';
+  if (flags.member && !flags.workspace) return `--member goes with --workspace: factory ${command} --workspace --member ${flags.member}`;
+  return null;
+}
+
+// The checkout at `root` holds a member's overlay (its manifest's `overlay`) without its pointer: what to run, or null.
+function overlayWithoutPointer(root) {
+  const overlay = readJsonSafe(path.join(root, MANIFEST))?.overlay;
+  return overlay ? `${root} holds the overlay of the workspace member ${overlay.member} of ${overlay.workspace} (${MANIFEST}) without its pointer (${POINTER_FILE}): run factory uninstall --workspace --member ${overlay.member}, or factory render --workspace, in ${overlay.workspace}` : null;
+}
+
+// Where a set-up command runs in workspace mode: { ws, names } for the members it acts on (with --workspace every
+// member or --member, inside a member that member), { error } when it must not run here (init and upgrade in a
+// member, the plain commands at the workspace root, a member's overlay whose pointer is gone), else { workspace }
+// (the workspace at its root, for upgrade; null in a plain repository).
+function routeOf(root, command, flags) {
+  const flagError = memberFlagError(command, flags);
+  if (flagError) return { error: flagError };
+  const ws = workspaceOf(root);
+  const forMembers = MEMBER_COMMANDS.includes(command);
+  if (forMembers && flags.workspace) {
+    if (!ws) return { error: `${root} is neither a workspace nor a member it rendered: run factory ${command} --workspace in the folder holding ${WORKSPACE_FILE} (tracked), or in one of its members after a render` };
+    return { ws, names: flags.member ? [flags.member] : ws.members.map((m) => m.name) };
+  }
+  if (ws?.member) return forMembers ? { ws, names: [ws.member] } : { error: `this checkout is the workspace member ${ws.member} of ${ws.root}: change members/${ws.member}/ there and run factory render --workspace` };
+  if (ws && command === 'init') return { error: `this is the workspace ${ws.root}: set its members up in ${WORKSPACE_FILE} and members/<name>/, then run factory render --workspace` };
+  if (ws && forMembers) return { error: `this is the workspace ${ws.root}: run factory ${command} --workspace` };
+  // A plain command here would render or remove without the overlay's rules (a tracked path is never touched).
+  const orphan = overlayWithoutPointer(root);
+  if (orphan) return { error: orphan };
+  return { workspace: ws };
+}
+
+// `factory render|check|uninstall` for workspace members: one block of output per member.
+function workspaceCommand(command, { ws, names }, flags) {
+  if (command === 'render') {
+    for (const r of renderWorkspace(ws.root, INSTALL_ROOT, { member: names.length === 1 ? names[0] : null, version: engineVersion() })) {
+      console.log(`${r.member}: rendered ${r.total} output(s): ${r.written.length} written${r.removed.length ? `, ${r.removed.length} removed` : ''}.`);
+      for (const p of [...r.written, ...r.removed.map((x) => `${x} (removed)`)]) console.log(`  ${p}`);
+      for (const k of r.kept) console.log(`  kept: ${k.path} (${k.why})`);
+      for (const k of r.skipped) console.log(`  skipped: ${k.path} (${k.why})`);
+      for (const n of r.notices) console.log(`  notice: ${n}`);
+    }
+    return 0;
+  }
+  if (command === 'check') {
+    let failed = false;
+    for (const name of names) {
+      const all = checkMember(ws, name, INSTALL_ROOT);
+      const problems = all.filter((x) => !x.notice);
+      console.log(problems.length ? `${name}:` : `${name}: the overlay is in step with the workspace.`);
+      for (const p of all.filter((x) => x.notice)) console.log(`  notice: ${p.path}: ${p.problem}`);
+      for (const p of problems) console.log(`  ${p.path}: ${p.problem}`);
+      failed ||= problems.length > 0;
+    }
+    if (failed) console.log(`\nRun \`factory render --workspace\` in ${ws.root} to write the overlay again; change it there (${WORKSPACE_FILE}, members/<name>/), never in a member by hand.`);
+    return failed ? 1 : 0;
+  }
+  const dryRun = Boolean(flags['dry-run']);
+  for (const name of names) {
+    const r = uninstallMember(ws, name, INSTALL_ROOT, { all: Boolean(flags.all), dryRun });
+    if (!r) {
+      console.log(`${name}: no overlay here (no ${MANIFEST} from the workspace render): nothing removed.`);
+      continue;
+    }
+    console.log(`${name}: ${dryRun ? 'would remove' : 'removed'} ${r.removed.length} output(s)${dryRun && flags.all ? ', .factory/state/ and the run records the workspace holds a copy of' : ''}.`);
+    for (const p of r.removed) console.log(`  ${p}`);
+    for (const k of r.kept) console.log(`  kept: ${k.path} (${k.why})`);
+    for (const p of r.records) console.log(`  ${p} (a run record: its copy is in ${RECORDS_DIR}/${name}/)`);
+    if (!dryRun) printLeft(r);
+  }
+  return 0;
+}
+
+// What `factory uninstall` left of a member's .factory/: gone, or the files still in it and whether git still ignores
+// them.
+function printLeft({ left, excluded }) {
+  if (!left.length) return console.log(`  ${FACTORY_DIR}/ removed.`);
+  console.log(`  ${FACTORY_DIR}/ kept, ${excluded ? 'still excluded from git' : 'not excluded from git'}, with ${left.length} file(s) left in it:`);
+  for (const p of left) console.log(`    ${p}`);
+  if (excluded) console.log(`  \`factory uninstall --workspace --all\` in the workspace copies the run records to it and removes them.`);
+}
+
 async function main() {
   const [command, ...rest] = process.argv.slice(2);
   const { flags, positional } = parse(rest);
@@ -337,6 +526,10 @@ async function main() {
   if (command === 'version') return console.log(flags.path ? INSTALL_ROOT : `ai-app-factory ${engineVersion()} (${INSTALL_ROOT})`), 0;
   const root = repoRoot();
   const packs = loadPacks(INSTALL_ROOT);
+  const route = SETUP_COMMANDS.includes(command) ? routeOf(root, command, flags) : {};
+  if (route.error) return console.error(route.error), 64;
+  if (route.names) return workspaceCommand(command, route, flags);
+  const workspace = route.workspace ?? null;
   switch (command) {
     case 'detect': {
       const found = detect(root, packs);
@@ -497,9 +690,11 @@ async function main() {
     case 'upgrade': {
       const version = positional[0];
       if (!version) return console.error('Usage: factory upgrade <version> [--install]'), 64;
-      const pin = readPin(root);
+      // In a workspace the pin is factory-workspace.json's `factory`, which every member's render uses.
+      const pinFile = workspace ? WORKSPACE_FILE : PIN;
+      const pin = workspace ? workspace.doc.factory ?? {} : readPin(root);
       if (flags.install) {
-        if (!pin.source) return console.error(`${PIN} has no "source" (the factory's git URL), so the version cannot be fetched. Set it, or install the engine yourself and set FACTORY_HOME.`), 1;
+        if (!pin.source) return console.error(`${workspace ? `${WORKSPACE_FILE}'s factory` : PIN} has no "source" (the factory's git URL), so the version cannot be fetched. Set it, or install the engine yourself and set FACTORY_HOME.`), 1;
         const dest = path.join(os.homedir(), '.ai-app-factory', 'versions', version);
         if (!fs.existsSync(dest)) {
           fs.mkdirSync(path.dirname(dest), { recursive: true });
@@ -516,16 +711,21 @@ async function main() {
         if (setup !== 0) return console.error(`the install of ${version} in ${dest} is incomplete (see above)`), 1;
         console.log(`Engine ${version} is in ${dest}.`);
       }
-      fs.writeFileSync(path.join(root, PIN), `${JSON.stringify({ ...JSON.parse(fs.readFileSync(path.join(root, PIN), 'utf8')), version }, null, 2)}\n`);
-      console.log(`Pinned ${version}. Run \`factory render\` with that engine and commit the result.`);
+      const doc = JSON.parse(fs.readFileSync(path.join(root, pinFile), 'utf8'));
+      fs.writeFileSync(path.join(root, pinFile), `${JSON.stringify(workspace ? { ...doc, factory: { ...doc.factory, version } } : { ...doc, version }, null, 2)}\n`);
+      console.log(workspace ? `Pinned ${version} in ${WORKSPACE_FILE}. Run \`factory render --workspace\` with that engine and commit ${WORKSPACE_FILE}.` : `Pinned ${version}. Run \`factory render\` with that engine and commit the result.`);
       return 0;
     }
     case 'install-setup':
       // Completes the install of the engine that runs this command (`upgrade --install` runs the fetched
       // version's scripts/factory/install-setup.mjs directly, before its packages exist).
       return installSetup(INSTALL_ROOT, root);
-    case 'doctor':
-      return await doctor(root);
+    case 'doctor': {
+      const flagError = memberFlagError(command, flags);
+      if (flagError) return console.error(flagError), 64;
+      // At the workspace root plain doctor is doctor --workspace: the root holds no factory files of its own to check.
+      return flags.workspace || atWorkspaceRoot(root) ? await workspaceDoctor(root, { only: flags.member ?? null }) : await doctor(root);
+    }
     case 'prune': {
       const { pruneContext, planPrune, applyPrune, formatPlan, diskRoom } = await import('./lib/prune.mjs');
       const g = await pruneContext(root);
@@ -565,6 +765,20 @@ async function main() {
       const stale = promptChecks(root);
       for (const p of stale) console.log(`warning: ${p.path}: ${p.problem}`);
       if (stale.length) console.log(`Update those addenda and lessons (write-agent-addenda skill): agents follow them, and the guard denies ${'.factory/config.json'} to them.`);
+      return 0;
+    }
+    case 'workspace': {
+      const usage = 'Usage: factory workspace vendor [--id <id>]';
+      if (positional[0] !== 'vendor' || ('id' in flags && (typeof flags.id !== 'string' || flags.id.startsWith('--')))) return console.error(usage), 64;
+      const ws = workspaceOf(root);
+      if (!ws) return console.error(`${root} is neither a workspace nor a member it rendered: run factory workspace vendor in the folder holding ${WORKSPACE_FILE} (tracked)`), 64;
+      const done = vendor(ws, { id: flags.id ?? null });
+      if (!done.length) return console.log(`${WORKSPACE_FILE} lists no vendor entry.`), 0;
+      for (const v of done) {
+        console.log(`${v.id}: ${v.files.length} file(s) of ${v.commit}${v.patches.length ? `, patched with ${v.patches.join(', ')}` : ''}.`);
+        for (const p of v.files) console.log(`  ${p}`);
+      }
+      console.log(`Commit vendor/ in ${ws.root}, then run factory render --workspace.`);
       return 0;
     }
     case 'python': {

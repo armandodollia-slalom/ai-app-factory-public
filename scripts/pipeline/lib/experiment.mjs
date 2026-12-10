@@ -11,6 +11,7 @@ import path from 'node:path';
 import { DECISIONS_FILE, OUTCOMES_FILE, SUBTASK_RUNS_FILE, VERIFY_STAGE, labelDecisions } from '../../implement/lib/decisions.mjs';
 import { INSTALL_ROOT } from './config.mjs';
 import { addWorktree, git } from './git.mjs';
+import { copyOverlay } from './overlay.mjs';
 import { repoEnv } from './isolation.mjs';
 import { epicTickets, loadTicket } from './tickets.mjs';
 import { USAGE_FILE, summarizeUsage } from './usage.mjs';
@@ -66,6 +67,8 @@ export function prepareArm(config, arm, { baseSha, ticketDirs }) {
     const r = addWorktree(config.root, ['-q', '-b', arm.branch, arm.worktree, baseSha], { allowFail: true });
     if (r.status !== 0) throw new Error(`git worktree add ${arm.worktree} failed: ${r.stderr}`);
   }
+  // A workspace member's overlay (settings, agents, pointer, records).
+  copyOverlay(config.root, arm.worktree, { log: (line) => log(`experiment arm ${arm.name}: ${line}`) });
   for (const dir of ticketDirs) {
     const dst = path.join(arm.worktree, path.relative(config.root, dir));
     if (fs.existsSync(dir) && !fs.existsSync(dst)) fs.cpSync(dir, dst, { recursive: true });

@@ -12,6 +12,7 @@ import { EXIT, TestStackError, log, sleep, usage } from './common.mjs';
 import { formatEnv, parseEnv } from './context.mjs';
 import { capture } from './runner.mjs';
 import { setting } from '../../pipeline/lib/settings.mjs';
+import { copyOverlay } from '../../pipeline/lib/overlay.mjs';
 import { composeOrThrow, wait, publicCheck } from './readiness.mjs';
 
 const read = file => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8').trim() : null);
@@ -290,6 +291,13 @@ export async function baselineVerdict(ctx, { base = process.env.PIPELINE_BASE_RE
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'teststack-baseline-'));
   try {
     if (g(['worktree', 'add', '--detach', dir, sha]).status !== 0) return `No baseline build: could not check out ${sha.slice(0, 7)}.`;
+    // A workspace member's overlay, as in the checkout whose build failed: the base builds with the same files around
+    // it. Any failure to copy the overlay gives no verdict, never a lost build error.
+    try {
+      copyOverlay(ctx.root, dir, { log });
+    } catch (error) {
+      return `No baseline build: the overlay could not be copied into the checkout of ${sha.slice(0, 7)} (${error.message.split('\n')[0]}).`;
+    }
     const baseCtx = { ...ctx, root: dir, buildArtifacts: path.join(dir, '.teststack-artifacts') };
     try {
       await run(baseCtx, ctx.stack.build.all, { out: path.join(dir, '.teststack-out'), baseline: true }, 'baseline stack.build.all');

@@ -83,6 +83,20 @@ function guardToolCall(config, toolCall) {
   return reason;
 }
 
+// The settings, or null when they did not load and a pipeline agent's tool call was denied for it: the guard cannot
+// check a call without them, so it fails closed (only PIPELINE_DISABLE lifts the guard). Anywhere else the error is
+// thrown, so a hook prints it to stderr and the call proceeds.
+function settingsOrDeny(command, event) {
+  try {
+    return loadConfig();
+  } catch (error) {
+    const guarding = command === 'hook' && event === 'pre-tool' && process.env.PIPELINE_CHILD === '1' && process.env.PIPELINE_DISABLE !== '1';
+    if (!guarding) throw error;
+    process.stdout.write(JSON.stringify(denyOutput(`Factory guard: the settings did not load (${error.message}), so no tool call can be checked. Report it in your result.`)));
+    return null;
+  }
+}
+
 async function main() {
   const [command, ...rest] = process.argv.slice(2);
   const { positional, flags } = parseArgs(rest, new Set(['since', 'epic', 'modes', 'repeat', 'base', 'parallel', 'org']));
@@ -90,7 +104,8 @@ async function main() {
     console.log(USAGE);
     return 0;
   }
-  const config = loadConfig();
+  const config = settingsOrDeny(command, positional[0]);
+  if (!config) return 0;
   const stages = loadStages();
 
   switch (command) {

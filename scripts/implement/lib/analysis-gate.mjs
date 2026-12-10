@@ -48,8 +48,10 @@ export function jobSecretNames(root, rev = 'HEAD') {
   }
 }
 
-// Runs every analysis job exactly as CI does, on a detached checkout of HEAD (no uncommitted file, no hook) against
-// `base`. Returns [{ check, job, ok, output, findings }] (findings: the script's --json verdicts, no values).
+// Runs every analysis job exactly as CI does, on a detached checkout of HEAD (no uncommitted file, no hook, and no
+// workspace overlay: the job script's own merge-base checkout has none either) against `base`. Returns
+// [{ check, job, ok, output, findings }] (findings: the script's --json verdicts, no values).
+// overlay: none (CI's analysis jobs run on CI's tree, which has no overlay)
 export function runAnalysisJobs(root, base, { run = defaultRun, cacheDir = machineCache(), only = null, config = null, log = () => {} } = {}) {
   const jobs = committedJobs(root).filter((j) => !only || only.includes(j.id));
   if (!jobs.length) return [];

@@ -307,6 +307,10 @@ Behaviour that falls short of the design, stated once; each is described where i
 - **Hooks twice.** With a rendered `.claude/settings.json` and the hooks on the command line, a Claude agent may run
   the guard and lsp hooks twice. The template's `enabledMcpjsonServers` has no effect on a pipeline agent, which runs
   with `--strict-mcp-config`.
+- **Workspace members** ([workspace.md](../workspace.md#known-limits)). A member with git hooks of its own gets none of
+  the factory's, so the pre-push check of its interactive sessions does not run. A ticket's trace bundle carries the
+  records of one member, the one whose checkout moved the card. A member's retro commits its lessons on a branch of the
+  workspace on that machine only, for a person to merge. Proven rules are not supported in a member yet.
 - **Bitbucket Cloud** cannot bind a merge to a commit; the harness re-reads the head just before merging
   ([providers](../providers/README.md#capabilities-not-assumptions)).
 
@@ -327,5 +331,6 @@ Behaviour that falls short of the design, stated once; each is described where i
 | [agents.md](agents.md), [costs.md](costs.md), [disk.md](disk.md), [ci-parity.md](ci-parity.md) | C: the agents, token costs, disk use, CI parity |
 | [retro.md](retro.md), [experiments.md](experiments.md) | C, D: lessons and factory proposals; comparing delivery modes |
 | [configuration.md](../configuration.md), [providers](../providers/README.md), [hosts-and-trackers.md](../hosts-and-trackers.md) | B, C: every setting; hosts, trackers and CI systems |
+| [workspace.md](../workspace.md) | B, C: several repositories set up from one workspace, with nothing committed in them |
 | [code-intelligence.md](../code-intelligence.md), [test-stack.md](../test-stack.md), [architecture-policy.md](../architecture-policy.md), [observability.md](../observability.md) | B: the components the skills set up |
 | [contributing.md](../contributing.md), [internals.md](../internals.md) | D: working on the factory |

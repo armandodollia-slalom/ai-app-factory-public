@@ -86,7 +86,8 @@
       "manifest": "artifacts/e2e-videos/manifest.json"
     },
     "testExtensions": [],
-    "slotWaitSec": 21600
+    "slotWaitSec": 21600,
+    "scenarioLoad": "tests"
   },
   "testPlan": {
     "maxCouncilRounds": 5,

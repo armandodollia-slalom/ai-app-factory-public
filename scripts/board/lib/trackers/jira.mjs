@@ -431,7 +431,8 @@ export function jiraTracker(config, { send, sleep = sleepSync } = {}) {
   function attachments(id) {
     const key = find(id) ?? id;
     const issue = call('GET', `/issue/${enc(key)}?fields=attachment`);
-    return (issue?.fields?.attachment ?? []).map((a) => ({ id: a.id, name: a.filename, url: a.content, size: a.size, mimeType: a.mimeType ?? null }));
+    // `author`: who uploaded it, in identity()'s order (Data Center has no accountId).
+    return (issue?.fields?.attachment ?? []).map((a) => ({ id: a.id, name: a.filename, url: a.content, size: a.size, mimeType: a.mimeType ?? null, author: a.author?.accountId ?? a.author?.key ?? a.author?.name ?? null }));
   }
 
   function download(attachment, dest = null) {

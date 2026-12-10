@@ -330,7 +330,7 @@ test("lintFiles runs the commit hook's linters on the agent's files and skips li
   fs.rmSync(root, { recursive: true, force: true });
 });
 
-test('automationUpToDate: an unchanged implementation is not automated again, unless the run stopped on a plan that is now verified', () => {
+test('automationUpToDate: an unchanged implementation is not automated again, unless the run stopped on a plan that is now verified or its verification was withdrawn', () => {
   const a = (status) => ({ status, workingHash: 'h1' });
   assert.equal(automationUpToDate(a('running'), 'h2'), true);
   assert.equal(automationUpToDate(a('escalated'), 'h1'), true);
@@ -338,6 +338,8 @@ test('automationUpToDate: an unchanged implementation is not automated again, un
   assert.equal(automationUpToDate(a('interrupted'), 'h1'), false);
   assert.equal(automationUpToDate(a('blocked-on-plan'), 'h1', 'escalated'), true, 'still blocked: nothing to do');
   assert.equal(automationUpToDate(a('blocked-on-plan'), 'h1', 'verified'), false, 'the plan was fixed: automate');
+  assert.equal(automationUpToDate({ ...a('verified'), verifiedHash: 'h1' }, 'h1'), true);
+  assert.equal(automationUpToDate({ ...a('verified'), verifiedHash: null }, 'h1'), false, 'a later stage added required cases: automate again');
 });
 
 test('fixFiles auto-fixes the agent files by extension, ignores exit codes and skips fixers that are not installed', () => {

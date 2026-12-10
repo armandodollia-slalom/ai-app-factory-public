@@ -265,6 +265,8 @@ To write a new scenario:
 
 Scenario specs live in `e2e/teststack/`. A spec loads its scenario in `beforeAll` with `loadScenario()` from `e2e/teststack/scenario.ts` and builds its URLs with `port()`, `url()` and `BASE_URL` from `e2e/teststack/ports.ts`, which ask `factory stack info` for the slot in `TESTSTACK_SLOT`. `playwright.teststack.config.ts` runs them in the `scenarios` project, after the other projects.
 
+A test suite that cannot call `loadScenario()` (another language, or a framework that owns its own setup) sets `featureVerification.scenarioLoad: "harness"`. The harness then runs `factory teststack load <scenariosDir>/<scenario>` on the run's slot before each stack run of feature verification and before each ticket's demo recording, and the precheck no longer asks the story's tests to load it. A failed load stops that run with the load's output. An agent that runs stack tests itself is told to run the same load first ([feature verification](ai-pipeline/feature-verification.md#workflow-2-implementation-to-automated-tests), [demo videos](ai-pipeline/pr-demo-video.md#how-it-works)).
+
 ## Slots (parallel stacks)
 
 Several isolated copies of the stack can run on one machine, for example one per agent worktree. Each copy is a **slot**:

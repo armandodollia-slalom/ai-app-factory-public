@@ -22,6 +22,7 @@ import { INSTALL_ROOT, loadConfig } from '../../pipeline/lib/config.mjs';
 import { logDecision } from '../../pipeline/lib/decisions.mjs';
 import { openPullRequest, prPublisher, publisherHost } from '../../pipeline/lib/bot.mjs';
 import { addWorktree, git, revExists } from '../../pipeline/lib/git.mjs';
+import { copyOverlay } from '../../pipeline/lib/overlay.mjs';
 import { prsDisabled, runTags } from '../../pipeline/lib/run-tags.mjs';
 import { loadState, metricsFile } from '../../pipeline/lib/state.mjs';
 import { readOutage } from '../../pipeline/lib/outage.mjs';
@@ -123,6 +124,9 @@ export function prepareUnitWorktree(config, { branch, worktree, base: base0, mer
       throw new Error(`merging ${other} into ${branch} conflicts`);
     }
   }
+  // A workspace member's overlay (settings, agents, pointer, records), new or refreshed in a reused worktree. After the
+  // merges, so a path they brought in tracked stays the team's.
+  copyOverlay(config.root, worktree, { log: (line) => defaultLog(`${branch}: ${line}`) });
   // The unit's stages read this run's settings (the caller's implement and agent config), from the worktree.
   const wtConfig = { ...loadConfig('implement', worktree), implement: { ...config.implement }, agent: config.agent };
   for (const t of tickets) {

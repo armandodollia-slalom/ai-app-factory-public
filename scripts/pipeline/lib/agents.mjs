@@ -16,6 +16,7 @@ import { claudeRunHealth, claudeTranscriptPath, degraded, describeHealth } from 
 import { defaultSettings, setting } from './settings.mjs';
 import { agentEnv, entryFor } from './pool.mjs';
 import { CLI_LOGIN_ENV, isolatedEnv } from './isolation.mjs';
+import { READ_ALLOW_ENV, WORKSPACE_ENV } from './workspace.mjs';
 import { cleanCodeSection } from './clean-code.mjs';
 
 // An agent's prompt has three sources, and its version is the hash of all three:
@@ -108,8 +109,22 @@ export const SKILL_DIRS = { claude: '.claude/skills', copilot: '.github/skills',
 // Children get `factory` on PATH (the install's bin/), so the commands their prompts name run as written.
 const FACTORY_BIN = path.join(INSTALL_ROOT, 'bin');
 const withFactoryBin = (p = '') => (p.split(path.delimiter).includes(FACTORY_BIN) ? p : [FACTORY_BIN, p].filter(Boolean).join(path.delimiter));
-// An agent's environment: the isolated one (no credential of the harness) plus the login of its own CLI, the factory's bin and `extra`.
-export const agentChildEnv = (config, cli, extra = {}) => ({ ...isolatedEnv(config, process.env, { keep: CLI_LOGIN_ENV[cli] ?? [] }), PATH: withFactoryBin(process.env.PATH), FACTORY_HOME: INSTALL_ROOT, PIPELINE_CHILD: '1', ...extra });
+// The agent CLIs that read files with Read, Glob and Grep tools, the only tools the read allow-list opens
+// (story-guard.mjs installGuard). An agent of another CLI reads through its shell, which the allow-list never opens.
+export const READ_TOOL_CLIS = new Set(['claude']);
+// What the harness tells every agent of a workspace: the workspace it works in (the settings loader trusts the workspace's
+// files only where it names them, workspace.mjs) and, to an agent whose CLI (`toolsCli`) has the read tools, the folders
+// it may read outside its checkout (the story stage's bases). Set here, so no agent call site can miss them, and last,
+// so neither a pool entry's variables nor a caller's `extra` can set them.
+const workspaceEnv = (config, toolsCli) => ({
+  [WORKSPACE_ENV]: config.workspace?.root,
+  [READ_ALLOW_ENV]: config.workspaceBases && READ_TOOL_CLIS.has(toolsCli) ? Object.values(config.workspaceBases).join(path.delimiter) : undefined,
+});
+const definedOnly = (env) => Object.fromEntries(Object.entries(env).filter(([, v]) => v !== undefined));
+// An agent's environment: the isolated one (no credential of the harness) plus the login of its own CLI (`cli`, the one
+// it runs), the factory's bin, `extra` and the workspace's variables. `toolsCli`: the CLI of the agent's pool entry, whose
+// tools it has (a fake or custom command standing in for it runs as `custom`).
+export const agentChildEnv = (config, cli, extra = {}, toolsCli = cli) => definedOnly({ ...isolatedEnv(config, process.env, { keep: CLI_LOGIN_ENV[cli] ?? [] }), PATH: withFactoryBin(process.env.PATH), FACTORY_HOME: INSTALL_ROOT, PIPELINE_CHILD: '1', ...extra, ...workspaceEnv(config, toolsCli) });
 
 // Git commands no headless agent may run: they move branches, rewrite history or touch other worktrees.
 const IMPLEMENT_DENY = ['git push', 'git reset', 'git stash', 'git checkout', 'git switch', 'git rebase', 'git worktree'];
@@ -495,7 +510,7 @@ export function runAgent(config, { name, task, mode = 'read', entry = null, noSu
   const prepared = prepare(config, { name, task, mode, entry, noSubagents, cwd, promptFile: process.platform === 'win32' && !config.agent.cmd ? null : false, effort, intercom, cleanCode });
   const useShell = process.platform === 'win32' && !config.agent.cmd && prepared.invocation.cli !== 'custom';
   const { invocation, usageFile, entryEnv } = prepared;
-  const env = agentChildEnv(config, invocation.cli, { ...entryEnv, ...(invocation.env ?? {}), PIPELINE_AGENT_NAME: name, PIPELINE_AGENT_WORK: work ?? name, PIPELINE_AGENT_MODE: mode, PIPELINE_USAGE_FILE: usageFile, ...extraEnv, ...intercomEnv(intercom) });
+  const env = agentChildEnv(config, invocation.cli, { ...entryEnv, ...(invocation.env ?? {}), PIPELINE_AGENT_NAME: name, PIPELINE_AGENT_WORK: work ?? name, PIPELINE_AGENT_MODE: mode, PIPELINE_USAGE_FILE: usageFile, ...extraEnv, ...intercomEnv(intercom) }, prepared.entry.cli);
   refuseRealAgentInTests(invocation, env, name);
   const guard = protectedSnapshot(config, cwd, work ?? name);
   const started = Date.now();
@@ -519,7 +534,7 @@ export function runAgentAsync(config, { name, task, mode = 'read', entry = null,
   let env;
   try {
     prepared = prepare(config, { name, task, mode, entry, noSubagents, cwd, promptFile, effort, intercom, cleanCode });
-    env = agentChildEnv(config, prepared.invocation.cli, { ...prepared.entryEnv, ...(prepared.invocation.env ?? {}), PIPELINE_AGENT_NAME: name, PIPELINE_AGENT_WORK: work ?? name, PIPELINE_AGENT_MODE: mode, PIPELINE_USAGE_FILE: prepared.usageFile, ...extraEnv, ...intercomEnv(intercom) });
+    env = agentChildEnv(config, prepared.invocation.cli, { ...prepared.entryEnv, ...(prepared.invocation.env ?? {}), PIPELINE_AGENT_NAME: name, PIPELINE_AGENT_WORK: work ?? name, PIPELINE_AGENT_MODE: mode, PIPELINE_USAGE_FILE: prepared.usageFile, ...extraEnv, ...intercomEnv(intercom) }, prepared.entry.cli);
     refuseRealAgentInTests(prepared.invocation, env, name);
   } catch (error) {
     return Promise.reject(error);

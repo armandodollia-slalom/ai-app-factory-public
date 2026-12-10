@@ -10,7 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { afterOpen, carryHeldPr, confirmRecordedHold, deliverFinished, describePlan, headMovedSince, takeRemoteHead, loadRun, openPending, plan, publishRatingOrHold, saveRun, startResolvedReruns } from '../lib/implement.mjs';
+import { afterOpen, carryHeldPr, confirmRecordedHold, deliverFinished, demoVideoArgs, describePlan, headMovedSince, takeRemoteHead, loadRun, openPending, plan, publishRatingOrHold, saveRun, startResolvedReruns } from '../lib/implement.mjs';
 import { prIsOpen } from '../lib/reopen.mjs';
 import { reviewGateAssess, reviewGatePublish } from '../lib/post-publish.mjs';
 import { agentRunsAfterReady, confirmPrState, headActivities, holdMode, holdPr, preOpenProblems, preOpenWarnings, releasePr } from '../lib/pre-open.mjs';
@@ -759,6 +759,18 @@ test('a resume records and narrates the demo again only when this commit has no 
   assert.equal(await deliver({ head, exit: 0, block: 'the reproduction could not be shown' }, stored), true, 'a step that blocked runs again');
   assert.equal(await deliver({ head: 'f'.repeat(40), exit: 0 }, stored), true, 'another commit');
   assert.equal(await deliver({ head, exit: 0 }, { notes: [] }), true, 'nothing stored');
+});
+
+// Task 16 review I2: an epic group's branch names the epic, not its tickets: the delivery passes its keys to the demo step,
+// so a harness-loaded scenario is each ticket's own.
+test('the demo video step gets the delivery\'s tickets', async (t) => {
+  const r = tmpRepo();
+  t.after(() => fs.rmSync(r.dir, { recursive: true, force: true }));
+  const seen = [];
+  await deliverFinished(r.config, r.config, { id: 'EPIC-9-g1', keys: ['CART-3', 'CART-4'], label: 'g1', branch: 'feat/epic-9--g1', worktree: r.dir, base: 'main', title: 'EPIC-9: g1', body: 'Implements CART-3 and CART-4.\n', isBug: false, resumed: false, save: () => {}, io: baseIo([], { demoVideo: async (o) => (seen.push(o.keys), { exit: 0 }), media: () => ({ notes: [] }) }), open: async () => ({ url: 'https://github.com/acme/shop/pull/9', pushed: true }) });
+  assert.deepEqual(seen, [['CART-3', 'CART-4']]);
+  assert.deepEqual(demoVideoArgs({ base: 'main', branch: 'feat/epic-9--g1', head: 'abc', keys: ['CART-3', 'CART-4'], resultFile: 'r.json' }), ['local', '--base', 'main', '--key', 'feat/epic-9--g1', '--head-sha', 'abc', '--result', 'r.json', '--tickets', 'CART-3,CART-4']);
+  assert.deepEqual(demoVideoArgs({ base: 'main', branch: 'feat/x', head: 'abc', keys: [], resultFile: 'r.json' }), ['local', '--base', 'main', '--key', 'feat/x', '--head-sha', 'abc', '--result', 'r.json']);
 });
 
 test('a ticket delivered earlier whose local branch was removed after delivery is still done (its remote branch counts)', (t) => {

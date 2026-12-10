@@ -60,7 +60,7 @@ Pipeline events move a card only along these transitions; any other event is ign
 
 Testing goes back to In Progress only on a product bug. A claim of a card in Testing by the machine that holds it (a resumed run) leaves it in Testing.
 
-**Claims.** A claim fails when the card is in In Progress or Testing and its latest event came from another user or machine (`<gh login>@<host>`). `implement run` then skips that story (and any story stacked on it) and says who holds it; `--takeover` takes it over (`--force` is for running a story in Pending Review or Done again). While another machine holds a card, events from this machine are ignored (`not-owner`), so a stale run cannot move a card someone else took over.
+**Claims.** A claim fails when the card is in In Progress or Testing and its latest event came from another user or machine (`<account id>@<host>`: the tracker account's id, which is the gh login on GitHub and the accountId on Jira Cloud, never the e-mail its credentials name, since that one is redacted as a secret). A marker an older release wrote as `<login>@<host>` still counts as this machine's. `implement run` then skips that story (and any story stacked on it) and says who holds it; `--takeover` takes it over (`--force` is for running a story in Pending Review or Done again). While another machine holds a card, events from this machine are ignored (`not-owner`), so a stale run cannot move a card someone else took over.
 
 **Sequence numbers.** Every event carries a per-ticket number that only grows. The last applied number is stored in two places:
 
@@ -102,6 +102,8 @@ When a story reaches Pending Review, the issue gets a comment with the PR link a
 
 - **API stories** (`[BE - ...]` in the title): the requests and responses of the story's verified Playwright tests, when the repository has set a command for it in `board.evidence.playwright` (unset by default, in which case the comment points to the PR). The command is an argument list in which `{files}` becomes the test files that carry the story's case ids (`TC-<KEY>-`), `{casePrefix}` that prefix and `{output}` a results folder; it must run those tests against the test stack with tracing on and write Playwright's JSON report to the path in `PLAYWRIGHT_JSON_OUTPUT_NAME`. The stage reads the API calls (the `request` fixture; browser traffic is left out) from each trace and posts them grouped by test. Secrets (`token`, `password`, `secret`, `authorization`, `cookie` keys) are redacted, bodies and the comment are capped (`board.evidence`), and the full log stays in `.factory/state/evidence/<KEY>/api-evidence.md`. The test stack must be up (`factory teststack up`, see [test stack](../test-stack.md)), as it is for feature verification.
 - **UI stories** (`[FE - ...]`): the feature video, taken from the "Demo video" section of the PR description, which the [demo video](pr-demo-video.md) step wrote before the PR opened.
+
+With `metrics.ticketBundles.enabled`, the move to Pending Review from another lane also attaches the ticket's trace bundle, its run records redacted and gzipped, on a tracker that takes attachments, and an epic that reaches Pending Review with that move gets one of its own ([trace bundles](../observability.md#trace-bundles)). A failed upload is logged and the move stands.
 
 ## Epic evidence
 
