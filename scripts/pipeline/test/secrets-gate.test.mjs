@@ -58,7 +58,7 @@ function setup() {
   const git = gitIn(root);
   const tool = path.join(root, '..', `scan-${path.basename(root)}.mjs`);
   fs.writeFileSync(tool, SCANNER);
-  const leaks = { licence: 'MIT', run: [process.execPath, tool, 'git', '{out}', '{range}'], worktreeRun: [process.execPath, tool, 'dir', '{out}', '{files}'], output: '{out}', parse: 'sarif', scope: 'repo', baseline: 'native', lens: 'security', block: { rules: ['*'] }, okExit: [0] };
+  const leaks = { licence: 'MIT', run: [process.execPath, tool, 'git', '{out}', '{range}'], worktreeRun: [process.execPath, tool, 'dir', '{out}', '{files}'], output: '{out}', parse: 'sarif', scope: 'repo', baseline: 'native', lens: 'security', block: { rules: ['*'] } };
   const analysis = { tools: { leaks }, stages: { pair: ['leaks'], story: ['leaks'], prCheck: ['leaks'] } };
   git('init', '-q', '-b', 'main');
   write(root, '.gitignore', '.factory/state/\n');

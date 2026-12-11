@@ -26,6 +26,42 @@ What the fix loop could not clear becomes a harness finding:
 
 A tool is never a council member. Members get the report as evidence (tools run, what was fixed before them, what is open, suppressions, coverage) and are told not to raise the open findings again.
 
+### A run that did not complete
+
+A tool run that did not complete is a failed run, never a clean one. One rule decides it, locally and in CI
+(`scripts/pipeline/lib/analysis/outcome.mjs`, which `factory render` copies next to the CI script). A run did not
+complete when:
+
+- a signal stopped the tool, whatever it printed before.
+- a command line (a `run` string, outside Windows) exits 129 to 159. Its shell uses those exits for a command a signal
+  stopped, and the message says it may also be the tool's own failure code. A pack command whose exit is a count (a
+  scanner's number of flaws) maps the count to 1 first.
+- it exits non-zero and nothing it printed could be read as a finding, unless the exit is in the tool's `cleanExit`
+  (default `[0]`). The message names `cleanExit`.
+- the tool has `failOnDroppedErrors: true`, exits non-zero, and its `ruleFilter` left out an error-level diagnostic.
+  That is how a build that did not compile shows: part of the code was never analysed. In the packs only
+  `roslyn-security` sets it.
+
+The rule reads the output before the `ruleFilter`. A linter limited to its security rules that exits 1 on
+`no-unused-vars` parsed something, so its run completed. `okExit` is read only for a tool's `prepare` command (a
+database download), and a repository's tool that sets it without `prepare` gets a config warning naming `cleanExit`.
+
+What the part that ran found is kept out of the judged findings. It is incomplete, and the merge-base comparison never
+runs for it, so judging it would count every finding as introduced. The report's tool row has `status: "error"` and
+`partial: <n>`, the number left unjudged.
+
+A failed run blocks nothing locally. The PR body's Static analysis section lists it under "Did not run" (with the
+unjudged count) and says "Still open" is not known for it, the reviewers' evidence names it, and the pre-push gate
+records its job as `unverified` and pushes. A tool that fails from its first run is never bounced on, since the cause
+may be the machine (a server it cannot reach), which the implementer cannot fix. One case does bounce: in the fix loop,
+a tool that completed earlier and fails after a fix (the fix broke the build, most often) goes back to the implementer
+with its failure, within `analysis.maxFixRounds`. No finding counts as fixed from a run that did not complete. A tool
+scoped to the change (`changed-lines`, `changed-files`) that the fix left with no changed file to read is skipped, and
+its earlier findings count as fixed.
+
+CI's analysis jobs are the authority: there a failed run fails its job, and a required job fails closed. A repository
+without those jobs (`analysis.ci.enabled: false`) gets the warnings above and nothing more.
+
 ### Only what the change introduces
 
 | `baseline` | A finding is charged to the ticket when |
@@ -128,8 +164,8 @@ Per stack, enabled by file presence (`when`):
 
 | Pack | Tool | Licence | Notes |
 | --- | --- | --- | --- |
-| dotnet | `roslyn-security` | MIT | the SDK's security analyzers (CA2xxx, CA3xxx, CA5xxx) on a full rebuild with `AnalysisModeSecurity=All`, read from the build output; a solution build cannot write one SARIF `ErrorLog` per project from the command line without changing the repository's MSBuild files, which the factory does not do. Story level and PR check only (it rebuilds) |
-| dotnet | `nuget-audit` | MIT | `dotnet list package --vulnerable --include-transitive --format json`: a report separate from restore's NU1901–NU1904 warnings, so a `NoWarn` of those codes (the eShop sample has one in `Directory.Build.props`) does not silence it. `NuGetAuditSuppress` items still apply and are listed as suppressions. Added to the `dependencies` job |
+| dotnet | `roslyn-security` | MIT | the SDK's security analyzers (CA2xxx, CA3xxx, CA5xxx) on a full rebuild with `AnalysisModeSecurity=All`, read from the build output; a solution build cannot write one SARIF `ErrorLog` per project from the command line without changing the repository's MSBuild files, which the factory does not do. A build that does not compile, or whose restore fails, is a run that did not complete, never a clean one (`failOnDroppedErrors`). Story level and PR check only (it rebuilds) |
+| dotnet | `nuget-audit` | MIT | `dotnet list package --vulnerable --include-transitive --format json`: a report separate from restore's NU1901–NU1904 warnings, so a `NoWarn` of those codes (the eShop sample has one in `Directory.Build.props`) does not silence it. `NuGetAuditSuppress` items still apply and are listed as suppressions. The command exits 0 with vulnerabilities in the report. A restore or list that could not reach a package source, a report that says the vulnerability data could not be read, or restore's NU1900 or NU1905 warning, is a run that did not complete. Sources with no vulnerability data and no audit source read as a clean audit: add an `<auditSources>` entry for `https://data.nuget.org/v3/index.json` ([Known limits](README.md#known-limits)). Added to the `dependencies` job |
 | typescript | `eslint-security` | Apache-2.0 | eslint-plugin-security (4.x; 3.x does not run on ESLint 10) from the repository's own `node_modules`, with the factory's ESLint and TypeScript parser; reported as not installed where the repository does not have it |
 | python | `bandit` | Apache-2.0 | declared, parser tested against recorded output; **not exercised end to end** |
 | dotnet, typescript, python | `repeated-values-<pack>` | MIT (the factory's) | the [repeated-values check](#repeated-values): a fallback or literal that repeats a value with one source. Evidence for the clean-code reviewer, never blocking on its own. Pair, story level and PR check |

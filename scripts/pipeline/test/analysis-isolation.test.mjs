@@ -26,7 +26,7 @@ const leak = () => {
 const EMPTY_SARIF = '{"version":"2.1.0","runs":[]}';
 const PROBE_JS = `process.stdout.write(${JSON.stringify(EMPTY_SARIF)}); const e = process.env; process.exit(e.ISOLATION_PROBE_TOKEN ? 7 : e.ISOLATION_PROBE_SET !== 'yes' ? 8 : process.argv.includes('needs-scanner') && e.SCANNER_PROBE === undefined ? 9 : 0)`;
 const config = { root: tmp, isolation: { env: { ISOLATION_PROBE_SET: 'yes' } }, analysis: {} };
-const tool = (over = {}) => ({ id: 'probe', scope: 'repo', run: ['node', '-e', PROBE_JS], parse: 'sarif', output: 'stdout', okExit: [0], timeoutSec: 30, ...over });
+const tool = (over = {}) => ({ id: 'probe', scope: 'repo', run: ['node', '-e', PROBE_JS], parse: 'sarif', output: 'stdout', timeoutSec: 30, ...over });
 const outDir = () => fs.mkdtempSync(path.join(tmp, 'out-'));
 
 test('an analysis tool that builds the code runs without the harness credentials', async () => {

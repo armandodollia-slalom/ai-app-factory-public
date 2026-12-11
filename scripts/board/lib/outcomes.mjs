@@ -11,8 +11,11 @@ import { OUTCOMES_FILE, bugStoriesFor, humanCommitStats, lateOutcomeRecord } fro
 import { hostFor } from '../../pipeline/lib/hosts/index.mjs';
 import { setting } from '../../pipeline/lib/settings.mjs';
 
+// The record `pipeline implement` keeps of its run of a ticket on this machine, or null: the factory never ran it here.
+export const factoryRun = (config, key) => readJson(path.join(config.root, config.stateDir, 'implement', `${key}.json`), null);
+
 export function recordLateOutcome(config, key, { listStories, host = hostFor(config) }) {
-  const run = readJson(path.join(config.root, config.stateDir, 'implement', `${key}.json`), null);
+  const run = factoryRun(config, key);
   if (!run?.branch) return null; // not implemented by `pipeline implement` on this machine
   const file = metricsFile(config, OUTCOMES_FILE);
   if (readMetricsLocal(config, OUTCOMES_FILE).some((r) => r.type === 'late' && r.story === key)) return null;
@@ -60,7 +63,7 @@ export const abandonedReason = (item) => (['NOT_PLANNED', 'DUPLICATE'].includes(
 export function recordAbandoned(config, key, reason) {
   const file = metricsFile(config, OUTCOMES_FILE);
   if (readMetricsLocal(config, OUTCOMES_FILE).some((r) => (r.type === 'abandoned' || r.type === 'late') && r.story === key)) return null;
-  const run = readJson(path.join(config.root, config.stateDir, 'implement', `${key}.json`), null);
+  const run = factoryRun(config, key);
   const rec = { type: 'abandoned', ts: nowIso(), story: key, reason: reason.toLowerCase(), decision_id: run?.decisionId ?? run?.orchestration?.decisionId ?? null };
   appendJsonl(file, rec);
   return rec;

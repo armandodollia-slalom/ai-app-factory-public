@@ -69,6 +69,8 @@ const STATUSES = [
   { id: '7', name: 'Done', cat: 'done' },
   { id: '8', name: 'QA', cat: 'indeterminate' },
   { id: '9', name: 'Regression', cat: 'done' },
+  { id: '10', name: 'Closed', cat: 'done' },
+  { id: '11', name: "Won't Do", cat: 'done' },
 ];
 const statusObj = (name) => {
   const s = STATUSES.find((x) => x.name === name) ?? STATUSES[0];

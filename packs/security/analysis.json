@@ -76,10 +76,6 @@
         ]
       },
       "lens": "security",
-      "okExit": [
-        0,
-        1
-      ],
       "offline": [
         "--redact"
       ],
@@ -314,10 +310,6 @@
         ]
       },
       "lens": "security",
-      "okExit": [
-        0,
-        1
-      ],
       "needsRules": true,
       "rules": [
         {
@@ -429,10 +421,6 @@
         ]
       },
       "lens": "security",
-      "okExit": [
-        0,
-        1
-      ],
       "needsRules": true,
       "rules": [
         {
@@ -616,10 +604,6 @@
         ]
       },
       "lens": "correctness",
-      "okExit": [
-        0,
-        1
-      ],
       "version": {
         "cmd": [
           "{bin}",
@@ -644,11 +628,7 @@
       "scope": "changed-lines",
       "baseline": "lines",
       "lens": "clean-code",
-      "missingPattern": "jscpd is not installed with the factory",
-      "okExit": [
-        0,
-        1
-      ]
+      "missingPattern": "jscpd is not installed with the factory"
     },
     "lizard": {
       "description": "functions a change adds or edits over the complexity or length limit (evidence for the clean-code reviewer). A Python tool: `lizard` on PATH (pip install lizard), or FACTORY_LIZARD",
@@ -668,11 +648,7 @@
       "scope": "changed-lines",
       "baseline": "lines",
       "lens": "clean-code",
-      "missingPattern": "lizard is not installed",
-      "okExit": [
-        0,
-        1
-      ]
+      "missingPattern": "lizard is not installed"
     },
     "psalm-taint": {
       "enabled": false,
@@ -696,12 +672,7 @@
         "levels": [
           "error"
         ]
-      },
-      "okExit": [
-        0,
-        1,
-        2
-      ]
+      }
     },
     "trivy-config": {
       "enabled": false,

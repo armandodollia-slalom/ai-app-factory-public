@@ -25,6 +25,7 @@
   "storyGuard.denyPaths": { "does": "More paths no pipeline agent may read.", "type": "list", "items": "glob" },
   "storyGuard.denyHosts": { "does": "Network hosts no pipeline agent may reach (added to `FACTORY_GUARD_DENY_HOSTS`).", "type": "list", "items": "host name" },
   "storyGuard.denyRepos": { "does": "Repositories whose tickets no pipeline agent may read (added to `FACTORY_GUARD_DENY_REPOS`).", "type": "list", "items": "`owner/name`" },
+  "storyGuard.denyCommands": { "does": "Shell commands no pipeline agent may run. Each entry is a regular expression, matched without regard to case against the command as written and against it with quotes (and a `$` right before one), backticks, backslashes and line continuations removed (line breaks kept). It matches text: a command built when it runs is not seen.", "type": "list", "items": "regular expression", "readBy": "scripts/pipeline/lib/command-guard.mjs" },
   "storyGuard.installReadable": { "does": "Lets pipeline agents read the factory's own install.", "type": "boolean" },
   "storyGuard.networkOpen": { "does": "Lets pipeline agents reach any network host the deny lists do not name.", "type": "boolean" },
   "agent.supervisor.idleSec": { "does": "How long an agent may produce no output before the supervisor stops it as stalled.", "type": "integer", "min": 1, "unit": "seconds", "readBy": "scripts/pipeline/lib/agents.mjs" },

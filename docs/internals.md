@@ -107,8 +107,9 @@ A `claude -p` agent gets its hooks and MCP servers on the command line, so they 
 
 ## Guards
 
-The same `PreToolUse` hook (`hook pre-tool`) holds three guards. Only `PIPELINE_DISABLE=1` lifts them; people are
-never affected.
+The same `PreToolUse` hook (`hook pre-tool`) holds the guards below, checked in this order: the story guard, the read
+guard, the network guard, the command guard, then the ticket, test, stack and factory guards. The first that denies a
+call gives the reason. Only `PIPELINE_DISABLE=1` lifts them; people are never affected.
 
 - **Story guard.** Agents ignore the ticket cache (`storyGuard.folders` in `scripts/pipeline/config.json`:
   `.factory/state/board/`) except what was handed to the pipeline: the story given to `factory start <KEY>`
@@ -128,6 +129,17 @@ never affected.
   URLs, any host in `storyGuard.denyHosts`, and web searches naming a repository in `storyGuard.denyRepos` are
   denied. Documentation sites, package registries and the application's own stack stay reachable.
   `storyGuard.networkOpen: true` turns this guard off.
+- **Command guard.** A pipeline agent's shell command (Bash, and the shell tool of every other agent CLI) is denied
+  when it matches an entry of `storyGuard.denyCommands` (`scripts/pipeline/lib/command-guard.mjs`). Each entry is a
+  regular expression, always matched without regard to case. It is tried against two texts: the command as written,
+  and the same command with line continuations, quotes (with a `$` right before one), backticks and backslashes
+  removed and each run of spaces and tabs made one space. Line breaks stay, so `[^;&|\n]` in an entry still means
+  "up to the next `;`, `&`, `|` or line break". For example, `FROB""NICATE`, `fr\obnicate` and a command split over lines with `\` all match `\bfrobnicate\b`.
+  The deny names the entry. An entry that does not compile fails the settings load, so every pipeline agent call is
+  denied, naming it. Write entries without nested quantifiers whose parts can match the same text (`(a+)+`,
+  `(\w*\s*)*`): such an entry can run past the hook's 10 second timeout, and a hook that times out does not block
+  the call. `(\s+-\S+)*` is safe, because each repeat must start with whitespace and then a dash. The guard matches
+  text only: what it cannot see is under [Known limits](ai-pipeline/README.md#known-limits).
 
 ## Workspace mode
 

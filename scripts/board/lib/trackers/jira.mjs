@@ -59,6 +59,9 @@ export function jiraTracker(config, { send, sleep = sleepSync } = {}) {
   // A status that belongs to people (`tracker.handsOff`: QA, Ready for Regression): no factory lane, reads as open, never moved.
   const handsOffNames = () => (t.handsOff ?? []).map((n) => String(n).toLowerCase());
   const isHandsOff = (status) => status != null && handsOffNames().includes(String(status).toLowerCase());
+  // A status in Jira's Done category that is not hands-off: the ticket reads as closed, and board sync leaves it in that
+  // status when it is not the Done lane's (Closed, Won't Do).
+  const isFinished = (status) => status?.statusCategory?.key === 'done' && !isHandsOff(status?.name);
 
   let deployment = t.deployment ? (/^cloud$/i.test(t.deployment) ? 'cloud' : 'datacenter') : /\.(atlassian\.net|jira\.com|jira-dev\.com)$/i.test(new URL(base).hostname) ? 'cloud' : null;
   let client = null;
@@ -112,7 +115,7 @@ export function jiraTracker(config, { send, sleep = sleepSync } = {}) {
       type: meta?.type ?? typeOf(config, JIRA_TYPES, f.issuetype?.name) ?? 'story',
       title: f.summary ?? '',
       body,
-      state: f.status?.statusCategory?.key === 'done' && !isHandsOff(f.status?.name) ? 'closed' : 'open',
+      state: isFinished(f.status) ? 'closed' : 'open',
       stateReason: f.resolution?.name ?? null,
       labels,
       assignees: f.assignee ? [f.assignee.accountId ?? f.assignee.name ?? f.assignee.displayName] : [],
@@ -495,7 +498,7 @@ export function jiraTracker(config, { send, sleep = sleepSync } = {}) {
     const all = searchScoped(clauses, { fields: FIELDS().filter((f) => f !== 'description') }).map((issue) => {
       const tk = fromIssue(issue);
       const status = issue.fields?.status?.name ?? null;
-      return boardItem(config, tk, { itemId: issue.key, lane: isHandsOff(status) ? null : laneOf(config, status, tk.labels), handsOff: isHandsOff(status), status, repo: project, fields: readFields(issue.fields) });
+      return boardItem(config, tk, { itemId: issue.key, lane: isHandsOff(status) ? null : laneOf(config, status, tk.labels), handsOff: isHandsOff(status), finished: isFinished(issue.fields?.status), status, repo: project, fields: readFields(issue.fields) });
     });
     return lane ? all.filter((i) => i.lane === lane) : all;
   }
@@ -611,7 +614,7 @@ export function jiraTracker(config, { send, sleep = sleepSync } = {}) {
         const fields = call('GET', `/issue/${enc(id)}?fields=status,labels`)?.fields;
         const status = fields?.status?.name ?? null;
         const handsOff = isHandsOff(status);
-        return { id, column: handsOff ? null : laneOf(config, status, fields?.labels), status, handsOff, inScope: inScope(id) };
+        return { id, column: handsOff ? null : laneOf(config, status, fields?.labels), status, handsOff, finished: isFinished(fields?.status), inScope: inScope(id) };
       },
       move,
       moveItem: (itemId, lane) => move(itemId, lane),

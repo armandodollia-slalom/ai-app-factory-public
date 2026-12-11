@@ -19,8 +19,8 @@ import { fetchTickets, readMeta, ticketDir, ticketFile } from '../lib/source.mjs
 import { newCommand } from '../lib/ticket-commands.mjs';
 import { SETTLED, applyEvent } from '../lib/flow.mjs';
 import { syncEpicColumns } from '../lib/board.mjs';
-import { upsertEpicEvidence } from '../lib/epics.mjs';
-import { syncVideos } from '../lib/sync.mjs';
+import { readEpicEvidence, upsertEpicEvidence } from '../lib/epics.mjs';
+import { syncBoard, syncVideos } from '../lib/sync.mjs';
 import { seedTicket } from '../../pipeline/test/fixtures/tickets.mjs';
 import { fakeGitHub } from './fake-github.mjs';
 import { startFakeTracker } from './fixtures/fake-tracker.mjs';
@@ -351,8 +351,8 @@ describe('Jira board scope', () => {
     assert.throws(() => tracker.board.fields.set('SHOP-3', { severity: 'High' }), (e) => e.code === 'scope');
     assert.deepEqual(await writesTo('SHOP-3'), [], 'nothing was sent to SHOP-3');
     assert.equal((await searches()).filter((r) => /key = "SHOP-3"/.test(r.body.jql)).length, 1, 'the scope of a key is asked once');
-    assert.deepEqual(tracker.board.item({ id: 'SHOP-3' }), { id: 'SHOP-3', column: 'ready', status: 'Ready', handsOff: false, inScope: false });
-    assert.deepEqual(tracker.board.item({ id: 'SHOP-1' }), { id: 'SHOP-1', column: 'ready', status: 'Ready', handsOff: false, inScope: true });
+    assert.deepEqual(tracker.board.item({ id: 'SHOP-3' }), { id: 'SHOP-3', column: 'ready', status: 'Ready', handsOff: false, finished: false, inScope: false });
+    assert.deepEqual(tracker.board.item({ id: 'SHOP-1' }), { id: 'SHOP-1', column: 'ready', status: 'Ready', handsOff: false, finished: false, inScope: true });
     assert.equal(tracker.tickets.comment('SHOP-1', 'on our board').created, true);
     assert.equal(tracker.board.move('SHOP-1', 'inProgress'), true);
   });
@@ -461,7 +461,7 @@ describe('Jira hands-off statuses', () => {
     assert.equal(item.handsOff, true);
     assert.equal(item.state, 'OPEN');
     assert.equal(tracker.tickets.get('SHOP-4').state, 'open');
-    assert.deepEqual(tracker.board.item({ id: 'SHOP-5' }), { id: 'SHOP-5', column: null, status: 'QA', handsOff: true, inScope: true });
+    assert.deepEqual(tracker.board.item({ id: 'SHOP-5' }), { id: 'SHOP-5', column: null, status: 'QA', handsOff: true, finished: false, inScope: true });
     const done = tracker.board.items().find((i) => i.id === 'SHOP-6');
     assert.deepEqual([done.handsOff, done.lane, done.state], [false, 'done', 'CLOSED']);
     assert.throws(() => tracker.board.move('SHOP-4', 'done'), (e) => e.code === 'scope' && /hands-off/.test(e.message));
@@ -586,6 +586,150 @@ describe('Jira hands-off statuses', () => {
     assert.deepEqual(st.links.slice(links).map((l) => [l.outwardIssue.key, l.inwardIssue.key]), [['SHOP-3', created.id]]);
     assert.deepEqual(st.requests.filter((r) => r.method !== 'GET' && r.path.includes('/issue/SHOP-5')), []);
     assert.deepEqual(created.skippedBlockers, [{ id: 'SHOP-5', reason: 'in QA, a hands-off status (tracker.handsOff)' }]);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+// A ticket in a finished status of the workflow other than the Done lane's (Closed, Won't Do): board sync leaves it there
+// and says so once per status. Its bookkeeping runs once, and only for a ticket the factory ran (a teammate's gets none).
+describe('Jira finished statuses', () => {
+  let fake;
+  const auth = `Basic ${Buffer.from('me@example.com:jira-secret').toString('base64')}`;
+  const freshRoot = () => {
+    const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'jira-finished-')));
+    temps.push(root);
+    return root;
+  };
+  const jiraConfig = (root = os.tmpdir(), project = 'SHOP') => ({ ...baseConfig({ type: 'jira', deployment: 'cloud', url: fake.url, project, auth: { user: '${TRACKER_TEST_JIRA_USER}', token: '${TRACKER_TEST_JIRA_TOKEN}' } }), root });
+  const issue = (key, status, cat, { labels = [], parent = null, resolution = null } = {}) => ({ key, id: key.replace(/\D/g, ''), fields: { summary: `Story ${key}`, description: null, issuetype: { name: labels.includes('epic') ? 'Epic' : 'Story' }, labels, status: { id: '9', name: status, statusCategory: { key: cat } }, resolution: resolution ? { name: resolution } : null, parent: parent ? { key: parent } : null, updated: '2026-11-01T00:00:00Z', issuelinks: [], assignee: null } });
+  const sync = (config, logs) => syncBoard(config, { listStories: () => [], log: (l) => logs.push(l), gate: () => ({ reopens: [], regated: [], reopenedLabel: 'reopened' }), refresh: () => [] });
+  const writes = async () => (await fake.state()).requests.filter((r) => r.method !== 'GET' && !r.path.endsWith('/search/jql'));
+  const leftFile = (root) => path.join(root, '.factory/state/board-sync/left-finished.json');
+  // The run record `pipeline implement` keeps of a ticket it ran (no branch: no late outcome to look up on a code host).
+  const ranByFactory = (root, key) => {
+    fs.mkdirSync(path.join(root, '.factory/state/implement'), { recursive: true });
+    fs.writeFileSync(path.join(root, '.factory/state/implement', `${key}.json`), JSON.stringify({ key }));
+  };
+  before(async () => {
+    process.env.TRACKER_TEST_JIRA_USER = 'me@example.com';
+    process.env.TRACKER_TEST_JIRA_TOKEN = 'jira-secret';
+    fake = await startFakeTracker('jira-cloud', { auth });
+    await fake.seed({ issues: {
+      'SHOP-6': issue('SHOP-6', 'Done', 'done', { resolution: 'Done' }),
+      'SHOP-7': issue('SHOP-7', 'Closed', 'done', { resolution: 'Done', parent: 'SHOP-9' }),
+      'SHOP-8': issue('SHOP-8', "Won't Do", 'done', { resolution: "Won't Do" }),
+      'SHOP-9': issue('SHOP-9', 'Closed', 'done', { labels: ['epic'] }),
+      'SHOP-10': issue('SHOP-10', 'In Progress', 'indeterminate', { parent: 'SHOP-9' }),
+      'SHOP-11': issue('SHOP-11', 'Done', 'done', { labels: ['epic'] }),
+      'SHOP-12': issue('SHOP-12', 'In Progress', 'indeterminate', { parent: 'SHOP-11' }),
+      // A teammate's plain epic and its Closed story, neither ever run by the factory.
+      'SHOP-20': issue('SHOP-20', 'Done', 'done', { labels: ['epic'] }),
+      'SHOP-21': issue('SHOP-21', 'Closed', 'done', { resolution: 'Done', parent: 'SHOP-20' }),
+    } });
+  });
+  after(() => fake.close());
+
+  it('board sync leaves a ticket in a finished status that is not Done where it is, and logs it once', async () => {
+    const config = jiraConfig(freshRoot());
+    const logs = [];
+    assert.deepEqual(sync(config, logs).left.sort(), ['SHOP-21', 'SHOP-7', 'SHOP-8']);
+    assert.deepEqual(sync(config, logs).left.sort(), ['SHOP-21', 'SHOP-7', 'SHOP-8']);
+    assert.equal(logs.filter((l) => /SHOP-7 is in Closed/.test(l)).length, 1);
+    assert.ok(logs.includes('SHOP-7 is in Closed, a finished status that is not Done: board sync leaves it there.'), logs.join('\n'));
+    assert.ok(logs.includes('SHOP-8 is in Won\'t Do, a finished status that is not Done: board sync leaves it there.'), logs.join('\n'));
+    const st = await fake.state();
+    assert.deepEqual([st.issues['SHOP-7'].fields.status.name, st.issues['SHOP-8'].fields.status.name, st.issues['SHOP-9'].fields.status.name], ['Closed', "Won't Do", 'Closed']);
+    assert.equal(st.requests.filter((r) => r.method === 'POST' && r.path.endsWith('/transitions') && /SHOP-(7|8|9)\b/.test(r.path)).length, 0);
+    assert.deepEqual(JSON.parse(fs.readFileSync(leftFile(config.root), 'utf8')), { 'SHOP-21': 'Closed', 'SHOP-7': 'Closed', 'SHOP-8': "Won't Do" });
+  });
+
+  it('a teammate\'s finished story under a teammate\'s epic gets no write at all: no evidence comment, no marker', async () => {
+    const config = jiraConfig(freshRoot());
+    const before1 = (await writes()).length;
+    const logs = [];
+    assert.ok(sync(config, logs).left.includes('SHOP-21'));
+    assert.ok(logs.includes('SHOP-21 is in Closed, a finished status that is not Done: board sync leaves it there.'), logs.join('\n'));
+    assert.deepEqual((await writes()).slice(before1).filter((r) => /\/issue\/SHOP-(20|21)\//.test(r.path)), [], 'nothing was written to the teammate\'s tickets');
+    assert.equal(readEpicEvidence(config, 'SHOP-20'), null);
+  });
+
+  it('its bookkeeping runs once for a ticket the factory ran: the epic evidence says done after the first sync, and the second sync writes nothing', async () => {
+    const root = freshRoot();
+    ranByFactory(root, 'SHOP-7');
+    const config = jiraConfig(root);
+    const first = sync(config, []);
+    assert.deepEqual([first.done, first.left.sort()], [[], ['SHOP-21', 'SHOP-7', 'SHOP-8']], 'nothing was moved');
+    assert.equal(readEpicEvidence(config, 'SHOP-9').stories['SHOP-7'].status, 'done');
+    const before1 = (await writes()).length;
+    sync(config, []);
+    assert.deepEqual((await writes()).slice(before1), [], 'the second sync writes nothing to Jira');
+  });
+
+  it('a left ticket a person reopens is forgotten: closed again into the same status, it is logged and bookkept again', async () => {
+    const root = freshRoot();
+    ranByFactory(root, 'SHOP-7');
+    const config = jiraConfig(root);
+    sync(config, []);
+    await fake.seed({ issues: { 'SHOP-7': issue('SHOP-7', 'In Progress', 'indeterminate', { parent: 'SHOP-9' }) } });
+    try {
+      assert.ok(!sync(config, []).left.includes('SHOP-7'), 'reopened, it is not left');
+      assert.equal(Object.hasOwn(JSON.parse(fs.readFileSync(leftFile(config.root), 'utf8')), 'SHOP-7'), false, 'the reopen removes it from the file');
+      // The factory runs it again: its section on the epic's evidence is no longer done.
+      upsertEpicEvidence(config, { epicNumber: 'SHOP-9', key: 'SHOP-7', story: { status: 'inProgress' } });
+      await fake.seed({ issues: { 'SHOP-7': issue('SHOP-7', 'Closed', 'done', { resolution: 'Done', parent: 'SHOP-9' }) } });
+      const logs = [];
+      assert.ok(sync(config, logs).left.includes('SHOP-7'));
+      assert.deepEqual(logs.filter((l) => /SHOP-7 is in/.test(l)), ['SHOP-7 is in Closed, a finished status that is not Done: board sync leaves it there.']);
+      assert.equal(readEpicEvidence(config, 'SHOP-9').stories['SHOP-7'].status, 'done', 'the bookkeeping ran again');
+    } finally {
+      await fake.seed({ issues: { 'SHOP-7': issue('SHOP-7', 'Closed', 'done', { resolution: 'Done', parent: 'SHOP-9' }) } });
+    }
+  });
+
+  it('a ticket moved to another finished status is logged again', async () => {
+    const root = freshRoot();
+    ranByFactory(root, 'SHOP-8');
+    const config = jiraConfig(root);
+    sync(config, []);
+    await fake.seed({ issues: { 'SHOP-8': issue('SHOP-8', 'Closed', 'done', { resolution: "Won't Do" }) } });
+    try {
+      const logs = [];
+      const before1 = (await writes()).length;
+      assert.deepEqual(sync(config, logs).left.sort(), ['SHOP-21', 'SHOP-7', 'SHOP-8']);
+      assert.deepEqual(logs.filter((l) => /finished status/.test(l)), ['SHOP-8 is in Closed, a finished status that is not Done: board sync leaves it there.']);
+      assert.deepEqual((await writes()).slice(before1), [], 'its bookkeeping is not done again');
+      assert.deepEqual(JSON.parse(fs.readFileSync(leftFile(config.root), 'utf8')), { 'SHOP-21': 'Closed', 'SHOP-7': 'Closed', 'SHOP-8': 'Closed' });
+    } finally {
+      await fake.seed({ issues: { 'SHOP-8': issue('SHOP-8', "Won't Do", 'done', { resolution: "Won't Do" }) } });
+    }
+  });
+
+  it('a finished epic outside Done is not moved by its stories; one in Done is moved as today', async () => {
+    await fake.seed({ issues: { 'SHOP-11': issue('SHOP-11', 'Done', 'done', { labels: ['epic'] }) } });
+    const moved = syncEpicColumns(jiraConfig());
+    assert.deepEqual(moved, ['SHOP-11']);
+    const st = (await fake.state()).issues;
+    assert.equal(st['SHOP-9'].fields.status.name, 'Closed');
+    assert.equal(st['SHOP-11'].fields.status.name, 'In Progress');
+  });
+
+  it('board.item says finished; the Done lane\'s own status is finished and in Done', async () => {
+    // Its own project, so its tickets are in no other test's board and no other test's tickets are in its.
+    await fake.seed({ issues: {
+      'BOOK-1': issue('BOOK-1', 'Closed', 'done', { resolution: 'Done' }),
+      'BOOK-2': issue('BOOK-2', 'Done', 'done', { resolution: 'Done' }),
+      'BOOK-3': issue('BOOK-3', 'In Progress', 'indeterminate'),
+      'BOOK-4': issue('BOOK-4', "Won't Do", 'done', { resolution: "Won't Do" }),
+    } });
+    const book = trackerFor(jiraConfig(freshRoot(), 'BOOK'));
+    assert.deepEqual(book.board.item({ id: 'BOOK-1' }), { id: 'BOOK-1', column: null, status: 'Closed', handsOff: false, finished: true, inScope: true });
+    assert.deepEqual(book.board.item({ id: 'BOOK-2' }), { id: 'BOOK-2', column: 'done', status: 'Done', handsOff: false, finished: true, inScope: true });
+    assert.equal(book.board.item({ id: 'BOOK-3' }).finished, false);
+    const items = Object.fromEntries(book.board.items().map((i) => [i.id, i]));
+    assert.deepEqual(Object.keys(items).sort(), ['BOOK-1', 'BOOK-2', 'BOOK-3', 'BOOK-4']);
+    assert.deepEqual([items['BOOK-2'].finished, items['BOOK-2'].column, items['BOOK-2'].state], [true, 'done', 'CLOSED']);
+    assert.deepEqual([items['BOOK-4'].finished, items['BOOK-4'].column, items['BOOK-4'].state], [true, null, 'CLOSED']);
+    assert.equal(items['BOOK-3'].finished, false);
   });
 });
 

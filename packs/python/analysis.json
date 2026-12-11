@@ -8,8 +8,7 @@
       "parse": "lines",
       "scope": "changed-lines",
       "baseline": "lines",
-      "lens": "clean-code",
-      "okExit": [0, 1]
+      "lens": "clean-code"
     },
     "bandit": {
       "description": "Bandit security checks on the changed Python files",
@@ -38,11 +37,7 @@
           "error"
         ]
       },
-      "lens": "security",
-      "okExit": [
-        0,
-        1
-      ]
+      "lens": "security"
     }
   },
   "stages": {

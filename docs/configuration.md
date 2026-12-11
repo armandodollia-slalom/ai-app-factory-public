@@ -423,7 +423,7 @@ largest file. A team without a shared store gets the other developers' records t
 
 Pipeline branches (story, group and epic worktrees) append to their own file of each stream, `.factory/metrics/<stream>.jsonl.d/<branch>.jsonl`, and commit it with their work, so a merged PR brings it to the base branch and no two branches write the same file (`FACTORY_METRICS_SHARD=0` writes the stream's own file instead; the engine's tests use it). The older shared `<stream>.jsonl` files are still read, and `.gitattributes` merges them as a union. The main checkout (the main worktree, on the base branch) never writes the tracked files: its own commands (`board sync`, the review gate's bookkeeping, `retro run`) spool to `.factory/state/metrics-spool/` (ignored), the sink ships the spool with its own cursors, and every reader sees the tracked records and the spooled ones. So `git pull`, merge and rebase of the main checkout never meet local metric edits. `FACTORY_METRICS_SPOOL=1|0` forces it on or off, except in a workspace member, where every checkout and worktree spools to the main checkout's spool and nothing is committed, and at a workspace root, which always spools.
 
-GitHub's mergeability ignores merge drivers, so two open pipeline PRs that both appended to a shared metrics file looked conflicting once one merged; the per-branch files avoid that. The runner merges the latest base into a branch before it pushes it, and `board sync` merges the base into each open pipeline PR GitHub reports as conflicting (or not yet computed) when git merges it cleanly, then pushes it so its checks run again.
+GitHub's mergeability ignores merge drivers, so two open pipeline PRs that both appended to a shared metrics file looked conflicting once one merged; the per-branch files avoid that. The runner merges the latest base into a branch before it pushes it, and `board sync` merges the base into each open pipeline PR GitHub reports as conflicting (or not yet computed) when git merges it cleanly, then pushes it so its checks run again. A pipeline PR is one under a factory branch prefix whose description carries the factory's marker line ([board.md](ai-pipeline/board.md#board-sync)).
 
 ## Interactive sessions: `sessions.env`
 
@@ -500,7 +500,10 @@ A tool:
 | `offline`, `forbid` | flags its run commands must have, and must never have (doctor checks both) |
 | `severity` | a vendor severity map `{ critical, high, medium, low, info }` → `blocking` \| `major` \| `minor` (the commercial definitions have one; a tool without one blocks by its `block` list) |
 | `commercial` | a scanner definition's vendor data: `vendor`, `modes`, `tokenEnv`, `check`, `server` (`adapter`, `submit`, or a custom adapter's `command`), docs and verification |
-| `timeoutSec`, `okExit`, `extensions`, `env`, `ruleFilter`, `errorPattern`, `missingPattern`, `version`, `sample`, `protect` | as named; `env` values may be `${NAME}` references, read from the environment when the tool runs |
+| `cleanExit` | the exits that mean a clean run when nothing it printed could be read as a finding (default `[0]`). Any other non-zero exit with nothing parsed is a run that did not complete ([analysis.md](ai-pipeline/analysis.md#a-run-that-did-not-complete)) |
+| `failOnDroppedErrors` | `true`: a non-zero exit whose `ruleFilter` left out an error-level diagnostic is a run that did not complete (a build that did not compile). Default `false` |
+| `okExit` | the exits of the `prepare` command that mean it worked (default `[0]`). It is not read for `run`, and a repository's tool that sets it without `prepare` gets a config warning naming `cleanExit` |
+| `timeoutSec`, `extensions`, `env`, `ruleFilter`, `errorPattern`, `missingPattern`, `version`, `sample`, `protect` | as named; `env` values may be `${NAME}` references, read from the environment when the tool runs |
 
 ## Redaction
 
@@ -1219,6 +1222,7 @@ the allowed values, and a name not listed here.
 | `storyGuard.denyPaths` | More paths no pipeline agent may read. | list | list of glob | `[]` | none |
 | `storyGuard.denyHosts` | Network hosts no pipeline agent may reach (added to `FACTORY_GUARD_DENY_HOSTS`). | list | list of host name | `[]` | none |
 | `storyGuard.denyRepos` | Repositories whose tickets no pipeline agent may read (added to `FACTORY_GUARD_DENY_REPOS`). | list | list of `owner/name` | `[]` | none |
+| `storyGuard.denyCommands` | Shell commands no pipeline agent may run. Each entry is a regular expression, matched without regard to case against the command as written and against it with quotes (and a `$` right before one), backticks, backslashes and line continuations removed (line breaks kept). It matches text: a command built when it runs is not seen. | list | list of regular expression | `[]` | none |
 | `storyGuard.installReadable` | Lets pipeline agents read the factory's own install. | on/off | `true`, `false` | `false` | none |
 | `storyGuard.networkOpen` | Lets pipeline agents reach any network host the deny lists do not name. | on/off | `true`, `false` | `false` | none |
 

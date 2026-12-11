@@ -90,7 +90,7 @@ function setup(branch = 'feat/hint-1') {
   gitIn(origin)('init', '-q', '--bare', '-b', 'main');
   const scan = path.join(root, '..', `scan-${path.basename(root)}.mjs`);
   fs.writeFileSync(scan, SCANNER);
-  const leaks = { licence: 'MIT', run: [process.execPath, scan, 'git', '{out}', '{range}'], worktreeRun: [process.execPath, scan, 'dir', '{out}', '{files}'], output: '{out}', parse: 'sarif', scope: 'repo', baseline: 'native', lens: 'security', block: { rules: ['*'] }, okExit: [0], env: { FAKE_ALLOW: 'factoryfake' } };
+  const leaks = { licence: 'MIT', run: [process.execPath, scan, 'git', '{out}', '{range}'], worktreeRun: [process.execPath, scan, 'dir', '{out}', '{files}'], output: '{out}', parse: 'sarif', scope: 'repo', baseline: 'native', lens: 'security', block: { rules: ['*'] }, env: { FAKE_ALLOW: 'factoryfake' } };
   const analysis = { tools: { leaks }, stages: { story: ['leaks'] }, ci: { jobs: [{ id: 'secrets', name: 'Secret scan', tools: ['leaks'] }] } };
   const config = { root, mainRoot: root, stateDir: '.factory/state', metricsDir: '.factory/metrics', baseRef: 'origin/main', project: { languages: [] }, featureVerification: { precheck: {} }, analysis, implement: {} };
   git('init', '-q', '-b', 'main');

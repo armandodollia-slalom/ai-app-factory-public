@@ -201,12 +201,12 @@ async function main() {
     case 'sync': {
       // Informational wherever it runs, so an inactive board is not an error.
       if (!isActive(config)) {
-        console.log(flags.json ? JSON.stringify({ done: [], requeued: [], resolved: [], reopened: [], outcomes: [], epics: [] }) : 'Board inactive; nothing to sync.');
+        console.log(flags.json ? JSON.stringify({ done: [], left: [], requeued: [], resolved: [], reopened: [], outcomes: [], epics: [] }) : 'Board inactive; nothing to sync.');
         return 0;
       }
       const r = syncBoard(config, { listStories, log: (m) => console.log(m) });
-      if (flags.json) console.log(JSON.stringify({ done: r.done, requeued: r.requeued, resolved: r.resolved, reopened: r.reopened, outcomes: r.outcomes, epics: r.epics }));
-      else console.log(`Board synced: ${r.done.length} story(ies) moved to ${config.board.columns.done}, ${r.requeued.length} resolved story(ies) moved to ${config.board.columns.ready}, ${r.reopened.length} reopened bug fix(es) to re-run, ${r.outcomes.length} late outcome(s) recorded, ${r.epics.length} epic(s) moved, ${r.archived?.length ?? 0} abandoned card(s) archived${r.archived?.length ? ` (${r.archived.join(", ")})` : ""}.`);
+      if (flags.json) console.log(JSON.stringify({ done: r.done, left: r.left, requeued: r.requeued, resolved: r.resolved, reopened: r.reopened, outcomes: r.outcomes, epics: r.epics }));
+      else console.log(`Board synced: ${r.done.length} story(ies) moved to ${config.board.columns.done}, ${r.left.length} ticket(s) left in a finished status${r.left.length ? ` (${r.left.join(', ')})` : ''}, ${r.requeued.length} resolved story(ies) moved to ${config.board.columns.ready}, ${r.reopened.length} reopened bug fix(es) to re-run, ${r.outcomes.length} late outcome(s) recorded, ${r.epics.length} epic(s) moved, ${r.archived?.length ?? 0} abandoned card(s) archived${r.archived?.length ? ` (${r.archived.join(", ")})` : ""}.`);
       return 0;
     }
 

@@ -14,6 +14,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { APP_FILE, appSettingsProblems, MANIFEST_FILE, OVERLAY_FILE } from './config.mjs';
+import { SHELL_TOOL } from './command-guard.mjs';
 import { manifestDirs, readProfile } from './policy-topology.mjs';
 import { touchedPaths } from './story-guard.mjs';
 import { LOCAL_FILE, POINTER_FILE, RECORDS_DIR, ROOT_FOLDERS, WORKSPACE_FILE } from './workspace.mjs';
@@ -25,7 +26,6 @@ import { bootId, isProcessAlive, log, readJson, realPath, selfProcess, writeJson
 export const PROTECTED_DEFAULT = defaultSettings().factoryGuard.protected;
 export const WRITERS_DEFAULT = defaultSettings().factoryGuard.writers;
 const WRITE_TOOL = /^(edit|write|multiedit|notebookedit|apply_patch|write_file|replace|create_file|str_replace_editor)$/i;
-const SHELL_TOOL = /^(bash|shell|run_shell_command|execute_command|run_in_terminal|terminal|exec|local_shell|powershell)$/i;
 
 // Shell words, quotes removed (good enough to find path arguments; not a full shell parser).
 const words = (segment) => [...segment.matchAll(/"((?:[^"\\]|\\.)*)"|'([^']*)'|(\S+)/g)].map((m) => m[1] ?? m[2] ?? m[3]);

@@ -12,6 +12,11 @@
 //              "merge-base" (it counts when the merge-base does not have it, by fingerprint)
 //   block      { levels: ["error"], rules: ["CA2100", "generic-*"] }: what blocks; everything else is reported only
 //   lens       the council lens its findings belong to (correctness, security, test-value, rewrite, ...)
+//   cleanExit  the exits that mean a clean run when nothing was parsed (default [0]); any other non-zero exit with
+//              nothing parsed is a run that did not complete (outcome.mjs)
+//   failOnDroppedErrors  a non-zero exit whose ruleFilter dropped an error-level diagnostic is a run that did not
+//              complete (a build that failed outside the rules the tool is for; default false)
+//   okExit     the exits of its `prepare` command that mean it worked (default [0]); not read for `run`
 //   timeoutSec, extensions (the files it reads), env, protect (its configuration and suppression files),
 //   version { cmd, match } (doctor), install { version, platforms: { "linux-x64": { url, sha256, bin } } } (a pinned
 //   binary), sample (a file its parser must understand; doctor)
@@ -46,7 +51,7 @@ export const TOOL_TIMEOUT_SEC = 600;
 export const COMMERCIAL_TIMEOUT_SEC = 3600;
 export const PLATFORMS = ['linux-x64', 'linux-arm64', 'darwin-x64', 'darwin-arm64', 'win32-x64', 'win32-arm64'];
 
-const TOOL_KEYS = ['run', 'worktreeRun', 'exclude', 'fix', 'parse', 'output', 'scope', 'baseline', 'block', 'lens', 'timeoutSec', 'extensions', 'env', 'protect', 'version', 'install', 'sample', 'description', 'okExit', 'enabled', 'when', 'onChange', 'rules', 'prepare', 'freshness', 'offline', 'needsRules', 'licence', 'data', 'rulesArg', 'validateRule', 'ruleFilter', 'licenceReview', 'errorPattern', 'missingPattern', 'forbid', 'severity', 'commercial', 'submitOnly', '$comment'];
+const TOOL_KEYS = ['run', 'worktreeRun', 'exclude', 'fix', 'parse', 'output', 'scope', 'baseline', 'block', 'lens', 'timeoutSec', 'extensions', 'env', 'protect', 'version', 'install', 'sample', 'description', 'okExit', 'cleanExit', 'failOnDroppedErrors', 'enabled', 'when', 'onChange', 'rules', 'prepare', 'freshness', 'offline', 'needsRules', 'licence', 'data', 'rulesArg', 'validateRule', 'ruleFilter', 'licenceReview', 'errorPattern', 'missingPattern', 'forbid', 'severity', 'commercial', 'submitOnly', '$comment'];
 export const SECTION_KEYS = ['$comment', 'tools', 'stages', 'maxFixRounds', 'suppressions', 'protect', 'coverage', 'coverageTimeoutSec', 'ci', 'maxConcurrent', 'acceptLicence', 'licenceReview', 'vars', 'secrets', 'commercial', 'duplication', 'complexity'];
 // The limits of the clean-code tools (GEN-17), as placeholders their commands use: {minTokens} (jscpd),
 // {maxCyclomatic} and {maxFunctionLines} (lizard).
@@ -286,6 +291,8 @@ export function normalizeTool(id, raw, installRoot = INSTALL_ROOT) {
     install: raw.install ?? null,
     sample: raw.sample ? expandPacks(raw.sample, installRoot) : null,
     okExit: raw.okExit ?? null,
+    cleanExit: raw.cleanExit ?? [0],
+    failOnDroppedErrors: raw.failOnDroppedErrors === true,
     severity: raw.severity ?? null,
     commercial: raw.commercial ?? null,
     submitOnly: Boolean(raw.submitOnly),
@@ -416,6 +423,8 @@ export function analysisProblems(section, { packTools = {}, precheck = false } =
     if (merged.baseline !== undefined && !BASELINES.includes(merged.baseline)) p.push(`${at}.baseline "${merged.baseline}" is not a baseline (${BASELINES.join(', ')})`);
     if (merged.output !== undefined && (typeof merged.output !== 'string' || (!['stdout', 'stderr'].includes(merged.output) && !merged.output.includes('{out}')))) p.push(`${at}.output must be "stdout", "stderr" or a path with {out}`);
     if (merged.lens !== undefined && !LENSES.includes(merged.lens)) p.push(`${at}.lens "${merged.lens}" is not a lens (${LENSES.join(', ')})`);
+    if (merged.cleanExit !== undefined && !(Array.isArray(merged.cleanExit) && merged.cleanExit.every((x) => Number.isInteger(x)))) p.push(`${at}.cleanExit must be a list of whole numbers (the exits that mean a clean run when nothing was parsed)`);
+    if (merged.failOnDroppedErrors !== undefined && typeof merged.failOnDroppedErrors !== 'boolean') p.push(`${at}.failOnDroppedErrors must be true or false`);
     if (merged.timeoutSec !== undefined && !(Number.isInteger(merged.timeoutSec) && merged.timeoutSec > 0)) p.push(`${at}.timeoutSec must be a positive whole number of seconds`);
     if (merged.block !== undefined) {
       if (!isObject(merged.block)) p.push(`${at}.block must be { levels: [...], rules: [...] }`);
@@ -541,6 +550,17 @@ function installProblems(install, at) {
     if (!isObject(d) || typeof d.bin !== 'string' || !d.bin) p.push(`${at}.platforms.${plat}.bin must name the executable inside the archive`);
   }
   return p;
+}
+
+// Settings of the repository's own tools that load but do not do what they say (config.mjs registers this with
+// addConfigWarning): `okExit` on a tool without `prepare` is read for nothing.
+export function analysisWarnings(config, installRoot = INSTALL_ROOT) {
+  const own = config?.analysis?.tools;
+  if (!isObject(own)) return [];
+  const packTools = packAnalysis(config.project?.languages ?? [], installRoot).tools;
+  return Object.entries(own)
+    .filter(([id, t]) => isObject(t) && t.okExit !== undefined && !{ ...(packTools[id] ?? {}), ...t }.prepare)
+    .map(([id]) => `analysis.tools.${id}.okExit is read only for its prepare command. A run that exits non-zero with nothing parsed from its output is a failure unless the exit is in cleanExit`);
 }
 
 // Validation against the loaded config (the packs of its languages).

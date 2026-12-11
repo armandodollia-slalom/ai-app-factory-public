@@ -48,11 +48,11 @@ The mode column says what an operation does: `read` changes nothing, `write` cha
 | `format.parse` | read | required | the factory's Markdown and metadata out of a stored description | `ticket` | `{ content, meta }` |
 | `board.lanes` | read | required | the pipeline's lanes and this tracker's statuses or columns for them | none | `[{ lane, name, id }]` |
 | `board.lane` | read | `boardLanes` | a ticket's lane | `id` | `lane \| null` |
-| `board.item` | read | required | a ticket's card (added to the board when missing); `inScope: false` for a ticket outside the team's board, which the factory never changes (absent means true) | `ticket` | `{ id, column, inScope? }` |
+| `board.item` | read | required | a ticket's card (added to the board when missing); `inScope: false` for a ticket outside the team's board, which the factory never changes (absent means true); `finished: true` for a status the tracker's workflow counts as finished | `ticket` | `{ id, column, inScope?, finished? }` |
 | `board.move` | write | required | moves a ticket to a lane | `id, lane` | `nothing` |
 | `board.moveItem` | write | required | moves a card to a lane | `itemId, lane` | `nothing` |
 | `board.archiveItem` | write | `archive` | takes a card off the board (abandoned tickets) | `itemId` | `nothing` |
-| `board.items` | read | required | the cards of this repository (a shared board's other cards only with repoScoped: false) | `{ lane, repoScoped }` | `[{ itemId, column, status, number, key, title, url, state, repo, labels, assignees, parent, stateReason, severity, inScope?, handsOff? }] (inScope absent means true; handsOff: a status that belongs to people, no lane)` |
+| `board.items` | read | required | the cards of this repository (a shared board's other cards only with repoScoped: false) | `{ lane, repoScoped }` | `[{ itemId, column, status, number, key, title, url, state, repo, labels, assignees, parent, stateReason, severity, inScope?, handsOff?, finished? }] (inScope absent means true; handsOff: a status that belongs to people, no lane; finished: a status the tracker's workflow counts as finished, which board sync never moves a ticket out of unless it is the Done lane's, absent means false)` |
 | `board.fields.get` | read | `customFields` | the triage fields of a ticket | `id` | `{ severity, impact, complexity, fixRisk, confidence, reopens }` |
 | `board.fields.set` | write | `customFields` | sets triage fields | `id, values` | `nothing` |
 | `board.fields.ensure` | admin | `customFields` | creates missing triage fields (or lists them for a person) | `{ log, dryRun }` | `[name]` |

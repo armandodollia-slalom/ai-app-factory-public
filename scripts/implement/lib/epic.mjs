@@ -26,7 +26,7 @@ import { copyOverlay } from '../../pipeline/lib/overlay.mjs';
 import { prsDisabled, runTags } from '../../pipeline/lib/run-tags.mjs';
 import { loadState, metricsFile } from '../../pipeline/lib/state.mjs';
 import { readOutage } from '../../pipeline/lib/outage.mjs';
-import { acquireLock, appendJsonl, log as defaultLog, nowIso, readJson, releaseLock, run, sleep, tail, writeJson } from '../../pipeline/lib/util.mjs';
+import { PR_MARKER, acquireLock, appendJsonl, log as defaultLog, nowIso, readJson, releaseLock, run, sleep, tail, writeJson } from '../../pipeline/lib/util.mjs';
 import { ticketDir, writeTicket } from '../../board/lib/source.mjs';
 import { metaFor } from '../../board/lib/ticket-format.mjs';
 import { worktreeFor } from './batch.mjs';
@@ -725,6 +725,10 @@ async function epicFlow(env) {
   return { results, epic: { key: epic.key, outcome, reason, prs, branches: units.map((u) => u.branch) } };
 }
 
+// The body a re-run fix goes onto an open group PR with when the host's copy of the body could not be read. It carries
+// the factory's marker (PR_MARKER), so board sync still refreshes the PR.
+export const fallbackGroupBody = (unit) => `Fix ${unit.keys.join(', ')}: ${unit.group.title} (${PR_MARKER}).`;
+
 // One unit, from its worktree to its PR. Returns { outcome, results, pr, reason }.
 async function deliverUnit(env, unit, units, epicWt) {
   const { config, epic, tickets, deps, E, note, only, epicBase } = env;
@@ -873,7 +877,7 @@ async function deliverUnit(env, unit, units, epicWt) {
     const merged = results.filter((x) => DONE.has(x.outcome) && state.stories?.[x.key]?.merged);
     const held = state.units?.[unit.id]?.delivery ?? {};
     const joinedParity = paritySection(runParity()?.results);
-    const prBody = io.prBody?.(openPr) ?? `Fix ${unit.keys.join(', ')}: ${unit.group.title}`;
+    const prBody = io.prBody?.(openPr) ?? fallbackGroupBody(unit);
     const out = await deliverFinished(config, wtConfig, {
       ...shared,
       title: null,

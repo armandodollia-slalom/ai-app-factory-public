@@ -5,6 +5,7 @@ import { writeText } from '../redact.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { analysisDir } from './runner.mjs';
+import { COMPLETED } from './outcome.mjs';
 import { suppressionsText } from './suppressions.mjs';
 import { withMarkedSection } from '../util.mjs';
 
@@ -69,14 +70,15 @@ export function toolFindings(report) {
 export const isToolFinding = (f) => f?.source === 'tool' || String(f?.id ?? '').startsWith('tool:');
 
 // What the implementer gets in a fix bounce: exactly the findings, nothing to argue with.
-export function fixTaskText(report, { bounce, bounces }) {
+// `broken`: the report's tool rows whose run completed earlier in the fix loop and no longer does (the last fix broke
+// it, a build that stopped compiling): the implementer gets their failure to repair before anything else.
+export function fixTaskText(report, { bounce, bounces, broken = [] }) {
   const lines = report.findings.slice(0, 60).map((f) => `- [${f.severity === 'blocking' ? 'blocking' : 'fix'}] ${f.tool} ${f.rule} at ${f.file ?? '(no file)'}${f.line ? `:${f.line}` : ''}: ${f.message}`);
+  const failures = broken.map((t) => `- ${t.id} did not complete: ${String(t.error ?? t.status).slice(0, 500)}`);
   return [
-    `Static analysis (fix bounce ${bounce} of ${bounces}; this is not a review round): the repository's analysis tools report these findings on code this change introduced. Fix exactly these, change nothing else, and finish.`,
-    'They are facts a tool proves, not opinions: they cannot be disputed. A finding you believe is a false positive may be suppressed inline only with a justification comment on the same or previous line; the reviewers see every suppression.',
-    'Never change a finding\'s state in a scanner\'s own system (accept, ignore, mark false positive, dismiss): only a person does that there.',
-    '',
-    ...lines,
+    `Static analysis (fix bounce ${bounce} of ${bounces}; this is not a review round): ${report.findings.length ? 'the repository\'s analysis tools report these findings on code this change introduced. Fix exactly these, change nothing else, and finish.' : 'the last fix stopped an analysis tool from completing. Fix that, change nothing else, and finish.'}`,
+    ...(failures.length ? ['', 'These tools completed before the last fix and do not now, so their findings cannot be checked. Fix what the last change broke (the build, most often) so they complete:', ...failures] : []),
+    ...(report.findings.length ? ['', 'They are facts a tool proves, not opinions: they cannot be disputed. A finding you believe is a false positive may be suppressed inline only with a justification comment on the same or previous line; the reviewers see every suppression.', 'Never change a finding\'s state in a scanner\'s own system (accept, ignore, mark false positive, dismiss): only a person does that there.', '', ...lines] : []),
     ...(report.findings.length > 60 ? [`- ... and ${report.findings.length - 60} more of the same tools`] : []),
   ].join('\n');
 }
@@ -152,16 +154,18 @@ function changedText(source) {
 const SSTART = '<!-- static-analysis:start -->';
 const SEND = '<!-- static-analysis:end -->';
 
+// The statuses of a tool that did not run, or did not run to completion: its findings are not known.
+const FAILED = ['error', 'timeout', 'missing', 'licence'];
+
 // The PR body's "Static analysis" section from the reports of the PR's commits (the latest per slot) and the fix-loop
 // records: tools run, fixed before review, still open, follow-ups on pre-existing code.
 export function staticAnalysisSection(reports, { fixLoops = [], head = null, slot = null, source = null, observed = null, distinct = null, runs = null } = {}) {
   const list = (reports ?? []).filter(Boolean);
   if (!list.length && !fixLoops.length && !runs) return '';
   const latest = list.sort((a, b) => String(b.ts).localeCompare(String(a.ts)))[0] ?? null;
-  const RAN = ['ok', 'findings'];
   // A tool that errored, timed out or was missing did not run: it is never listed as run (council C10, Opus 3).
-  const ran = [...new Set(list.flatMap((r) => r.tools.filter((t) => RAN.includes(t.status)).map((t) => t.id)))];
-  const failed = list.flatMap((r) => r.tools.filter((t) => ['error', 'timeout', 'missing', 'licence'].includes(t.status)));
+  const ran = [...new Set(list.flatMap((r) => r.tools.filter((t) => COMPLETED.includes(t.status)).map((t) => t.id)))];
+  const failed = list.flatMap((r) => r.tools.filter((t) => FAILED.includes(t.status)));
   const fixed = fixLoops.reduce((n, r) => n + (r.fixed ?? 0), 0);
   const bounces = fixLoops.reduce((n, r) => n + (r.bounces ?? 0), 0);
   // Open findings on the head, each distinct finding once.
@@ -187,10 +191,14 @@ export function staticAnalysisSection(reports, { fixLoops = [], head = null, slo
   lines.push(`- Tools run: ${ran.join(', ') || 'none'}`);
   if (failed.length) {
     lines.push(`- Did not run: ${failed.length}`);
-    for (const t of failed.slice(0, 10)) lines.push(`  - ${t.id} (${t.status})${t.error ? `: ${String(t.error).slice(0, 160)}` : ''}`);
+    // `partial`: a run that did not complete found these before it stopped; they are incomplete, so never judged.
+    for (const t of failed.slice(0, 10)) lines.push(`  - ${t.id} (${t.status})${t.error ? `: ${String(t.error).slice(0, 160)}` : ''}${t.partial ? `, ${t.partial} finding(s) from the part that ran not judged` : ''}`);
   }
   lines.push(`- Fixed before review: ${fixed} finding(s) (${bounces} harness fix bounce(s), outside the review rounds)`);
-  const openCount = `${open.length}${open.length ? ` (${open.filter((f) => f.severity === 'blocking').length} blocking)` : ''}`;
+  // What a tool that did not run (missing, licence) or did not complete (error, timeout) would find is not known: the
+  // count covers the tools that completed.
+  const unknown = [...new Set((latest?.tools ?? []).filter((t) => FAILED.includes(t.status)).map((t) => t.id))];
+  const openCount = `${open.length}${open.length ? ` (${open.filter((f) => f.severity === 'blocking').length} blocking)` : ''}${unknown.length ? `; not known for ${unknown.join(', ')} (did not run or did not complete)` : ''}`;
   lines.push(covers ? `- Still open on this head: ${openCount}` : latest ? `- Still open on ${at(source.sha)}: ${openCount}; on this head: not known (no report for it)` : '- Still open on this head: not known (no report for it)');
   for (const f of open.slice(0, 10)) lines.push(`  - ${f.tool} \`${f.rule}\` ${f.file ?? ''}${f.line ? `:${f.line}` : ''}${f.severity === 'blocking' ? '' : ' (not blocking)'}`);
   if (observed != null && observed > open.length) lines.push(`- Across the story's ${runs ?? 'analysis'} analysis run(s): ${observed} observation(s) of ${distinct} distinct open finding(s) (a finding seen in several runs is counted once per run here)`);

@@ -1,5 +1,5 @@
 {
-  "$comment": "Static analysis for .NET (docs/ai-pipeline/analysis.md). roslyn-security: the .NET SDK's own security analyzers (CA2xxx, CA3xxx, CA5xxx; Microsoft.CodeAnalysis.NetAnalyzers, MIT) from a full rebuild with AnalysisModeSecurity=All, read from the build output (msbuild format): a solution build cannot write one SARIF ErrorLog per project from the command line without changing the repository's MSBuild files, which the factory does not do. It rebuilds the solution, so it runs at story level, in the PR check and in CI, not in every pair round. nuget-audit: `dotnet list package --vulnerable --include-transitive`, a report separate from restore's NU1901-NU1904 warnings, so a NoWarn of those codes (as the reference eShop has in Directory.Build.props) does not silence it; NuGetAuditSuppress items still apply and are listed as suppressions. Both were run against documentation only here, not against a real build.",
+  "$comment": "Static analysis for .NET (docs/ai-pipeline/analysis.md). roslyn-security: the .NET SDK's own security analyzers (CA2xxx, CA3xxx, CA5xxx; Microsoft.CodeAnalysis.NetAnalyzers, MIT) from a full rebuild with AnalysisModeSecurity=All, read from the build output (msbuild format): a solution build cannot write one SARIF ErrorLog per project from the command line without changing the repository's MSBuild files, which the factory does not do. It rebuilds the solution, so it runs at story level, in the PR check and in CI, not in every pair round. A build that did not compile (an error outside its CA rules, failOnDroppedErrors) or whose restore failed (exit 1 with no CA diagnostic) is a failed run, never a clean one. nuget-audit: `dotnet list package --vulnerable --include-transitive`, a report separate from restore's NU1901-NU1904 warnings, so a NoWarn of those codes (as the reference eShop has in Directory.Build.props) does not silence it; NuGetAuditSuppress items still apply and are listed as suppressions. It exits 0 with vulnerabilities in the report. Its parser fails a run whose output has no JSON report (the restore or the list could not reach a source), whose report has an error-level problem (a source NuGet refused), or that printed restore's NU1900 or NU1905 (the vulnerability data could not be fetched, or an audit source has none). Package sources without vulnerability data (a local folder, a feed that publishes none) and no audit source give a report like a clean one, a known limit: add an <auditSources> entry for https://data.nuget.org/v3/index.json to nuget.config. What was run: both commands' failure paths, a build with CA5351, a build that does not compile, and the audit with and without vulnerability data, captured with .NET SDK 10.0.302 on macOS arm64 whose only sources were a closed loopback port, a local folder and a fake feed on loopback (analysis/test/fixtures/captures.json). Not run against a real application's build or nuget.org.",
   "vars": {
     "solution": { "candidates": ["*.slnx", "*.sln", "*.slnf"] }
   },
@@ -11,8 +11,7 @@
       "parse": "lines",
       "scope": "changed-lines",
       "baseline": "lines",
-      "lens": "clean-code",
-      "okExit": [0, 1]
+      "lens": "clean-code"
     },
     "roslyn-security": {
       "description": "the .NET SDK's security analyzers on a full rebuild",
@@ -25,7 +24,7 @@
       "baseline": "merge-base",
       "block": { "levels": ["error"], "rules": ["CA2100", "CA3001", "CA3002", "CA3003", "CA3004", "CA3006", "CA3007", "CA3008", "CA3011", "CA3012", "CA5350", "CA5351", "CA5359", "CA5364", "CA5386", "CA5397"] },
       "lens": "security",
-      "okExit": [0, 1],
+      "failOnDroppedErrors": true,
       "timeoutSec": 1800
     },
     "nuget-audit": {

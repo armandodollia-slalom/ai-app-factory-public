@@ -8,8 +8,7 @@
       "parse": "lines",
       "scope": "changed-lines",
       "baseline": "lines",
-      "lens": "clean-code",
-      "okExit": [0, 1]
+      "lens": "clean-code"
     },
     "eslint-security": {
       "description": "eslint-plugin-security on the changed files",
@@ -47,10 +46,6 @@
       },
       "lens": "security",
       "missingPattern": "eslint-plugin-security is not installed",
-      "okExit": [
-        0,
-        1
-      ],
       "errorPattern": "getSourceCode is not a function",
       "exclude": [
         "e2e/**",

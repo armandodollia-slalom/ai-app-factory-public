@@ -6,7 +6,8 @@
 // (native: the tool scanned only the commit range; lines: on changed lines; merge-base: not reported at the merge-base).
 // Findings already on the base are reported but do not fail the job. Which findings a change introduces is decided by
 // decide.mjs, the same file the local slots run. Exit 1 when the change introduces a finding the
-// tool's block list names, or when a tool cannot run (a required check fails closed).
+// tool's block list names, or when a tool cannot run or its run did not complete (outcome.mjs; a required check fails
+// closed).
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -15,6 +16,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { identify, stripRulePrefix, toolGitEnv, toolSandbox } from './baseline.mjs';
 import { changedMap, decide } from './decide.mjs';
 import { parserFor } from './parsers.mjs';
+import { filterRules, runFailure } from './outcome.mjs';
 import { commandValidator, installBinary, pruneData, ruleSet } from './fetch.mjs';
 import { expandSecretEnv, severityOf, triageOf } from './commercial.mjs';
 
@@ -120,9 +122,13 @@ async function runTool(id, t, { cwd, vars }) {
     const parser = t.parse.startsWith('module:') ? await import(pathToFileURL(path.join(here, t.parse.slice(7))).href) : await parserFor(t.parse);
     let raw = parser.parse(text, { root: cwd });
     if (vars.ruleDirs?.length) raw = raw.map((f) => ({ ...f, rule: stripRulePrefix(f.rule, vars.ruleDirs, cwd) }));
-    if (t.ruleFilter?.length) raw = raw.filter((f) => t.ruleFilter.some((x) => (x.endsWith('*') ? String(f.rule).startsWith(x.slice(0, -1)) : x === f.rule)));
-    if (!raw.length && r.status !== 0 && !(t.okExit ?? [0, 1]).includes(r.status)) throw new Error(`${id} failed (exit ${r.status}): ${String(r.stderr).trim().slice(-500)}`);
-    return identify(cwd, id, raw);
+    // A run that did not complete fails the job (outcome.mjs, the rule the local slots apply; a null status is a
+    // signal's). The output's tail goes with it, a secret scanner's stderr only: its stdout may hold what it matched.
+    const { kept, dropped } = filterRules(t, raw);
+    const failure = runFailure({ ...t, id }, { exit: r.status, parsed: raw, dropped });
+    const shown = String(t.secretValues ? r.stderr ?? '' : all).trim().slice(-500);
+    if (failure) throw new Error(shown ? `${failure}: ${shown}` : failure);
+    return identify(cwd, id, kept);
   } finally {
     fs.rmSync(out, { force: true });
   }

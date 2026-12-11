@@ -82,11 +82,12 @@ export function epicColumn(columns) {
   return 'backlog';
 }
 
-// Moves every epic card to the lane its stories call for. Returns the epics moved.
+// Moves every epic card to the lane its stories call for. Returns the epics moved. An epic a person finished in a status
+// other than Done's (Closed) stays there; one in Done still follows its stories.
 export function syncEpicColumns(config, items = listItems(config), { log = () => {}, dryRun = false } = {}) {
   const moved = [];
   for (const epic of items.filter((i) => i.labels.includes(config.board.epicLabel))) {
-    if (epic.handsOff) continue;
+    if (epic.handsOff || (epic.finished && epic.column !== 'done')) continue;
     const stories = items.filter((i) => i.parent === epic.number);
     const target = epicColumn(stories.map((s) => (s.handsOff ? 'review' : s.state === 'CLOSED' ? 'done' : s.column)));
     if (epic.column === target) continue;

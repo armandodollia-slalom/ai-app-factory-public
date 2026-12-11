@@ -26,11 +26,7 @@
           "error"
         ]
       },
-      "lens": "security",
-      "okExit": [
-        0,
-        1
-      ]
+      "lens": "security"
     }
   },
   "stages": {

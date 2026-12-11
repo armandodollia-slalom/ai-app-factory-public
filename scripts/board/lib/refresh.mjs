@@ -1,6 +1,7 @@
-// `board sync`: keeps the pipeline's open PRs mergeable. A pipeline PR that the code host reports as DIRTY only
-// because of the union-merged metrics logs (see pipeline/lib/base-merge.mjs) gets the latest base merged in a
-// temporary checkout and pushed, so its checks run again and it can merge; a real conflict is reported.
+// `board sync`: keeps the pipeline's open PRs mergeable. A pipeline PR (under a factory branch prefix, with the
+// factory's marker line in its description) that the code host reports as DIRTY only because of the union-merged
+// metrics logs (see pipeline/lib/base-merge.mjs) gets the latest base merged in a temporary checkout and pushed, so its
+// checks run again and it can merge; a real conflict is reported.
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -10,6 +11,7 @@ import { mergeLatestBase } from '../../pipeline/lib/base-merge.mjs';
 import { copyOverlay } from '../../pipeline/lib/overlay.mjs';
 import { setting } from '../../pipeline/lib/settings.mjs';
 import { hostFor } from '../../pipeline/lib/hosts/index.mjs';
+import { PR_MARKER } from '../../pipeline/lib/util.mjs';
 
 // The open PRs and one PR's merge state, as { number, headRefName, baseRefName, mergeStateStatus } (the host's merge
 // state in upper case: DIRTY, UNKNOWN, CLEAN, ...; from `mergeable` where a host lists no merge state).
@@ -39,8 +41,30 @@ function removeTree(dir, log) {
 
 const pauseMs = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 
-export function refreshDirtyPrs(config, { log = () => {}, list = null, mergeBase = mergeLatestBase, gitImpl = git, stateOf = null, pause = pauseMs, tries = 4 } = {}) {
+// Whether an open PR under a factory prefix is the factory's: its description carries the factory's marker line
+// (PR_MARKER). A team that names branches by initials can have a person's PR under the prefix, and a refresh pushes to
+// it. Logs why a PR is left alone; a description that cannot be read (the read fails, or the host returns no PR: null)
+// leaves only that PR alone.
+function factoryOwned(pr, bodyOf, log) {
+  const unread = (reason) => (log(`#${pr.number}: its description could not be read (${reason}): left alone`), false);
+  let body;
+  try {
+    body = bodyOf(pr.number);
+  } catch (error) {
+    return unread(error.message);
+  }
+  if (body == null) return unread('the host returned no PR');
+  if (String(body).includes(PR_MARKER)) return true;
+  log(`#${pr.number}: ${pr.headRefName} is under a factory prefix but its description has no "${PR_MARKER}" line, so it is not the factory's: left alone`);
+  return false;
+}
+
+export function refreshDirtyPrs(config, { log = () => {}, list = null, mergeBase = mergeLatestBase, gitImpl = git, stateOf = null, pause = pauseMs, tries = 4, bodyOf = null } = {}) {
   const prefixes = pipelinePrefixes(config);
+  const readBody = bodyOf ?? ((n) => {
+    const pr = hostFor(config).sync.pr.get(n);
+    return pr ? (pr.body ?? '') : null;
+  });
   const states = list && stateOf ? null : prStates(config);
   const prs = (list ?? states.list)();
   const refreshed = [];
@@ -60,7 +84,7 @@ export function refreshDirtyPrs(config, { log = () => {}, list = null, mergeBase
     if (state !== pr.mergeStateStatus) log(`#${pr.number}: mergeability ${state.toLowerCase()} after GitHub recomputed it`);
     return state;
   };
-  for (const pr of prs.filter((p) => ['DIRTY', 'UNKNOWN'].includes(p.mergeStateStatus) && prefixes.some((x) => p.headRefName.startsWith(x)) && ['DIRTY', 'UNKNOWN'].includes(settled(p)))) {
+  for (const pr of prs.filter((p) => ['DIRTY', 'UNKNOWN'].includes(p.mergeStateStatus) && prefixes.some((x) => p.headRefName.startsWith(x)) && ['DIRTY', 'UNKNOWN'].includes(settled(p)) && factoryOwned(p, readBody, log))) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pr-refresh-'));
     // No git hooks anywhere in the temporary checkout (the graphify hooks would build a graph with read-only
     // cache folders in it on checkout and on merge).

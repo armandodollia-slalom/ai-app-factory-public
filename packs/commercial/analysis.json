@@ -16,10 +16,6 @@
       "parse": "sarif",
       "scope": "repo",
       "baseline": "merge-base",
-      "okExit": [
-        0,
-        1
-      ],
       "timeoutSec": 1800,
       "lens": "security",
       "missingPattern": "semgrep: command not found|'semgrep' is not recognized",
@@ -75,9 +71,6 @@
       "parse": "sarif",
       "scope": "repo",
       "baseline": "merge-base",
-      "okExit": [
-        0
-      ],
       "timeoutSec": 3600,
       "lens": "security",
       "missingPattern": "codeql: command not found|'codeql' is not recognized",
@@ -134,11 +127,6 @@
       "parse": "sarif",
       "scope": "repo",
       "baseline": "merge-base",
-      "okExit": [
-        0,
-        1,
-        3
-      ],
       "timeoutSec": 1800,
       "lens": "security",
       "missingPattern": "snyk: command not found|'snyk' is not recognized",
@@ -210,11 +198,6 @@
       "parse": "sarif",
       "scope": "repo",
       "baseline": "merge-base",
-      "okExit": [
-        0,
-        1,
-        3
-      ],
       "timeoutSec": 1800,
       "lens": "security",
       "missingPattern": "snyk: command not found|'snyk' is not recognized",
@@ -320,9 +303,6 @@
       "parse": "sarif",
       "scope": "repo",
       "baseline": "merge-base",
-      "okExit": [
-        0
-      ],
       "timeoutSec": 3600,
       "lens": "security",
       "missingPattern": "cx: command not found|'cx' is not recognized",
@@ -355,7 +335,7 @@
           "adapter": "check-only"
         },
         "verified": false,
-        "verifiedNote": "Flags from the scan create reference (--report-format sarif, --output-path, --output-name, default name cx_result); the exit code on findings is not documented, so the definition reads findings from the SARIF report and a non-zero exit without a report fails closed.",
+        "verifiedNote": "Flags from the scan create reference (--report-format sarif, --output-path, --output-name, default name cx_result); the scan page's exit codes are 0 (every scanner completed) and 1-5 (one or several scanners failed), none on findings, so the definition reads findings from the SARIF report and a non-zero exit, which skips the copy, fails closed.",
         "docs": [
           "https://docs.checkmarx.com/en/34965-68643-scan.html",
           "https://docs.checkmarx.com/en/34965-112039-sarif-output-for-checkmarx-one--example-for-github-action-.html",
@@ -368,15 +348,12 @@
       "enabled": false,
       "description": "Veracode Pipeline Scan of a built artifact",
       "licence": "LicenseRef-Veracode",
-      "run": "umask 077 && mkdir -p \"{cache}/home/.veracode\" && printf '[default]\\nveracode_api_key_id = %s\\nveracode_api_key_secret = %s\\n' \"$VERACODE_API_KEY_ID\" \"$VERACODE_API_KEY_SECRET\" > \"{cache}/home/.veracode/credentials\" && HOME=\"{cache}/home\" java -jar \"{veracodePipelineScan}\" --file \"{veracodeArtifact}\" --json_output_file \"{out}\"; s=$?; rm -f \"{cache}/home/.veracode/credentials\"; exit $s",
+      "run": "umask 077 && mkdir -p \"{cache}/home/.veracode\" && printf '[default]\\nveracode_api_key_id = %s\\nveracode_api_key_secret = %s\\n' \"$VERACODE_API_KEY_ID\" \"$VERACODE_API_KEY_SECRET\" > \"{cache}/home/.veracode/credentials\" && HOME=\"{cache}/home\" java -jar \"{veracodePipelineScan}\" --file \"{veracodeArtifact}\" --json_output_file \"{out}\"; s=$?; rm -f \"{cache}/home/.veracode/credentials\"; [ \"$s\" -ge 1 ] && [ \"$s\" -le 200 ] && s=1; exit $s",
       "output": "{out}",
       "parse": "module:{packs}/commercial/parsers/veracode-pipeline.mjs",
       "sample": "{packs}/commercial/parsers/veracode-sample.json",
       "scope": "repo",
       "baseline": "merge-base",
-      "okExit": [
-        0
-      ],
       "timeoutSec": 3600,
       "lens": "security",
       "severity": {
@@ -409,7 +386,7 @@
           "adapter": "check-only"
         },
         "verified": false,
-        "verifiedNote": "Unverified. Parameters (--file, --json_output_file, default results.json) from the Pipeline Scan parameters page; credentials go in a credentials file the definition writes from the environment for the scan's own HOME and deletes afterwards (printf is a shell builtin, so the values never appear on a command line). No public schema of results.json was found: the parser reads the 0-5 severity scale Veracode's SARIF converter documents and the fields findings[].severity, cwe_id, files.source_file.file/line. Pipeline Scan's exit code counts flaws, so a missing report, not the exit code, is the failure signal.",
+        "verifiedNote": "Unverified. Parameters (--file, --json_output_file, default results.json) from the Pipeline Scan parameters page; credentials go in a credentials file the definition writes from the environment for the scan's own HOME and deletes afterwards (printf is a shell builtin, so the values never appear on a command line). No public schema of results.json was found: the parser reads the 0-5 severity scale Veracode's SARIF converter documents and the fields findings[].severity, cwe_id, files.source_file.file/line. Pipeline Scan's exit code counts flaws (1-200, its status codes page), so a missing report, not the exit code, is the failure signal: the command turns a flaw count into 1, because a count of 129-159 from a command line reads as a shell's report of a signal (outcome.mjs).",
         "docs": [
           "https://docs.veracode.com/r/r_pipeline_scan_commands",
           "https://docs.veracode.com/r/t_run_pipeline_scan",

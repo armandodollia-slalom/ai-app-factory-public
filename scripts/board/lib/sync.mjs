@@ -2,7 +2,10 @@
 // start of every `pipeline implement run`.
 //  - Story issues that are closed as completed (a merged PR with `Closes #N` closes its issue) move to Done, and
 //    their late outcome is recorded for the implement decision log (PR merged, human commits, BUG-*
-//    stories that name them). Closed as not planned or duplicate: recorded once as abandoned, not moved.
+//    stories that name them). Closed as not planned or duplicate: recorded once as abandoned, not moved. A ticket in a
+//    finished status of the tracker's workflow other than Done's (Closed, Won't Do) stays there: logged once per status,
+//    its late outcome and epic evidence recorded the first time when the factory ran it (a teammate's gets neither).
+//    Reopened, it is forgotten, so the next close counts as the first.
 //  - Their section on the epic's evidence comment shows Done.
 //  - Failed story cards labeled `escalation-resolved` (a human answered the escalation questions) and no
 //    longer `needs-human` move back to Ready; `pipeline implement requeue` runs them.
@@ -19,13 +22,14 @@ import { readEpicEvidence, upsertEpicEvidence } from './epics.mjs';
 import { featureVideo } from './evidence.mjs';
 import { resolvedLabel } from './escalation.mjs';
 import { applyEvent, issueComments, latestMarker, postComment } from './flow.mjs';
-import { abandonedReason, recordAbandoned, recordLateOutcome } from './outcomes.mjs';
+import { abandonedReason, factoryRun, recordAbandoned, recordLateOutcome } from './outcomes.mjs';
 import { git } from '../../pipeline/lib/git.mjs';
 import { gateConfig, gateOff } from '../../review-gate/lib/config.mjs';
 import { realGh } from '../../review-gate/lib/github.mjs';
 import { syncGate } from '../../review-gate/lib/sync.mjs';
 import { refreshDirtyPrs } from './refresh.mjs';
 import { setting } from '../../pipeline/lib/settings.mjs';
+import { readJson, writeJson } from '../../pipeline/lib/util.mjs';
 
 // The review gate's step of the sync, with the real GitHub. Returns { reopens, regated, reopenedLabel }.
 export function reviewGateSync(config, items, { log = () => {} } = {}) {
@@ -91,11 +95,62 @@ export function syncVideos(config, items, { findVideo = (pr, key) => featureVide
   return added;
 }
 
-export function syncBoard(config, { listStories, log = () => {}, findVideo, gate = reviewGateSync } = {}) {
+// The tickets board sync left in a finished status that is not Done's, with that status: { "<KEY>": "<status>" }.
+const leftFinishedFile = (config) => path.join(config.mainRoot ?? config.root, setting(config, 'stateDir'), 'board-sync', 'left-finished.json');
+
+export function syncBoard(config, { listStories, log = () => {}, findVideo, gate = reviewGateSync, refresh = refreshDirtyPrs } = {}) {
   const items = listItems(config);
   const done = [];
   const outcomes = [];
   const archived = [];
+  const left = [];
+  const leftFile = leftFinishedFile(config);
+  const leftSeen = { ...readJson(leftFile, {}) };
+  // What a closed story's card reaching Done records: its section on the epic's evidence and its late outcome.
+  const bookkeep = (item) => {
+    try {
+      if (item.parent) upsertEpicEvidence(config, { epicNumber: item.parent, storyNumber: item.number, key: item.key, story: { status: 'done' } });
+    } catch (error) {
+      log(`${item.key}: epic evidence not updated: ${error.message}`);
+    }
+    try {
+      const late = recordLateOutcome(config, item.key, { listStories });
+      if (late) {
+        outcomes.push(item.key);
+        log(`${item.key}: outcome recorded (PR ${late.prMerged ? 'merged' : 'not merged'}, ${late.humanCommits ?? '?'} human commit(s)${late.bugStories.length ? `, bugs: ${late.bugStories.join(', ')}` : ''}).`);
+      }
+    } catch (error) {
+      log(`${item.key}: could not record the late outcome: ${error.message}`);
+    }
+  };
+  // A ticket the tracker's workflow has in a finished status other than Done's (a teammate closed it): never moved. It
+  // is logged once per status. Its bookkeeping runs the first time it is left, and only when the factory ran it here: a
+  // teammate's ticket gets no evidence comment on its parent, and a left ticket costs no tracker write after.
+  let leftChanged = false;
+  // A left ticket that is open again (a person reopened it, the factory may run it again) is forgotten, so a later close
+  // into the same status is logged and bookkept again.
+  for (const item of items) {
+    if (item.key && item.state !== 'CLOSED' && Object.hasOwn(leftSeen, item.key)) {
+      delete leftSeen[item.key];
+      leftChanged = true;
+    }
+  }
+  const leave = (item) => {
+    if (!left.includes(item.key)) left.push(item.key);
+    if (leftSeen[item.key] === item.status) return;
+    log(`${item.key} is in ${item.status}, a finished status that is not ${config.board.columns.done}: board sync leaves it there.`);
+    if (!Object.hasOwn(leftSeen, item.key) && factoryRun(config, item.key)) bookkeep(item);
+    leftSeen[item.key] = item.status;
+    leftChanged = true;
+  };
+  const saveLeft = () => {
+    if (!leftChanged) return;
+    try {
+      writeJson(leftFile, leftSeen);
+    } catch (error) {
+      log(`board sync: ${leftFile} not written: ${error.message}`);
+    }
+  };
   const moveClosed = (list) => {
   // Abandoned (closed as not planned or duplicate): recorded once, and its card archived from the board, in whatever
   // column it is (council C5: spent tickets still showed as Done).
@@ -111,24 +166,15 @@ export function syncBoard(config, { listStories, log = () => {}, findVideo, gate
     }
   }
   for (const item of list.filter((i) => i.key && i.state === 'CLOSED' && i.column !== 'done' && !abandonedReason(i) && !i.labels.includes(config.board.epicLabel))) {
+    if (item.finished) {
+      leave(item);
+      continue;
+    }
     setColumn(config, item.itemId, 'done');
     log(`#${item.number} ${item.key} closed; moved to ${config.board.columns.done}.`);
     item.column = 'done';
     done.push(item.key);
-    try {
-      if (item.parent) upsertEpicEvidence(config, { epicNumber: item.parent, storyNumber: item.number, key: item.key, story: { status: 'done' } });
-    } catch (error) {
-      log(`${item.key}: epic evidence not updated: ${error.message}`);
-    }
-    try {
-      const late = recordLateOutcome(config, item.key, { listStories });
-      if (late) {
-        outcomes.push(item.key);
-        log(`${item.key}: outcome recorded (PR ${late.prMerged ? 'merged' : 'not merged'}, ${late.humanCommits ?? '?'} human commit(s)${late.bugStories.length ? `, bugs: ${late.bugStories.join(', ')}` : ''}).`);
-      }
-    } catch (error) {
-      log(`${item.key}: could not record the late outcome: ${error.message}`);
-    }
+    bookkeep(item);
   }
   };
   moveClosed(items);
@@ -156,16 +202,17 @@ export function syncBoard(config, { listStories, log = () => {}, findVideo, gate
       log(`board: closed cards not moved after the gate: ${error.message.split('\n')[0]}`);
     }
   }
+  saveLeft();
   let refreshed = [];
   try {
-    refreshed = refreshDirtyPrs(config, { log });
+    refreshed = refresh(config, { log });
   } catch (error) {
     log(`PR refresh: ${error.message.split('\n')[0]}`);
   }
   const reopened = [...new Set([...gated.reopens, ...reopenedItems(config, items, gated.reopenedLabel).map((i) => i.key)])].filter((k) => !resolved.includes(k));
   const epics = syncEpicColumns(config, items, { log });
   const videos = syncVideos(config, items, { log, ...(findVideo ? { findVideo } : {}) });
-  return { done, outcomes, archived, epics, videos, requeued, resolved, reopened, regated: gated.regated, refreshed, storyRounds: storyRounds(config, items) };
+  return { done, left, outcomes, archived, epics, videos, requeued, resolved, reopened, regated: gated.regated, refreshed, storyRounds: storyRounds(config, items) };
 }
 
 // Backlog cards whose story review a person answered with a change (`escalation-resolved`, no `needs-human`): the

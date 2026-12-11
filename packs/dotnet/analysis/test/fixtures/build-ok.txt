@@ -1,0 +1,9 @@
+/r/src/Lib/Class1.cs(4,67): warning CA5351: Hash uses a broken cryptographic algorithm MD5 (https://learn.microsoft.com/dotnet/fundamentals/code-analysis/quality-rules/ca5351) [/r/src/Lib/Lib.csproj]
+
+Build succeeded.
+
+/r/src/Lib/Class1.cs(4,67): warning CA5351: Hash uses a broken cryptographic algorithm MD5 (https://learn.microsoft.com/dotnet/fundamentals/code-analysis/quality-rules/ca5351) [/r/src/Lib/Lib.csproj]
+    1 Warning(s)
+    0 Error(s)
+
+Time Elapsed 00:00:02.75

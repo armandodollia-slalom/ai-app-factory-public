@@ -97,8 +97,8 @@ Notes on each definition, as the pack records them:
 - `snyk-code`: Exit codes and flags from the CLI's own help (snyk@1.1308.4). Server mode waits for Snyk's check on the head; Snyk's findings API is not read (findings come from the local CLI run).
 - `snyk-open-source`: Exit codes and flags from the CLI's own help (snyk@1.1308.4).
 - `sonarqube`: Web API paths from SonarSource's web API reference (api/qualitygates/project_status with pullRequest, api/issues/search with pullRequest). SonarQube Server does not return the analysed commit of a pull request (a SonarSource community answer), so the head binding comes from the scanner's check on the host, which is required.
-- `checkmarx`: Flags from the scan create reference (--report-format sarif, --output-path, --output-name, default name cx_result); the exit code on findings is not documented, so the definition reads findings from the SARIF report and a non-zero exit without a report fails closed.
-- `veracode`: Unverified. Parameters (--file, --json_output_file, default results.json) from the Pipeline Scan parameters page; credentials go in a credentials file the definition writes from the environment for the scan's own HOME and deletes afterwards (printf is a shell builtin, so the values never appear on a command line). No public schema of results.json was found: the parser reads the 0-5 severity scale Veracode's SARIF converter documents and the fields findings[].severity, cwe_id, files.source_file.file/line. Pipeline Scan's exit code counts flaws, so a missing report, not the exit code, is the failure signal.
+- `checkmarx`: Flags from the scan create reference (--report-format sarif, --output-path, --output-name, default name cx_result); the scan page's exit codes are 0 (every scanner completed) and 1-5 (one or several scanners failed), none on findings, so the definition reads findings from the SARIF report and a non-zero exit, which skips the copy, fails closed.
+- `veracode`: Unverified. Parameters (--file, --json_output_file, default results.json) from the Pipeline Scan parameters page; credentials go in a credentials file the definition writes from the environment for the scan's own HOME and deletes afterwards (printf is a shell builtin, so the values never appear on a command line). No public schema of results.json was found: the parser reads the 0-5 severity scale Veracode's SARIF converter documents and the fields findings[].severity, cwe_id, files.source_file.file/line. Pipeline Scan's exit code counts flaws (1-200, its status codes page), so a missing report, not the exit code, is the failure signal: the command turns a flaw count into 1, because a count of 129-159 from a command line reads as a shell's report of a signal (outcome.mjs).
 <!-- /generated:commercial-definitions -->
 
 ### Verification
@@ -114,7 +114,10 @@ Gaps stated plainly:
 
 - **Snyk, Checkmarx One and Veracode in server mode** wait for the vendor's check on the head. Their findings APIs are not read, so in server mode severities and triage stay in the vendor's UI. For findings in the fix loop, use local mode as well.
 - **Veracode Pipeline Scan's** `results.json` has no public schema. The parser reads the fields Veracode's own SARIF converter documents.
-- **Checkmarx's** exit code on findings is not documented. The definition trusts the SARIF report, and fails closed without one.
+- **Checkmarx's** exit codes say only whether its scanners completed (0, or 1 to 5 when one or more failed). None is for
+  findings. The definition reads findings from the SARIF report, and fails closed without one.
+- **Snyk's** exit 3 (no supported project, so nothing was scanned) is a
+  [run that did not complete](../ai-pipeline/analysis.md#a-run-that-did-not-complete), never a clean one.
 - **The default check names** (`SonarQube Code Analysis`, `code/snyk`, `semgrep-cloud-platform/scan`, ...) depend on how the client installed the integration. Set `check` to the exact name the client's pull requests show.
 
 ## Your own scanner service

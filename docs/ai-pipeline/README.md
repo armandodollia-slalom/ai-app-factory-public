@@ -311,6 +311,35 @@ Behaviour that falls short of the design, stated once; each is described where i
   the factory's, so the pre-push check of its interactive sessions does not run. A ticket's trace bundle carries the
   records of one member, the one whose checkout moved the card. A member's retro commits its lessons on a branch of the
   workspace on that machine only, for a person to merge. Proven rules are not supported in a member yet.
+- **The command deny list matches text** ([internals.md](../internals.md#guards)). It stops a command written out, in
+  any case, with quotes or backslashes inside its words, split over lines with a continuation, or inside a heredoc.
+  It does not stop a command whose words are made when it runs: a variable (`$VAR`), a substitution (`$(...)`),
+  `eval`, a decoded string, brace expansion (`frob{nicate,}`, `cmd -{X,A}`), `xargs` building the command from its
+  input, or a shell function that passes `"$@"` on. Nor does it stop a script or a response file
+  (`tool @switches.rsp`) written with Write or Edit and then used, an interpreter that starts the program with its
+  name split, or a program the agent runs (a test, a build step) that runs the command itself. A hook that times out
+  does not block the call.
+- **Analysis tools that cannot tell a missing input from a clean run** ([analysis.md](analysis.md#default-tools)).
+  `nuget-audit` with package sources that publish no vulnerability data (a local folder, a feed without it) and no
+  audit source gets a report like a clean audit, exit 0. The fix is in the repository's `nuget.config`: an
+  `<auditSources>` entry for `https://data.nuget.org/v3/index.json`. A repository-wide `NoWarn` of NU1900 or NU1905
+  hides the warnings that make such a run fail, so it reads clean again.
+- **psalm-taint's report path** ([analysis.md](analysis.md#default-tools)). The tool (off by default, never run) passes
+  `--report={out}`, and its `output` reads `{out}.sarif`, but the local runner and the CI script both read `{out}`
+  whatever `output` says. Psalm picks the report's format from the file's extension, which `.out` is not, so expect
+  it to fail until its command is checked against a real psalm.
+- **A command-line tool's exits 129 to 159 count as a signal** ([analysis.md](analysis.md#a-run-that-did-not-complete)).
+  A tool run through `sh -c` and killed by signal n exits 128 + n, so a `run` string that exits 129 to 159 is a run
+  that did not complete. A tool whose own failure code falls in that range reads the same, and the message says so.
+- **Board sync and finished tickets** ([board.md](board.md#board-sync)). Azure Boards and Linear still move closed
+  tickets to Done: only the Jira adapter marks a ticket in a finished status other than the Done lane's as one board
+  sync leaves alone. A left ticket is forgotten only when a sync sees it open again, so one reopened and closed again
+  into the same status between two syncs is not logged or bookkept again, and the entry of a ticket that leaves the
+  board stays in `left-finished.json`. A person's `board event <KEY> closed` or `board claim` on such a ticket still
+  moves it. A ticket the factory ran but whose run record is gone (a cleared state folder) gets no bookkeeping.
+- **The PR refresh trusts the marker line** ([board.md](board.md#board-sync)). The marker counts anywhere in the
+  description, so a person who pastes a factory description into their own PR under a factory prefix opts it in. A
+  factory PR whose marker a person removed is left alone and may stay conflicting.
 - **Bitbucket Cloud** cannot bind a merge to a commit; the harness re-reads the head just before merging
   ([providers](../providers/README.md#capabilities-not-assumptions)).
 

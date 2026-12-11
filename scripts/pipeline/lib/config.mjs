@@ -6,7 +6,8 @@ import { expandHome, isInside, run } from './util.mjs';
 import { policyTopologyProblems } from './policy-topology.mjs';
 import { councilProblems, fixedSeatProblems, intercomProblems } from './council-config.mjs';
 import { ORCHESTRATED, poolProblems, poolWarnings } from './pool.mjs';
-import { configAnalysisProblems } from './analysis/config.mjs';
+import { analysisWarnings, configAnalysisProblems } from './analysis/config.mjs';
+import { denyCommandProblems } from './command-guard.mjs';
 import { withAnalysisGate } from './analysis/ci.mjs';
 import { INSTALL_ROOT, SCRIPTS_DIR, allowedValues, baseRefOf, defaultSettings, setting, settingsProblems } from './settings.mjs';
 import { ConfigError, readJsonFile } from './config-error.mjs';
@@ -272,6 +273,9 @@ function poolOverlayProblems(overlay) {
 // warnings for a loaded config.
 const warners = new Set();
 export const addConfigWarning = (check) => warners.add(check);
+// Registered here, not in analysis/config.mjs: the two import each other, and when this module loads first that one is
+// evaluated before `warners` exists.
+addConfigWarning((config) => analysisWarnings(config));
 export function configWarnings(config) {
   return [...warners].flatMap((check) => {
     try {
@@ -331,6 +335,9 @@ export function loadConfig(stage = null, root = repoRoot()) {
   // Static analysis (opt-in): a bad tool, parser, scope, slot or pin fails here, not halfway through a pair round.
   const analysis = configAnalysisProblems(config);
   if (analysis.length) throw new ConfigError(`${label}: ${analysis.join('; ')}`);
+  // A deny pattern that does not compile fails here, so the hook denies every pipeline agent call rather than none.
+  const denyCommands = denyCommandProblems(config);
+  if (denyCommands.length) throw new ConfigError(`${label}: ${denyCommands.join('; ')}`);
   // Settings that work but not as written: a warning, once per command, never a failure.
   config.warnings = [...poolWarnings(config), ...configWarnings(config)];
   for (const w of config.warnings) {

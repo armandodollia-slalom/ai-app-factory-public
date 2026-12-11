@@ -26,6 +26,7 @@
     "denyPaths": [],
     "denyHosts": [],
     "denyRepos": [],
+    "denyCommands": [],
     "installReadable": false,
     "networkOpen": false
   },

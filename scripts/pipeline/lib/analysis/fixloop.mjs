@@ -9,7 +9,8 @@ import { runTags } from '../run-tags.mjs';
 import { resolveAnalysis } from './config.mjs';
 import { readReport, reportsDir, staticAnalysisSection, writeReport, fixTaskText } from './report.mjs';
 import fs from 'node:fs';
-import { autoFix, recordPrefixes, runSlot, slotHash, touchedFiles, uncommittedInScope } from './runner.mjs';
+import { NO_CHANGED_FILE, autoFix, recordPrefixes, runSlot, slotHash, touchedFiles, uncommittedInScope } from './runner.mjs';
+import { COMPLETED } from './outcome.mjs';
 import { isTestFile, testRunners } from '../../../feature-verification/lib/runners.mjs';
 import { setting } from '../settings.mjs';
 
@@ -28,6 +29,8 @@ export async function fixLoop(config, slot, { cwd, base, deps, bounces = null, l
   let bounce = 0;
   let report;
   const wall = { tools: 0 };
+  // The tools whose run completed at least once in this loop.
+  const completed = new Set();
   for (;;) {
     const files = touchedFiles(cwd, base);
     const ran = await autoFix(config, resolved.stages[slot], { cwd, files, exec: deps.exec, signal, resolved });
@@ -39,15 +42,24 @@ export async function fixLoop(config, slot, { cwd, base, deps, bounces = null, l
     report = cached ?? (await runSlot(config, slot, { cwd, base, exec: deps.exec, signal, resolved, deadline }));
     if (!cached) wall.tools += report.tools.reduce((n, t) => n + (t.wallMs ?? 0), 0);
     for (const f of report.findings) if (!seen.has(f.id)) seen.set(f.id, f);
-    if (!report.findings.length || bounce >= budget) break;
+    // A tool that completed earlier in this loop and errors now: the last fix broke its run (a build that stopped
+    // compiling). It bounces with its failure, never ends the loop as clean. A tool that errors from the first run on
+    // is not bounced: nothing the loop did caused it, and it may be the machine's (the PR body names it).
+    const broken = report.tools.filter((t) => t.status === 'error' && completed.has(t.id));
+    for (const t of report.tools) if (COMPLETED.includes(t.status)) completed.add(t.id);
+    if ((!report.findings.length && !broken.length) || bounce >= budget) break;
     bounce++;
-    deps.log?.(`${label}static analysis: ${report.findings.length} finding(s); fix bounce ${bounce} of ${budget}`);
+    deps.log?.(`${label}static analysis: ${report.findings.length} finding(s)${broken.length ? `, ${broken.map((t) => t.id).join(', ')} did not complete` : ''}; fix bounce ${bounce} of ${budget}`);
     // not-routed: tool findings, the harness's own facts, always the code agent's
-    await deps.askImplementer(fixTaskText(report, { bounce, bounces: budget }), bounce);
+    await deps.askImplementer(fixTaskText(report, { bounce, bounces: budget, broken }), bounce);
     deps.commit(`${label}fix static analysis findings (bounce ${bounce})`);
   }
+  // Fixed: gone from the last report of a tool that completed there, or of a tool scoped to the change that was skipped
+  // because the change no longer has a file it reads (the fix took that change back out). A tool that did not complete
+  // says nothing about its earlier findings.
   const open = new Set(report.findings.map((f) => f.id));
-  const fixedList = [...seen.values()].filter((f) => !open.has(f.id));
+  const checked = new Set(report.tools.filter((t) => COMPLETED.includes(t.status) || (t.status === 'skipped' && t.error === NO_CHANGED_FILE)).map((t) => t.id));
+  const fixedList = [...seen.values()].filter((f) => !open.has(f.id) && checked.has(f.tool));
   report.fixLoop = { bounces: bounce, budget, autoFixed, fixed: fixedList.length, open: report.findings.length, toolWallMs: wall.tools };
   report.fixedBeforeReview = fixedList.map((f) => ({ id: f.id, tool: f.tool, rule: f.rule, file: f.file, line: f.line, severity: f.severity }));
   writeReport(config, report);

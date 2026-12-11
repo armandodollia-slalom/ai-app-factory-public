@@ -70,8 +70,8 @@ function setup() {
   const marks = path.join(root, '..', `marks-${path.basename(root)}.mjs`);
   fs.writeFileSync(scan, SCANNER);
   fs.writeFileSync(marks, MARKS);
-  const leaks = { licence: 'MIT', run: [process.execPath, scan, 'git', '{out}', '{range}'], worktreeRun: [process.execPath, scan, 'dir', '{out}', '{files}'], output: '{out}', parse: 'sarif', scope: 'repo', baseline: 'native', lens: 'security', block: { rules: ['*'] }, okExit: [0], env: { FAKE_ALLOW: `${ALLOWED},factoryfake` } };
-  const lint = { licence: 'MIT', run: [process.execPath, marks, '{out}', '{files}'], output: '{out}', parse: 'sarif', scope: 'changed-lines', baseline: 'lines', lens: 'security', block: { rules: ['*'] }, okExit: [0] };
+  const leaks = { licence: 'MIT', run: [process.execPath, scan, 'git', '{out}', '{range}'], worktreeRun: [process.execPath, scan, 'dir', '{out}', '{files}'], output: '{out}', parse: 'sarif', scope: 'repo', baseline: 'native', lens: 'security', block: { rules: ['*'] }, env: { FAKE_ALLOW: `${ALLOWED},factoryfake` } };
+  const lint = { licence: 'MIT', run: [process.execPath, marks, '{out}', '{files}'], output: '{out}', parse: 'sarif', scope: 'changed-lines', baseline: 'lines', lens: 'security', block: { rules: ['*'] } };
   const analysis = { tools: { leaks, lint }, stages: { story: ['leaks', 'lint'] }, ci: { jobs: [{ id: 'secrets', name: 'Secret scan', tools: ['leaks'] }, { id: 'lint', name: 'Line rules', tools: ['lint'] }] } };
   const config = { root, mainRoot: root, stateDir: '.factory/state', metricsDir: '.factory/metrics', baseRef: 'main', project: { languages: [] }, featureVerification: { precheck: {} }, analysis };
   git('init', '-q', '-b', 'main');
@@ -155,6 +155,47 @@ test('a base that moved on after the branch started is judged from the merge-bas
   assert.equal(v.failed, false);
 });
 
+// A run that did not complete fails on both sides (outcome.mjs): a tool that exits 1 and prints nothing, a build
+// that failed outside its rules with failOnDroppedErrors, a tool a signal stopped after it printed a finding, and a
+// command line whose shell exits 137 because a signal stopped its first step. A linter whose ruleFilter keeps only
+// some rules, exiting 1 on the others, completed on both sides.
+test('local slot and CI script agree on which runs did not complete', async () => {
+  const root = tmp('parity-outcome-');
+  const git = gitIn(root);
+  const prints = (text, code) => [process.execPath, '-e', `process.stdout.write(${JSON.stringify(text)}); process.exit(${code})`];
+  const common = { licence: 'MIT', scope: 'repo', baseline: 'native', lens: 'security', block: { rules: ['*'] } };
+  const tools = {
+    quiet: { ...common, run: [process.execPath, '-e', 'process.exit(1)'], parse: 'lines', okExit: [0, 1] },
+    filtered: { ...common, run: prints('src/a.x:3:5: error [no-unused-vars] unused variable\n', 1), parse: 'lines', ruleFilter: ['security/*'] },
+    broken: { ...common, run: prints('src/a.x(3,5): error XY0001: does not build [p]\nsrc/b.x(4,1): warning SEC1: kept [p]\n', 1), parse: 'msbuild', ruleFilter: ['SEC*'], failOnDroppedErrors: true },
+    killed: { ...common, run: [process.execPath, '-e', "process.stdout.write('src/b.x:1:1: error [bad-thing] half done\\n', () => process.kill(process.pid, 'SIGKILL'))"], parse: 'lines' },
+    shellKilled: { ...common, run: `"${process.execPath}" -e "process.stdout.write('src/b.x:1:1: error [bad-thing] half done\\n', () => process.kill(process.pid, 'SIGKILL'))" && echo done`, parse: 'lines' },
+  };
+  const ids = Object.keys(tools);
+  const analysis = { tools, stages: { story: ids }, ci: { jobs: ids.map((id) => ({ id, name: id, tools: [id] })) } };
+  const config = { root, mainRoot: root, stateDir: '.factory/state', metricsDir: '.factory/metrics', baseRef: 'main', project: { languages: [] }, featureVerification: { precheck: {} }, analysis };
+  git('init', '-q', '-b', 'main');
+  write(root, '.gitignore', '.factory/state/\n');
+  const resolved = resolveAnalysis(config, { installRoot: INSTALL });
+  for (const o of ciOutputs(config, { provider: 'github-actions', installRoot: INSTALL, resolved })) if (o.path) write(root, o.path, o.content);
+  git('add', '-A');
+  git('commit', '-qm', 'base');
+  onBranch({ root, git }, 'feat/outcome', { 'src/b.x': 'one\n' });
+  const report = await runSlot(config, 'story', { cwd: root, base: 'main', resolved });
+  const local = Object.fromEntries(report.tools.map((t) => [t.id, t.status === 'error' ? 'failed' : 'completed']));
+  const ci = {};
+  for (const id of ids) {
+    const out = path.join(root, '..', `ci-${path.basename(root)}-${id}.json`);
+    const r = spawnSync(process.execPath, ['.factory/bin/analysis/ci.mjs', '--job', id, '--base', 'main', '--json', out], { cwd: root, encoding: 'utf8' });
+    const j = JSON.parse(fs.readFileSync(out, 'utf8'));
+    assert.equal(r.status !== 0, j.failed, `${id}: exit status and verdict agree`);
+    ci[id] = j.findings.some((f) => f.verdict === 'error') ? 'failed' : 'completed';
+  }
+  assert.deepEqual(local, ci, 'local and CI disagree on a run');
+  assert.deepEqual(ci, { quiet: 'failed', filtered: 'completed', broken: 'failed', killed: 'failed', shellKilled: 'failed' });
+  assert.deepEqual(report.findings, [], 'a failed run judges nothing');
+});
+
 test('the rendered CI data carries each tool\'s scope and whether its findings are secret values; the decision file is rendered', () => {
   const s = setup();
   const data = JSON.parse(fs.readFileSync(path.join(s.root, '.factory/bin/analysis/jobs.json'), 'utf8'));
@@ -192,7 +233,7 @@ function setupSast({ leave = false } = {}) {
   const git = gitIn(root);
   const grep = path.join(root, '..', `grep-${path.basename(root)}.mjs`);
   fs.writeFileSync(grep, GREP);
-  const sast = { licence: 'MIT', run: [process.execPath, grep, '{out}', '{mergeBase}'], output: '{out}', parse: 'sarif', scope: 'repo', baseline: 'native', lens: 'security', block: { rules: ['*'] }, okExit: [0], ...(leave ? { env: { LEAVE: '1' } } : {}) };
+  const sast = { licence: 'MIT', run: [process.execPath, grep, '{out}', '{mergeBase}'], output: '{out}', parse: 'sarif', scope: 'repo', baseline: 'native', lens: 'security', block: { rules: ['*'] }, ...(leave ? { env: { LEAVE: '1' } } : {}) };
   const analysis = { tools: { sast }, stages: { story: ['sast'] }, ci: { jobs: [{ id: 'sast', name: 'Security patterns (SAST)', tools: ['sast'] }] } };
   const config = { root, mainRoot: root, stateDir: '.factory/state', metricsDir: '.factory/metrics', baseRef: 'main', project: { languages: [] }, featureVerification: { precheck: {} }, analysis };
   git('init', '-q', '-b', 'main');

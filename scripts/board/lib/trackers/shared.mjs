@@ -137,7 +137,9 @@ export function ticket(t) {
 
 // The flat board item shape the board stage uses (board.mjs listItems), from a normalised ticket. `inScope` is false
 // for a ticket outside the team's board (Jira's board scope): the factory leaves it alone. `handsOff` is true for a status that belongs to people (no lane).
-export function boardItem(config, t, { itemId = t.id, lane = null, status = null, repo = null, fields = {}, inScope = true, handsOff = false } = {}) {
+// `finished` is true for a status the tracker's own workflow counts as finished (the Done lane's own status too): board sync
+// never moves a finished ticket that is outside Done.
+export function boardItem(config, t, { itemId = t.id, lane = null, status = null, repo = null, fields = {}, inScope = true, handsOff = false, finished = false } = {}) {
   return {
     itemId,
     column: lane,
@@ -158,6 +160,7 @@ export function boardItem(config, t, { itemId = t.id, lane = null, status = null
     fields,
     inScope,
     handsOff,
+    finished,
     ticket: t,
   };
 }

@@ -21,6 +21,7 @@ import { dedupe, expandSecretEnv, severityOf, triageOf } from './commercial.mjs'
 import { repoEnv } from '../isolation.mjs';
 import { classify, identify, stripRulePrefix, toolGitEnv, toolSandbox } from './baseline.mjs';
 import { parserFor, parseLines } from './parsers.mjs';
+import { COMPLETED, filterRules, runFailure } from './outcome.mjs';
 import { addedSuppressions } from './suppressions.mjs';
 import { isSecretTool } from './secrets.mjs';
 import { changedMap, decide, settleSecretFindings } from './decide.mjs';
@@ -139,13 +140,16 @@ const argvOf = (cmd) => (Array.isArray(cmd) ? [cmd[0], cmd.slice(1)] : process.p
 const matchesExt = (tool, f) => (!tool.extensions || tool.extensions.some((e) => f.endsWith(e))) && !(tool.exclude?.length && matchesAny(f, tool.exclude));
 
 // Runs one tool. Returns { id, status: ok | findings | missing | error | timeout | skipped, wallMs, findings (raw,
-// identified), output (tail), error }.
+// identified), output (tail), error, partial (a run that did not complete: how many findings went unjudged) }.
+// Why a tool scoped to changed lines or files is skipped: the change has no file it reads, so it has nothing to report.
+export const NO_CHANGED_FILE = 'no changed file for this tool';
+
 export async function runTool(config, tool, { cwd, files = [], base = null, mergeBase = null, outDir, exec = runAsync, signal = null, extraVars = {} }) {
   const t0 = Date.now();
   const done = (o) => ({ id: tool.id, wallMs: Date.now() - t0, findings: [], output: '', error: null, ...o });
   if (tool.builtin === PRECHECK_TOOL) return runPrecheck(config, tool, { cwd, files, exec, signal, t0 });
   const mine = tool.scope === 'repo' ? files : files.filter((f) => matchesExt(tool, f));
-  if (tool.scope !== 'repo' && !mine.length) return done({ status: 'skipped', error: 'no changed file for this tool' });
+  if (tool.scope !== 'repo' && !mine.length) return done({ status: 'skipped', error: NO_CHANGED_FILE });
   fs.mkdirSync(outDir, { recursive: true });
   const out = path.join(outDir, `${tool.id}.out`);
   fs.rmSync(out, { force: true });
@@ -189,7 +193,6 @@ export async function runTool(config, tool, { cwd, files = [], base = null, merg
   } catch (error) {
     return done({ status: 'error', error: `${tool.id}: its output could not be read (${tool.parse}): ${error.message}`, output: tail(`${r.stdout}${r.stderr}`, 2000) });
   }
-  if (!raw.length && r.status !== 0 && !(tool.okExit ?? [0, 1]).includes(r.status)) return done({ status: 'error', error: `${tool.id} failed (exit ${r.status}) and reported nothing`, output: tail(`${r.stdout}${r.stderr}`, 2000) });
   // A tool that reports more than this tool entry is for (a build's every analyzer) keeps the rules it names.
   if (dirs.length) raw = raw.map((f) => ({ ...f, rule: stripRulePrefix(f.rule, dirs, cwd) }));
   // A secret scanner's findings keep rule, file, line and fingerprint, never the matched text: the snippet is dropped and
@@ -202,8 +205,12 @@ export async function runTool(config, tool, { cwd, files = [], base = null, merg
     }
     raw = raw.map((f) => ({ ...f, snippet: null, message: redact(String(f.message ?? '')), redacted: true }));
   }
-  if (tool.ruleFilter?.length) raw = raw.filter((f) => tool.ruleFilter.some((r) => (r.endsWith('*') ? String(f.rule).startsWith(r.slice(0, -1)) : r === f.rule)));
-  return done({ status: raw.length ? 'findings' : 'ok', findings: identify(cwd, tool.id, raw) });
+  // A run that did not complete (outcome.mjs) is a failure whose findings are never judged: they are incomplete, and
+  // the merge-base is never analysed for them. `partial` says how many the part that ran found.
+  const { kept, dropped } = filterRules(tool, raw);
+  const failure = runFailure(tool, { exit: r.signal ? null : r.status, parsed: raw, dropped });
+  if (failure) return done({ status: 'error', error: failure, output: tail(all, 2000), partial: kept.length });
+  return done({ status: kept.length ? 'findings' : 'ok', findings: identify(cwd, tool.id, kept) });
 }
 
 // precheck: each configured linter on the changed files of its extension, read like `factory lint` reads them. A linter
@@ -341,7 +348,8 @@ export async function baseFindings(config, tool, { cwd, mergeBase, files, exec =
 const reportListOf = (tool) => (tool.lens === CLEAN_CODE_LENS ? 'cleanCode' : 'findings');
 
 // Runs a slot's tools on the change from `base` to the working tree of `cwd` and returns the report (not written).
-//   { version, slot, sha, base, mergeBase, configHash, tools: [{ id, status, wallMs, error, introduced, preexisting }],
+//   { version, slot, sha, base, mergeBase, configHash,
+//     tools: [{ id, status, wallMs, error, partial, introduced, preexisting }],
 //     findings (introduced, each with severity and lens), preexisting, suppressions }
 export async function runSlot(config, slot, { cwd = config.root, base, ids = null, files = null, exec = runAsync, signal = null, resolved = resolveAnalysis(config), deadline = Infinity } = {}) {
   const requested = ids ?? resolved.stages[slot] ?? [];
@@ -374,13 +382,13 @@ export async function runSlot(config, slot, { cwd = config.root, base, ids = nul
         r = why ? { id: tool.id, status: 'skipped', wallMs: 0, findings: [], error: null, note: why } : await runTool(config, tool, { cwd, files: touched, base, mergeBase, outDir, exec, signal, extraVars: resolved.vars });
         // A tool that reads commits (Betterleaks on the commit range) does not see what is not committed yet: its
         // worktreeRun reads those files, and what it finds on their changed lines counts as introduced.
-        const dirty = tool.worktreeRun && ['ok', 'findings'].includes(r.status) ? (tool.scope === 'repo' ? uncommitted : uncommitted.filter((f) => touched.includes(f))) : [];
+        const dirty = tool.worktreeRun && COMPLETED.includes(r.status) ? (tool.scope === 'repo' ? uncommitted : uncommitted.filter((f) => touched.includes(f))) : [];
         // A commit-reading tool that did not run, or whose read of the uncommitted files failed, did not see them.
-        if (tool.worktreeRun && uncommitted.length && !['ok', 'findings'].includes(r.status) && r.status !== 'skipped') unseen.push({ tool: tool.id, files: uncommitted.slice(0, 50), why: r.error ?? r.status });
+        if (tool.worktreeRun && uncommitted.length && !COMPLETED.includes(r.status) && r.status !== 'skipped') unseen.push({ tool: tool.id, files: uncommitted.slice(0, 50), why: r.error ?? r.status });
         if (dirty.length) {
           const w = await runTool(config, { ...tool, run: tool.worktreeRun, scope: 'changed-files' }, { cwd, files: dirty, base, mergeBase, outDir, exec, signal, extraVars: resolved.vars });
           r.wallMs += w.wallMs;
-          if (['ok', 'findings'].includes(w.status)) {
+          if (COMPLETED.includes(w.status)) {
             const seen = new Set(r.findings.map(spot));
             worktreeOnly = classify(w.findings, { scope: 'changed-files', baseline: 'lines', changed, base: [] }).introduced.filter((f) => !seen.has(spot(f)));
             if (worktreeOnly.length) r.status = 'findings';
@@ -399,7 +407,8 @@ export async function runSlot(config, slot, { cwd = config.root, base, ids = nul
         release();
       }
       // The shared decision (decide.mjs, the same code the CI script runs): introduced or already on the base, and for
-      // a secret tool, whether the matched value itself is on the base (then a note naming where, not a block).
+      // a secret tool, whether the matched value itself is on the base (then a note naming where, not a block). An
+      // `error` result has no findings (runTool), so nothing of a failed run is introduced or bounced on.
       const judged = decide({ scope: tool.scope, baseline: tool.baseline, secretValues: isSecretTool(tool) }, r.findings, { cwd, changed, base: base0, mergeBase });
       const settledDirty = isSecretTool(tool) && worktreeOnly.length ? settleSecretFindings(cwd, worktreeOnly, { mergeBase }) : { introduced: worktreeOnly, preexisting: [] };
       const introduced = [...judged.introduced, ...settledDirty.introduced];
@@ -411,7 +420,7 @@ export async function runSlot(config, slot, { cwd = config.root, base, ids = nul
       report.triaged.push(...triaged.map((f) => ({ ...decorate(f), triage: triageOf(f), justification: f.triage?.justification ?? null })));
       report[reportListOf(tool)].push(...introduced.filter((f) => !triaged.includes(f)).map(decorate));
       report.preexisting.push(...preexisting.map(decorate));
-      report.tools.push({ id: tool.id, status: r.status, wallMs: r.wallMs, error: r.error, note: r.note, output: r.status === 'error' ? r.output : undefined, introduced: introduced.length, preexisting: preexisting.length });
+      report.tools.push({ id: tool.id, status: r.status, wallMs: r.wallMs, error: r.error, note: r.note, output: r.status === 'error' ? r.output : undefined, ...(r.partial !== undefined ? { partial: r.partial } : {}), introduced: introduced.length, preexisting: preexisting.length });
     }
     // The same weakness at the same place from two tools (a commercial scanner beside the open-source ones) is one finding.
     report.findings = dedupe(report.findings);

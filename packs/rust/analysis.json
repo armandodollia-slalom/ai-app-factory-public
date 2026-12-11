@@ -33,10 +33,6 @@
         ]
       },
       "lens": "security",
-      "okExit": [
-        0,
-        1
-      ],
       "data": [
         {
           "id": "rustsec-advisory-db",

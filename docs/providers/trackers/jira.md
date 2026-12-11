@@ -40,6 +40,10 @@ Many teams share one Jira project, so the factory acts only on its team's ticket
 - `tracker.createFields` holds raw field values by id (`{ "customfield_10100": "Team A" }`) set on every ticket the factory creates, so it lands inside the filter. They are merged under the factory's own fields, so `createFields` can't set the summary, labels or description. The factory then checks the new ticket is in scope: up to 5 checks, 2 s apart, blocking (the search index lags). A ticket created outside the scope, or one whose check keeps failing (the error is in the message), is closed with a comment and the create fails.
 - A new ticket "blocked by" a ticket that is off the board or in a hands-off status is created without that `Blocks` link (it would write to the blocker); nothing is written to the blocker and the create returns it in `skippedBlockers` with the reason. A `tracker.board.id` that cannot be read is a `config` error naming the id.
 - `tracker.handsOff` names statuses that belong to people (`QA`, `Ready for Regression`, even in the Done category). A ticket in one has no lane and reads as open. The factory never moves, comments on or changes it (every write is refused), but still reads its comments and fields, and open lists include it. `board sync` leaves it where it is.
+- A ticket in a Done-category status other than the Done lane's own status (Closed, Won't Do) is finished: it reads
+  as closed, and `board sync` leaves it there instead of moving it to the Done lane. It is logged once
+  per status. A workflow that maps a factory lane other than Done to a Done-category status (Pending Review on
+  Resolved, say) has its tickets in that lane left in place too ([board sync](../../ai-pipeline/board.md#board-sync)).
 
 ## Trace bundles
 

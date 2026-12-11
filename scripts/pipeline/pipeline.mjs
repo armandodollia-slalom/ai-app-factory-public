@@ -14,6 +14,7 @@ import { listEscalations, loadState, setActiveStory, updateState } from './lib/s
 import { activeStory } from './lib/stories.mjs';
 import { botSetup, botStatus } from './lib/bot-setup.mjs';
 import { mockupsDir } from './lib/tickets.mjs';
+import { commandGuard } from './lib/command-guard.mjs';
 import { factoryGuard } from './lib/factory-guard.mjs';
 import { pushInBackground } from './lib/sink.mjs';
 import { denyOutput, installGuard, networkGuard, storyGuard, foreignTestGuard, stackGuard, ticketWriteGuard } from './lib/story-guard.mjs';
@@ -78,7 +79,7 @@ Hooks (called by agent tool configs and .githooks)
 // The guards' reason to deny a tool call, or null. An allowed call is traced when it searches (search-calls.mjs: the
 // clean-code rules ask for graphify searches); a denied call searched nothing.
 function guardToolCall(config, toolCall) {
-  const reason = storyGuard(config, toolCall) ?? installGuard(config, toolCall) ?? networkGuard(config, toolCall) ?? ticketWriteGuard(config, toolCall) ?? foreignTestGuard(config, toolCall) ?? stackGuard(config, toolCall) ?? factoryGuard(config, toolCall);
+  const reason = storyGuard(config, toolCall) ?? installGuard(config, toolCall) ?? networkGuard(config, toolCall) ?? commandGuard(config, toolCall) ?? ticketWriteGuard(config, toolCall) ?? foreignTestGuard(config, toolCall) ?? stackGuard(config, toolCall) ?? factoryGuard(config, toolCall);
   if (!reason) recordGraphifyCall(toolCall);
   return reason;
 }

@@ -16,6 +16,7 @@ import { baselineVerdict } from '../../teststack/lib/images.mjs';
 import { CI_DATA } from '../lib/analysis/ci.mjs';
 import { baseFindings } from '../lib/analysis/runner.mjs';
 import { loadConfig } from '../lib/config.mjs';
+import { PR_MARKER } from '../lib/util.mjs';
 
 const INSTALL = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 const EMPTY_SARIF = '{"version":"2.1.0","runs":[]}';
@@ -63,7 +64,7 @@ test('baseFindings: the merge-base checkout has the overlay while the tool runs,
     seen.push(overlayIn(o.cwd));
     return { status: 0, stdout: EMPTY_SARIF, stderr: '' };
   };
-  const tool = { id: 'probe', scope: 'repo', run: ['node', '-e', '0'], parse: 'sarif', output: 'stdout', okExit: [0], timeoutSec: 30, baseline: 'merge-base' };
+  const tool = { id: 'probe', scope: 'repo', run: ['node', '-e', '0'], parse: 'sarif', output: 'stdout', timeoutSec: 30, baseline: 'merge-base' };
   const mergeBase = f.git(api, ['rev-parse', 'HEAD']).stdout.trim();
   const findings = await baseFindings(loadConfig(null, api), tool, { cwd: api, mergeBase, files: [], exec });
   assert.deepEqual(findings, []);
@@ -100,7 +101,7 @@ test('refreshDirtyPrs: the PR checkout has the overlay when the base is merged i
     seen.push(overlayIn(dir));
     return { merged: false, upToDate: true };
   };
-  const refreshed = refreshDirtyPrs(config, { list, stateOf: () => 'DIRTY', mergeBase, pause: () => {} });
+  const refreshed = refreshDirtyPrs(config, { list, stateOf: () => 'DIRTY', mergeBase, pause: () => {}, bodyOf: () => `Implements SHOP-1 (${PR_MARKER}).` });
   assert.deepEqual(refreshed, []);
   assertOverlaySeen(f, seen, api);
   assert.deepEqual(checkoutOf(f, api), before);

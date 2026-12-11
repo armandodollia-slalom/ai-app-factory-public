@@ -178,11 +178,20 @@ test('Jira Cloud and Azure Boards trackers pass the same suite against their fak
   resetTrackers();
   const j = trackerFor(boardCfg({ type: 'jira', deployment: 'cloud', url: jira.url, project: 'SHOP', auth: { user: '${FACTORY_TEST_JIRA_USER}', token: '${FACTORY_TEST_JIRA_TOKEN}' }, board: { id: 7 } }));
   noFail(await conformance('tracker', j, { write: true }));
+  // `finished` (a status the workflow counts as finished, never moved out of by board sync) is a boolean when present.
+  const finishedIsBoolean = (t) => {
+    const items = t.board.items({ repoScoped: true });
+    assert.ok(items.length, 'the board has cards to check');
+    for (const i of items) assert.ok(i.finished === undefined || typeof i.finished === 'boolean', `${i.itemId}: finished is ${JSON.stringify(i.finished)}`);
+    assert.ok(['boolean', 'undefined'].includes(typeof t.board.item({ id: items[0].number }).finished));
+  };
+  finishedIsBoolean(j);
   process.env.FACTORY_TEST_ADO_PAT = 'ado-pat';
   const ado = await trackerFake('azure', { prefix: '/tfs/DefaultCollection', auth: `Basic ${Buffer.from(':ado-pat').toString('base64')}` });
   resetTrackers();
   const a = trackerFor(boardCfg({ type: 'azure-boards', url: ado.url, project: 'Shop', auth: { token: '${FACTORY_TEST_ADO_PAT}' }, board: { team: 'Shop Team', board: 'Stories' } }));
   noFail(await conformance('tracker', a, { write: true }));
+  finishedIsBoolean(a);
 });
 
 test('GitHub host and GitHub Actions pass the suite against the in-memory GitHub (fake gh); GitLab and Azure DevOps hosts against theirs', async () => {

@@ -44,7 +44,7 @@ repository keeps in its own `.factory/` folder.
   "settings": {
     "baseRef": "origin/develop",
     "tracker": { "type": "jira", "url": "https://example.atlassian.net", "project": "SHOP" },
-    "storyGuard": { "denyHosts": ["example.invalid"] }
+    "storyGuard": { "denyHosts": ["example.invalid"], "denyCommands": ["\\bfrobnicate\\b"] }
   },
   "members": [
     { "name": "api", "repo": "https://git.example.com/shop/api.git", "mergeOrder": 1 },
@@ -93,6 +93,8 @@ It may hold only `members.<name>.folder` (for a listed member) and `settings`.
 ## The settings order
 
 In a member, later entries override earlier ones. Objects merge key by key, and a list replaces the list before it.
+So a member that sets its own `storyGuard.denyHosts` or `storyGuard.denyCommands` drops the workspace's entries of
+that list. Repeat them in the member's list to keep them.
 
 1. The engine's defaults (`scripts/pipeline/config.json`, then the stage's `config.json`).
 2. `factory-workspace.json` `settings`.

@@ -2,17 +2,33 @@
 // package and advisory, identified by the advisory and the package (not its version or framework), so the same
 // advisory at the merge-base is the same finding. Severity High and Critical are `error`, the rest `warning`.
 // This report is separate from restore's NU1901-NU1904 warnings: NoWarn does not hide it.
-const json = (text) => {
-  const t = String(text ?? '');
-  const i = t.indexOf('{');
-  if (i < 0) return null;
-  return JSON.parse(t.slice(i));
-};
+//
+// A run that did not produce a full report throws, so it is a failed run, never a clean audit. The shapes are the
+// commands' real output (test/fixtures/captures.json): a restore or a list that could not reach a source prints
+// `error NU1301: Unable to load the service index ...` lines and no JSON, and a list whose source NuGet refused writes
+// its report with a `problems` entry of level `error` and no package data. Both exit 1, which the run's check also
+// catches, and the parser says why. Restore's NU1900 (the vulnerability data could not be fetched) and NU1905 (an audit
+// source provides none) come with exit 0, so the parser fails on them (a NoWarn of either hides them). Package sources
+// without vulnerability data and no audit source give a report like a clean one (a known limit: an <auditSources>
+// entry for https://data.nuget.org/v3/index.json fixes it).
+const SHOWN = 300;
+const NO_DATA = /\bNU190[05]\b/;
+const firstError = (lines) => (lines.find((l) => /\berror\b/i.test(l)) ?? lines.find((l) => l.trim()) ?? '').trim().slice(0, SHOWN);
 
 export function parse(text) {
-  const doc = json(text);
-  if (!doc) return [];
+  const t = String(text ?? '');
+  const lines = t.split('\n');
+  const noData = lines.filter((l) => NO_DATA.test(l));
+  if (noData.length) throw new Error(`the vulnerability data could not be read: ${noData.map((l) => l.trim().slice(0, SHOWN)).join('; ')}`);
+  const i = t.search(/^\{/m);
+  if (i < 0) {
+    const why = firstError(lines);
+    throw new Error(`no JSON report: the restore or the list command failed${why ? ` (${why})` : ''}`);
+  }
+  const doc = JSON.parse(t.slice(i));
   if (!Array.isArray(doc.projects)) throw new Error('not `dotnet list package --format json` output (no "projects")');
+  const unread = (doc.problems ?? []).filter((p) => p?.level === 'error');
+  if (unread.length) throw new Error(`the vulnerability data could not be read: ${unread.map((p) => String(p.text ?? '').slice(0, SHOWN)).join('; ')}`);
   const out = [];
   const seen = new Set();
   for (const p of doc.projects) {
