@@ -98,6 +98,7 @@ export async function conformance(kind, adapter, { write = false, log = () => {}
         headNow = null;
       }
       await step('pr.setStatus', [headNow ?? git?.head?.(), { name: 'factory-conformance', state: 'success', description: 'factory adapter check' }], { need: open, quiet: true });
+      await step('pr.startChecks', [n], { expect: (v) => (Array.isArray(v?.started) && Array.isArray(v?.refused)) || 'no started and refused lists', need: open });
       await step('pr.requestReviewers', [n, []], { need: open, quiet: true });
       await step('pr.close', [n, { comment: 'factory adapter check done; closing.' }], { need: open, quiet: true });
       if (pushed) git.deleteBranch(branch);

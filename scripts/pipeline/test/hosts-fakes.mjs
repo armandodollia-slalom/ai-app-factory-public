@@ -226,6 +226,15 @@ export async function fakeAzure(prefix = '/tfs') {
       const id = Number(q.get('artifactId').split('/').pop());
       return [200, { value: state.prs.get(id)?.evaluations ?? [] }];
     }
+    // Queues the evaluation's build, as the "Queue" button of the pull request does.
+    const ev = /^\/coll\/Shop\/_apis\/policy\/evaluations\/([\w-]+)$/.exec(p);
+    if (ev && method === 'PATCH') {
+      const hit = [...state.prs.values()].flatMap((x) => x.evaluations ?? []).find((x) => x.evaluationId === ev[1]);
+      if (!hit) return [404, { message: 'the evaluation was not found' }];
+      if (hit.refuse) return [403, { message: 'TF401027: You need the Queue builds permission' }];
+      Object.assign(hit, { status: 'running', context: { ...hit.context, buildId: 900, isExpired: false, buildIsNotCurrent: false } });
+      return [200, hit];
+    }
     if (p === G) return [200, { id: 'R1', name: 'app', defaultBranch: 'refs/heads/main' }];
     if (p === `${G}/items`) {
       // A folder listing (scopePath, one level), or one file's content (path).

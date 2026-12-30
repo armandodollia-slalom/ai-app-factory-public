@@ -31,7 +31,7 @@ function checkout(specs) {
 
 // Runs the local step with stubbed stack, recorder and loader. The recorder acts like the e2e reporter: it replaces the
 // videos folder on every run and lists each spec's test, failed, with its kept video (kept and listed, never rendered).
-async function deliver({ root, cases, specs, key = 'feat/x', tickets = null, scope = { video: true, api: false }, scenarioLoad, loadError = () => null, defaultLoader = false, env = process.env }) {
+async function deliver({ root, cases, specs, key = 'feat/x', tickets = null, plans = [], scope = { video: true, api: false }, scenarioLoad, loadError = () => null, defaultLoader = false, env = process.env }) {
   const calls = [];
   const logs = [];
   const published = [];
@@ -75,7 +75,7 @@ async function deliver({ root, cases, specs, key = 'feat/x', tickets = null, sco
     },
   };
   const config = { prVideo: { specPatterns: ['e2e/*.spec.ts'], recordCmd: 'record {specs}' }, ...(scenarioLoad ? { featureVerification: { scenarioLoad } } : {}) };
-  const r = await produceLocal({ root, config, base: 'main', key, tickets, headSha: 'f00dfeed', host: { repo: 'acme/shop', fileUrl: (f, b) => `https://host/${b}/${f}` }, deps, log: (m) => logs.push(m), env });
+  const r = await produceLocal({ root, config, base: 'main', key, tickets, plans, headSha: 'f00dfeed', host: { repo: 'acme/shop', fileUrl: (f, b) => `https://host/${b}/${f}` }, deps, log: (m) => logs.push(m), env });
   return { r, calls, logs, section: published.at(-1) };
 }
 
@@ -174,17 +174,32 @@ test('tests mode loads nothing', async () => {
 test('a spec goes to the PR\'s ticket before an older ticket whose case it also names', async () => {
   const { root, cases } = checkout({ 'e2e/cart.spec.ts': ['TC-CART-1-01', 'TC-CART-3-01'], 'e2e/old.spec.ts': ['TC-CART-1-02'] });
   const loads = (calls) => calls.filter((c) => /^(load|record)/.test(c)).map((c) => c.replace(`${path.join(root, SCENARIOS)}/`, ''));
-  // The delivery's tickets, and a manual run's ticket from the branch name: the same grouping. A spec that names only
-  // an older ticket's cases goes to that ticket.
-  for (const opts of [{ tickets: ['CART-3'], key: 'feat/shop--g1' }, { key: 'feat/cart-3-checkout' }]) {
-    const { calls } = await deliver({ root, cases, specs: ['e2e/cart.spec.ts', 'e2e/old.spec.ts'], scenarioLoad: 'harness', ...opts });
-    assert.deepEqual(loads(calls), ['load branch cart-3', 'record branch e2e/cart.spec.ts', 'load branch cart-1', 'record branch e2e/old.spec.ts'], JSON.stringify(opts));
-  }
+  const specs = ['e2e/cart.spec.ts', 'e2e/old.spec.ts'];
+  // A manual run's ticket comes from the branch name: every changed spec is filmed, and one that names only an older
+  // ticket's cases goes to that ticket.
+  const manual = await deliver({ root, cases, specs, scenarioLoad: 'harness', key: 'feat/cart-3-checkout' });
+  assert.deepEqual(loads(manual.calls), ['load branch cart-3', 'record branch e2e/cart.spec.ts', 'load branch cart-1', 'record branch e2e/old.spec.ts']);
+  // A delivery films its own tickets' cases only.
+  const delivery = await deliver({ root, cases, specs, scenarioLoad: 'harness', tickets: ['CART-3'], key: 'feat/shop--g1' });
+  assert.deepEqual(loads(delivery.calls), ['load branch cart-3', 'record branch e2e/cart.spec.ts --grep TC-CART-3-01']);
+  assert.ok(delivery.logs.some((m) => /not filmed, no case of CART-3 in them: e2e\/old\.spec\.ts/.test(m)), delivery.logs.join('\n'));
   // A spec that names the cases of two of the PR's tickets is recorded once, after the first one's scenario, and says so.
   const two = checkout({ 'e2e/both.spec.ts': ['TC-CART-3-01', 'TC-CART-4-01'] });
   const { calls, logs } = await deliver({ ...two, specs: ['e2e/both.spec.ts'], tickets: ['CART-4', 'CART-3'], key: 'feat/shop--g1', scenarioLoad: 'harness' });
-  assert.deepEqual(loads(calls).map((c) => c.replace(`${path.join(two.root, SCENARIOS)}/`, '')), ['load branch cart-4', 'record branch e2e/both.spec.ts']);
+  assert.deepEqual(loads(calls).map((c) => c.replace(`${path.join(two.root, SCENARIOS)}/`, '')), ['load branch cart-4', 'record branch e2e/both.spec.ts --grep TC-CART-3-01|TC-CART-4-01']);
   assert.ok(logs.some((m) => /e2e\/both\.spec\.ts names cases of CART-4, CART-3: it is recorded once, after the scenario of CART-4/.test(m)), logs.join('\n'));
+});
+
+test('an epic\'s journeys are filmed with its tickets\' own cases', async () => {
+  const { root, cases } = checkout({ 'e2e/cart.spec.ts': ['TC-CART-3-01'], 'e2e/journey.spec.ts': ['TC-EPIC-5-01'], 'e2e/old.spec.ts': ['TC-CART-1-01'] });
+  const { calls } = await deliver({ root, cases, specs: ['e2e/cart.spec.ts', 'e2e/journey.spec.ts', 'e2e/old.spec.ts'], tickets: ['CART-3'], plans: ['EPIC-5'], key: 'epic/shop' });
+  assert.deepEqual(calls, ['up branch', 'record branch e2e/cart.spec.ts e2e/journey.spec.ts --grep TC-CART-3-01|TC-EPIC-5-01', 'down branch']);
+});
+
+test('a delivery that only touched another bug\'s spec makes no before run for that bug', async () => {
+  const { root, cases } = checkout({ 'e2e/cart.spec.ts': ['TC-CART-3-01'], 'e2e/bug-7.spec.ts': ['TC-BUG-7-01'] });
+  const { calls } = await deliver({ root, cases, specs: ['e2e/cart.spec.ts', 'e2e/bug-7.spec.ts'], tickets: ['CART-3'], key: 'feat/cart-3' });
+  assert.deepEqual(calls, ['up branch', 'record branch e2e/cart.spec.ts --grep TC-CART-3-01', 'down branch']);
 });
 
 // Review I2: an epic group's branch (feat/<epic slug>--<id>) names the epic, not its tickets; the delivery passes them.

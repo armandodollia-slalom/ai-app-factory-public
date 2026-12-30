@@ -36,10 +36,12 @@ export function videoFromPrBody(body) {
   const section = body
     .slice(start + SECTION_START.length, end)
     .split('\n')
-    .filter((l) => !/^\s*##\s+Demo video\s*$/i.test(l) && !/^<sub>Updated by/.test(l))
+    .filter((l) => !/^\s*##\s+Demo video\s*$/i.test(l) && !/^<sub>/.test(l))
     .join('\n')
+    // The evidence videos stay in the pull request: a tracker without collapsed blocks shows every one of them.
+    .replace(/<details><summary>Evidence: (\d+)[^]*?<\/details>/, (_, n) => `${n} more test video${n === '1' ? ' is' : 's are'} in the pull request.`)
     .trim();
-  const url = /\[Full video[^\]]*\]\((https:\/\/[^)\s]+)\)/.exec(section)?.[1] ?? null;
+  const url = /\[Full video[^\]]*\]\((https:\/\/[^)\s]+)\)/.exec(body.slice(start, end))?.[1] ?? null;
   // A note without a recording (for example "no frontend changes") is not a video.
   if (!url) return null;
   return { markdown: section, url };

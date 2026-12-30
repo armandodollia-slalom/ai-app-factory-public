@@ -117,7 +117,11 @@ export function renderSection({ repo, branch, pr, headSha, runUrl, specs = [], v
   }
   if (evidence.length) {
     lines.push('', `<details><summary>Evidence: ${evidence.length} more test-case video(s), subtitled with the automatic lines</summary>`);
-    for (const v of evidence) lines.push(...entry(v, '####'));
+    lines.push('');
+    for (const v of evidence) {
+      const facts = v.blocked ? [`not published: ${v.blocked}`] : [`[Full video (WebM)](${link(`${dir}/${v.video}`)})`, v.durationSec ? `${v.durationSec} s` : null, v.vtt ? `[subtitles (VTT)](${link(`${dir}/${v.vtt}`)})` : null].filter(Boolean);
+      lines.push(`- ${v.ok ? '✅' : '❌ (failed)'} ${v.title}: ${facts.join(' · ')} · \`${v.file}\``);
+    }
     lines.push('', '</details>');
   }
   lines.push('', `<sub>${footer ?? `Updated by \`${workflowFile()}\` on every push`}; edits inside this section are overwritten.</sub>`);

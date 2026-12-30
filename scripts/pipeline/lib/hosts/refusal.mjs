@@ -117,7 +117,7 @@ export function bodyBlocks(body) {
 // tables go first; the follow-ups, the behaviour changes outside the ticket and the run details last; the summary and the
 // CI and gate evidence lines are never dropped.
 export const PR_DROP_FIRST = ['pr-demo-video', 'pr-api-summary', 'notes', 'council-review', 'static-analysis'];
-export const PR_DROP_LAST = ['follow-ups', 'pr-check-side-effects'];
+export const PR_DROP_LAST = ['follow-ups', 'check-by-hand', 'pr-check-side-effects'];
 export const PR_KEEP_LINE = /^- (Architecture review|Test plan and automated tests|CI before this PR|CI's analysis jobs before the push|Review gate, assessed before this PR opened):/;
 
 // The head reduced to what is kept: every line before the first list item and the kept list lines (with their own
@@ -172,7 +172,7 @@ export function reductionSteps(title, body, { first = PR_DROP_FIRST, last = PR_D
 // A body for a host that limits its length: the same steps, in the order a reviewer misses the sections least, so the
 // summary, the evidence lines and the demo video stay longest. Text that is still too long is cut.
 const FIT_DROP_FIRST = ['council-review', 'static-analysis', 'notes', 'pr-api-summary'];
-const FIT_DROP_LAST = ['run-details', 'pr-check-side-effects', 'follow-ups', 'pr-demo-video'];
+const FIT_DROP_LAST = ['run-details', 'pr-check-side-effects', 'follow-ups', 'check-by-hand', 'pr-demo-video'];
 const FITTED_NOTE = '> **Shortened** to the length this code host allows. The full text is in a comment on this pull request.';
 export const isFitted = (body) => String(body ?? '').includes(FITTED_NOTE);
 

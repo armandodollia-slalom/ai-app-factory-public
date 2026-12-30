@@ -10,6 +10,7 @@ import { test } from 'node:test';
 import { seedTicket } from '../../pipeline/test/fixtures/tickets.mjs';
 import { loadConfig } from '../../pipeline/lib/config.mjs';
 import { readJsonl } from '../../pipeline/lib/util.mjs';
+import { openSetAside } from '../../pipeline/lib/set-aside.mjs';
 import { createContext, orchestrate } from '../lib/orchestrate.mjs';
 import { isResolvesQuestion, RESOLVES_ANSWER } from '../../pipeline/test/fixtures/resolves-question.mjs';
 import { councilSettings } from '../../pipeline/test/fixtures/pool.mjs';
@@ -107,11 +108,13 @@ test('a three-member council on claude, codex and copilot verifies a pair: paral
     'pair-implementer': [writeIn('src/Catalog.API/Api.cs', 'v1'), writeIn('src/Catalog.API/Api.cs', 'v2')],
     'pair-verifier@opus': [async () => verdict(6, [bug]), async () => verdict(9)],
     'pair-verifier@sol': [async () => verdict(5, [{ ...bug, line: 4, issue: 'any caller reads any catalog item', evidence: 'no owner filter' }]), async () => verdict(10)],
-    'pair-verifier@tests': [async () => verdict(9), async () => verdict(9)],
+    'pair-verifier@tests': [async () => verdict(9), async () => result({ ...JSON.parse(verdict(9).split('AGENT_RESULT: ')[1]), followUps: [{ title: 'The export panel stays empty', reason: 'old code' }] })],
   });
   const ctx = context(env, makeConfig(env.repo, council), agents);
   const r = await orchestrate(ctx);
   assert.ok(r.ok, JSON.stringify(r));
+  // What a member of an approving round sets aside waits for the PR check's judge.
+  assert.deepEqual(openSetAside(ctx.config, ['DEMO-1']).map((x) => [x.title, x.reason, x.by]), [['The export panel stays empty', 'old code', ['tests (pairVerify)']]]);
   const members = agents.calls.filter((c) => c.member);
   assert.equal(members.length, 6, 'three members, two rounds');
   const first = Object.fromEntries(members.slice(0, 3).map((c) => [c.member, c]));

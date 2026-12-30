@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { seedTicket } from '../../pipeline/test/fixtures/tickets.mjs';
 import { videoLinks } from '../lib/github.mjs';
 import { scoreRound } from '../lib/loop.mjs';
+import { leftToPeople } from '../../pipeline/lib/set-aside.mjs';
 import { subtitlesUrl, videoExtension } from '../lib/video.mjs';
 import { trackedStreamFiles } from '../../pipeline/lib/state.mjs';
 
@@ -336,6 +337,81 @@ test('sol-07 r2: each PR check fix round gets its own guidance; the decision of 
   // Council r3 (T1): the guidance block itself (not the earlier findings' fix text), and none of round 1's.
   assert.match(section('pr-check-flow', 3), /worked to this guidance[\s\S]*reuse: the configured tax rate \(`src\/Basket\/TaxOptions\.cs:7`\)/, 'round 3 checks the round-2 fix against its own guidance');
   assert.doesNotMatch(section('pr-check-flow', 3), /the coupon expiry check/, 'not round 1\'s guidance');
+});
+
+// Four agent reports of one bug were set aside as follow-ups ("the change does not touch that code") and reached nobody.
+test('every problem a reviewer sets aside is ruled on by the judge: fixed here, a follow-up, or a check by hand', () => {
+  const rounds = path.join(repo, '.factory/metrics/council-rounds.jsonl');
+  const recorded = fs.existsSync(rounds) ? fs.readFileSync(rounds, 'utf8') : null;
+  fs.mkdirSync(path.dirname(rounds), { recursive: true });
+  fs.appendFileSync(rounds, `${JSON.stringify({ ts: '2026-01-01T00:00:00.000Z', stage: 'pairUiVerify', story: 'DEMO-1', round: 1, pass: true, members: [], setAside: [{ title: 'Coupon box stays empty', reason: 'old code', member: 'opus' }] })}\n`);
+  try {
+    const aside = (followUps) => ({ result: { ...clean('flow').result, followUps } });
+    const seen = [{ title: 'Printing a coupon', reason: 'needs a printer' }, 'Old totals round down'];
+    const judged = (rulings) => ({ result: { score: 10, lensScores: {}, summary: 'ok', rulings } });
+    const ids = () => [...fs.readFileSync(`${scriptFile}.prompts.log`, 'utf8').matchAll(/"id": "(ASIDE-[0-9A-F]+)",\s+"title": "([^"]+)"/g)].map((m) => [m[2], m[1]]);
+    const critics = { 'pr-check-acceptance': [clean('acceptance')], 'pr-check-flow': [aside(seen)], 'pr-check-style': [clean('style')] };
+    // A first run only shows the ids the judge is given.
+    const silent = JSON.parse(prCheck(['--no-fix', '--json'], { ...critics, 'pr-check-judge': [judged([])] }).stdout);
+    const given = Object.fromEntries(ids());
+    assert.deepEqual(Object.keys(given), ['Coupon box stays empty', 'Printing a coupon', 'Old totals round down'], 'what another stage set aside comes first');
+    assert.notEqual(silent.verdict, 'PASS', 'an answer that leaves one without a ruling is no judging');
+    assert.equal(calls()['pr-check-judge'], 2, 'and is asked for again');
+    fs.writeFileSync(rounds, fs.readFileSync(rounds, 'utf8').split('\n').filter((l) => /"pairUiVerify"/.test(l)).join('\n') + '\n');
+    forgetChecks();
+
+    const rulings = [
+      { id: given['Coupon box stays empty'], ruling: 'upheld', severity: 'major', reason: 'only this change fills the box', fix: 'fill it', resolves: 'code' },
+      { id: given['Printing a coupon'], ruling: 'dismissed', reason: 'no printer', handCheck: 'Print a coupon in TEST and look at the total.' },
+      { id: given['Old totals round down'], ruling: 'dismissed', reason: 'same on main', followUp: 'Round totals to the cent' },
+    ];
+    const out = JSON.parse(prCheck(['--no-fix', '--json'], { ...critics, 'pr-check-judge': [{ result: { ...judged(rulings).result, score: 8 } }] }).stdout);
+    assert.notEqual(out.verdict, 'PASS');
+    assert.deepEqual(out.upheldFindings.map((f) => [f.title, f.severity, f.resolves]), [['Coupon box stays empty', 'major', 'code']]);
+    assert.deepEqual(out.followUps.map((u) => u.title), ['Round totals to the cent']);
+    assert.deepEqual(out.handChecks, ['Print a coupon in TEST and look at the total.']);
+
+    // What was dismissed is settled; the upheld problem is asked again until a judge finds it fixed.
+    const fixed = { id: given['Coupon box stays empty'], ruling: 'dismissed', reason: 'fixed: the box fills' };
+    const next = JSON.parse(prCheck(['--no-fix', '--json'], { ...critics, 'pr-check-judge': [judged([fixed])] }).stdout);
+    assert.deepEqual(ids().map(([title]) => title), ['Coupon box stays empty']);
+    assert.equal(next.verdict, 'PASS');
+    assert.deepEqual([next.followUps, next.handChecks], [[], []]);
+    // The PR is written from every check of the run, so what the first check left to people is still on it.
+    const left = leftToPeople({ root: repo, stateDir: '.factory/state', metricsDir: '.factory/metrics' }, ['DEMO-1']);
+    assert.deepEqual([left.followUps.map((u) => u.title), left.handChecks], [['Round totals to the cent'], ['Print a coupon in TEST and look at the total.']]);
+  } finally {
+    if (recorded === null) fs.rmSync(rounds);
+    else fs.writeFileSync(rounds, recorded);
+  }
+});
+
+// A CI fixing round's check runs after the PR opened: what it leaves to people must reach the open PR.
+test('a check pushed to an open PR writes what it leaves to people into the PR\'s body', () => {
+  const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'gh-'));
+  const [prFile, sent] = ['pr.json', 'body.md'].map((f) => path.join(bin, f));
+  fs.writeFileSync(prFile, JSON.stringify({ number: 7, url: 'https://github.com/acme/shop/pull/7', title: 'DEMO-1', body: 'Implements DEMO-1.', state: 'OPEN', isDraft: true, headRefName: 'feature/DEMO-1', baseRefName: 'main', headRefOid: sh('git', ['rev-parse', 'HEAD']).trim(), labels: [], author: { login: 'me' }, isCrossRepository: false }));
+  const gh = `#!${process.execPath}
+const fs = require('fs');
+const a = process.argv.slice(2);
+if (a[0] === 'pr' && a[1] === 'view') {
+  const pr = JSON.parse(fs.readFileSync(${JSON.stringify(prFile)}, 'utf8'));
+  if (fs.existsSync(${JSON.stringify(sent)})) pr.body = fs.readFileSync(${JSON.stringify(sent)}, 'utf8');
+  console.log(JSON.stringify(pr));
+} else if (a[0] === 'pr' && a[1] === 'edit') fs.writeFileSync(${JSON.stringify(sent)}, fs.readFileSync(0, 'utf8'));
+else console.log('[]');
+`;
+  fs.writeFileSync(path.join(bin, 'gh'), gh, { mode: 0o755 });
+  sh('git', ['remote', 'add', 'origin', 'https://github.com/acme/shop.git']);
+  try {
+    const flow = { result: { ...clean('flow').result, findings: [{ severity: 'minor', title: 'Totals round down', evidence: 'src/Basket/Coupons.cs:1' }] } };
+    const ruling = { id: 'FLOW-1-1', ruling: 'dismissed', reason: 'same on main', followUp: 'Round totals to the cent', handCheck: 'Print one in TEST' };
+    const r = prCheck(['--no-fix', '--push', '--pr', '7', '--json'], { 'pr-check-acceptance': [clean('acceptance')], 'pr-check-flow': [flow], 'pr-check-style': [clean('style')], 'pr-check-judge': [{ result: { score: 10, lensScores: {}, summary: 'ok', rulings: [ruling] } }] }, { PATH: `${bin}:${process.env.PATH}` });
+    assert.ok(fs.existsSync(sent), r.stderr.slice(-1500));
+    assert.match(fs.readFileSync(sent, 'utf8'), /^Implements DEMO-1\.[^]*- \[ \] Print one in TEST[^]*- Round totals to the cent/);
+  } finally {
+    sh('git', ['remote', 'remove', 'origin']);
+  }
 });
 
 test('a real PR check run passes only on a valid judged score: no judge result fails, and 9.4 with no lens scores fails, also with --until major', () => {

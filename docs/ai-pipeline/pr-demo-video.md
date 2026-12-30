@@ -89,7 +89,9 @@ The [PR check](pr-check.md#videos)'s video critic reads frames, and slower video
 
 The **headline demos** are what a reader of the PR watches: the main happy-path case of each story in the PR and an epic's journey case, plus a UI bug's before/after pair. A plan's headline is a case marked `demo: headline` in its front matter, else its main happy-path case: the `e2e` case of type `happy` with the highest priority, then the one covering the earliest acceptance criterion (the story's core: AC1 before AC3), then the one covering most criteria, then the lowest id (an epic's plan is a plan like any other, so its main journey case is its headline). With `video.script.scope: "all"` every video is narrated from a script.
 
-The other test-case videos are **evidence**: recorded and rendered the same way, subtitled with the automatic lines, silent by default (`video.script.speakEvidence`), and listed in a collapsed *Evidence* block under the headline demos.
+The other test-case videos are **evidence**: recorded and rendered the same way, subtitled with the automatic lines, silent by default (`video.script.speakEvidence`), and listed one line each in a collapsed *Evidence* block under the headline demos, with no preview image. The ticket's comment only counts them.
+
+A delivery films its tickets' own cases: the changed specs that name an `e2e` case of their plans (an epic's journey plan among them, `--plans`), and only those cases. A changed spec that names none of them is an older test the change only touched, and is not filmed. When no changed spec names one (or in a manual run, which knows no ticket), every changed spec is recorded whole. The published videos of a PR stay under `prVideo.maxTotalMb`, because every clone of the repository fetches the storage branch: over it, evidence videos are left out, the last ones first, and the section says so. A headline demo always stays.
 
 ## Narration scripts
 

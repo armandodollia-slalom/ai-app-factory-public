@@ -240,6 +240,7 @@ export async function hookRun(config, story, hash, executeCheck) {
       resolvedFindings: summary.resolvedFindings ?? [],
       questions: summary.questions ?? [],
       fixerNotes: summary.fixerNotes ?? [],
+      followUps: summary.followUps ?? [],
       sideEffects: summary.sideEffects ?? [],
       report: summary.report,
       reason: summary.reason,

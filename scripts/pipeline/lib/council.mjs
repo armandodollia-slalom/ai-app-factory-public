@@ -20,7 +20,7 @@ import { agentEnv, entryFor, familyOf, poolOf, subtaskModels } from './pool.mjs'
 import { recordRoundFindings } from './findings.mjs';
 import { INSTALL_ROOT, setting } from './settings.mjs';
 import { logDecision } from './decisions.mjs';
-import { metricsFile, readMetricsLocal } from './state.mjs';
+import { RUN_CONDITIONS_FILE, metricsFile, readMetricsLocal } from './state.mjs';
 import { appendJsonl, escapeRe, extractResult, log as defaultLog, nowIso, parseFrontMatter, readJson, run, sha, withMarkedSection, writeJson } from './util.mjs';
 import { resolvesGiven, resolvesOf } from './finding-route.mjs';
 
@@ -314,7 +314,7 @@ export function memberTask(task, { council, member, round, disputes = '', earlie
     '',
     // Rule 3 binds the change as much as the review (dogfood C14: a fix added a 9999 per-item quantity limit no line of
     // the ticket asked for, and nothing in the review was charged with noticing).
-    'Whatever your lens, check the change itself for scope: behaviour the ticket does not ask for (a new limit, error, default, message, field or side effect; an existing behaviour changed or removed) is a blocking finding with `lens` "acceptance" and `kind` "scope", unless a line of the ticket or the subtask, or a finding the council upheld in an earlier round (listed below when there is one), requires it; name that behaviour, the file and line, and say that no ticket line asks for it. Code already on the base branch that the change does not touch is not the change.',
+    'Whatever your lens, check the change itself for scope: behaviour the ticket does not ask for (a new limit, error, default, message, field or side effect; an existing behaviour changed or removed) is a blocking finding with `lens` "acceptance" and `kind` "scope", unless a line of the ticket or the subtask, or a finding the council upheld in an earlier round (listed below when there is one), requires it; name that behaviour, the file and line, and say that no ticket line asks for it. Code already on the base branch is not the change, except as the rule on `followUps` below says.',
     ...(cleanCode ? ['', cleanCodeDuty(council.stage)] : []),
     ...(earlier ? ['', earlier] : []),
     '',
@@ -322,10 +322,11 @@ export function memberTask(task, { council, member, round, disputes = '', earlie
     '',
     '- `score`: 0-10 for the change against the ticket, through your lens; one decimal place is allowed (for example 9.5). Leave it out only when you cannot score, and say why in `summary`.',
     '- on every finding: `lens`, `severity` (`blocking`, `major` or `minor`; major blocks like blocking where the contract above knows only blocking and minor), `action` (`fix`, `delete-test` or `rewrite`) and `evidence` (file and line, a command and its output, or a screenshot). Keep a finding\'s `id` whenever you raise it again.',
+    '- on a finding about code the change did not touch: `exposedBy`, the input, role or state that reaches that code only because of this change. Without it the harness files the finding as a follow-up.',
     '- on every finding: `resolves`, what would resolve it: `code` (the production change), `tests` (a missing automated test, or one to remove), `plan` (a test-plan case) or `records` (PR text, records, docs, video); `code and tests` for a finding that needs both. The harness sends it where that work is done: a test gap never goes to the implementer.',
     '- a `delete-test` finding (severity `major`) names the test in `test`, its file in `file`, and in `evidence` the bug that would still be caught without it.',
     '- a `rewrite` finding lists what to delete in `deletes` (files, or `file:start-end` regions the branch added or changed), the new approach in `approach` (five lines or fewer), `why` it is better for this ticket, and the acceptance lines it `covers`.',
-    '- `followUps`: `[{"title": "...", "reason": "..."}]` for real problems outside the ticket; they are not findings.',
+    sharedSection('shared/follow-ups.md'),
     ...(disputes ? ['', '### Implementer disputes of findings you raised', '', 'The implementer did not act on these and says why. Rule on each in `disputes: [{"finding": "<id>", "decision": "accepted" | "reasserted", "evidence": "<why>"}]`; re-raise a finding (same id) only with new evidence that the ticket requires it.', '', disputes] : []),
     ...(rules ? ['', '### The council skill (the rules every member follows)', '', rules.replace(/^#{1,2} /gm, (h) => `#${h}`)] : []),
     // The PR check's clean-code critic (pr-check-clean-code) carries the rules in its own definition.
@@ -359,6 +360,12 @@ function whereOf(f) {
   const line = Number.isFinite(Number(f.line)) && f.line !== null && f.line !== '' ? Number(f.line) : m ? Number(m[2]) : null;
   return { file: file || null, line };
 }
+
+// What a reviewer named outside its findings, as [{ title, reason }] whatever shape it gave: the critics without a council
+// contract write plain text, and one PR check dropped eight of those.
+export const followUpsGiven = (review) => [review?.followUps ?? []].flat()
+  .map((u) => (typeof u === 'string' ? { title: u.trim(), reason: '' } : { title: str(u?.title) || str(u?.reason), reason: str(u?.title) ? str(u?.reason) : '' }))
+  .filter((u) => u.title && !/^(?:none|n\/a)\.?$/i.test(u.title));
 
 // One finding of one member, in the council's terms. The stage's own fields stay on it.
 export function normalizeFinding(f, member) {
@@ -872,11 +879,11 @@ export function mergeCouncil(council, results, { protect = null, feedback = [], 
     // on a line of a changed file that the change did not touch, whose evidence names no line the change made, is a note
     // and a follow-up, not a blocking finding (dogfood C14 TYPE-1: format errors on main's lines of a touched file cost
     // two pair rounds before a dispute settled them). Acceptance findings are left to the members: an unmet line can
-    // point anywhere.
-    if (out.severity !== 'minor' && outsideChange(out, changed)) {
+    // point anywhere; so is a problem of old code that a member says only the change exposes, naming the input that does.
+    if (out.severity !== 'minor' && !basis.some((f) => str(f.exposedBy)) && outsideChange(out, changed)) {
       out.severity = 'minor';
       out.upheldBy = [];
-      out.notUpheld = `rule 3: ${out.file}:${out.line} is a line the change did not touch; a problem in code already on the base branch is a follow-up`;
+      out.notUpheld = `rule 3: ${out.file}:${out.line} is a line the change did not touch; no member says what the change lets in that reaches it (exposedBy), so it is a follow-up`;
       out.outsideChange = true;
     }
     // A blocking finding that asks for no change can never be resolved: it is a note (dogfood C16 held-out: "fix: none
@@ -1030,7 +1037,7 @@ export function mergeCouncil(council, results, { protect = null, feedback = [], 
     adjudicated: merged.filter((f) => f.adjudication).map((f) => f.adjudication),
     rewrites,
     disputes: mergeRulings(ok, merged),
-    followUps: [...ok.flatMap((r) => (r.followUps ?? []).filter((u) => str(u?.title)).map((u) => ({ title: str(u.title), reason: str(u.reason), member: r.member.name }))), ...merged.filter((f) => f.outsideChange).map((f) => ({ title: String(f.text ?? f.issue ?? f.id).split('\n')[0].slice(0, 160), reason: f.notUpheld, member: (f.members ?? [])[0] ?? null }))],
+    followUps: [...ok.flatMap((r) => followUpsGiven(r).map((u) => ({ ...u, member: r.member.name }))), ...merged.filter((f) => f.outsideChange).map((f) => ({ title: String(f.text ?? f.issue ?? f.id).split('\n')[0].slice(0, 160), reason: [str(f.evidence).slice(0, 400), f.notUpheld].filter(Boolean).join(' '), member: (f.members ?? [])[0] ?? null, demoted: true }))],
     ...(intercom ? { intercom, ownerQuestions: ic?.ownerQuestions ?? [], ...(ic?.awaitingRuling?.length ? { awaitingRuling: ic.awaitingRuling } : {}) } : {}),
     summary: summarize(council, members, standing, notes, contradictions, pass),
   };
@@ -1607,6 +1614,10 @@ export function recordCouncilRound(config, { stage, story, step = null, check = 
       return { ...m, entry: seat.entry ?? null, model: seat.model ?? null, family: seat.family ?? null };
     }),
     standing: (merged.findings ?? []).length,
+    // What the members saw and left out of their findings, and what the PR check's judge ruled in the round: the ids of
+    // the set-aside problems, the follow-ups and the checks by hand (set-aside.mjs reads both).
+    ...((merged.followUps ?? []).length ? { setAside: merged.followUps } : {}),
+    ...(merged.ruled ? { ruled: merged.ruled } : {}),
     notes: (merged.notes ?? []).length,
     contradictions: (merged.contradictions ?? []).length,
     rewrites: (merged.rewrites ?? []).length,
@@ -1698,8 +1709,16 @@ export function councilReviewSection(records) {
   return ['## Council review', '', blocks.join('\n\n')].join('\n');
 }
 
-// The council records of these stories.
-export const councilRecords = (config, keys) => readMetricsLocal(config, COUNCIL_FILE).filter((r) => keys.includes(r.story));
+// Marks where a story starts from scratch: the metrics keep every attempt, a PR shows only the one it came from.
+const RUN_START = 'run-start';
+export const recordRunStart = (config, story) => appendJsonl(metricsFile(config, RUN_CONDITIONS_FILE), [{ ts: nowIso(), story, kind: RUN_START }]);
+
+// The council records of these stories, each since its last start from scratch.
+export function councilRecords(config, keys) {
+  const since = new Map();
+  for (const r of readMetricsLocal(config, RUN_CONDITIONS_FILE)) if (r.kind === RUN_START && !(since.get(r.story) > r.ts)) since.set(r.story, r.ts);
+  return readMetricsLocal(config, COUNCIL_FILE).filter((r) => keys.includes(r.story) && !(r.ts < since.get(r.story)));
+}
 
 const CSTART = '<!-- council-review:start -->';
 const CEND = '<!-- council-review:end -->';

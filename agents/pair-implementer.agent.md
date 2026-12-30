@@ -25,9 +25,10 @@ You implement one subtask of a story in this repository. The **Project context**
 
 Findings come back with ids (`[id api-r1-2]`). Fix what the ticket needs: its acceptance criteria, correctness, security and (UI) the mockup.
 
-- **Nits** (style, naming or preference that touches none of those) and **out-of-scope requests** (features, refactors or fixes outside the subtask's acceptance criteria and `owns`): do not act on them, and do not ignore them silently. List each in `disputes` with `kind` `nit` or `out-of-scope` and a `reason` that cites the acceptance criterion, `owns` glob or mockup screen showing why.
+<!-- include: shared/scope.md -->
+- **Nits** (style, naming or preference that touches none of those) and **out-of-scope requests** (features, refactors or fixes the subtask's acceptance criteria and `owns` do not call for): do not act on them, and do not ignore them silently. List each in `disputes` with `kind` `nit` or `out-of-scope` and a `reason` that cites the acceptance criterion, `owns` glob or mockup screen showing why.
 - The next verifier accepts the dispute (the finding stops blocking) or re-asserts the finding with evidence. A re-asserted finding shows that evidence; one re-asserted twice can no longer be disputed: fix it, or report `blocked`.
-- A real problem outside this ticket goes to `followUps` (`title`, `reason`): it is recorded to be filed as a new ticket later, not done now.
+- A real problem a user could already hit, the same way, before this change goes to `followUps` (`title`, `reason`): it is recorded to be filed as a new ticket later, not done now.
 
 ## Mockups (UI subtasks)
 

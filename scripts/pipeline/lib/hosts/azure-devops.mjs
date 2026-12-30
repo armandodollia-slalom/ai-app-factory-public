@@ -56,9 +56,17 @@ export function statusState(s) {
   }
 }
 
+// The policies whose result is a check: a build and a posted status. The others (reviewers, comments, linked work items)
+// wait for a person. A build only a person queues counts once it was queued.
+// Red for an earlier head says nothing of this one: it has not been built.
+const redBefore = (e) => e.status === 'rejected' && Boolean(e.context?.buildIsNotCurrent);
+const notBuilt = (e) => redBefore(e) || (e.status === 'queued' && (!e.context?.buildId || e.context.isExpired || e.context.buildIsNotCurrent));
+const isCheckPolicy = (e) => ['Build', 'Status'].includes(e.configuration?.type?.displayName) && !(e.configuration?.settings?.manualQueueOnly && notBuilt(e));
+const policyName = ({ configuration: { type, settings = {} } }) => settings.displayName || (type.displayName === 'Status' ? [settings.statusGenre, settings.statusName].filter(Boolean).join('/') : `Build ${settings.buildDefinitionId ?? ''}`.trim());
+
 // What Azure Repos can do for the harness (providers/contracts.mjs CAPABILITIES.host). No CODEOWNERS: required
 // reviewers per path are a branch policy a person adds; no labels on the gate's terms (PR tags, partial).
-export const CAPABILITIES = { requiredChecks: true, codeOwners: 'partial', autoMerge: true, mergeHeadGuard: true, cancelAutoMerge: true, drafts: true, labels: 'partial', checkAnnotations: false, commitStatus: true, attachments: true, botIdentity: true, diff: false, reviewCommentThreads: true, stateEvents: false };
+export const CAPABILITIES = { requiredChecks: true, codeOwners: 'partial', autoMerge: true, mergeHeadGuard: true, cancelAutoMerge: true, drafts: true, labels: 'partial', checkAnnotations: false, commitStatus: true, attachments: true, botIdentity: true, diff: false, reviewCommentThreads: true, stateEvents: false, startChecks: true };
 
 // Azure DevOps' completion strategy for a merge method; a method it has none for gets the default method's.
 const STRATEGY = { squash: 'squash', merge: 'noFastForward', rebase: 'rebase' };
@@ -137,6 +145,13 @@ export function createAzureDevopsHost(settings, deps = {}) {
     return r.json?.value?.[0]?.id ?? null;
   };
   const threads = async (pr) => (await api('GET', `${PR(pr)}/threads`))?.value ?? [];
+  // The branch policies' results for a pull request; none where the token may not read them.
+  const checkPolicies = async (p) => {
+    const projectId = p?.repository?.project?.id;
+    if (!projectId) return [];
+    const r = await http.request('GET', `/${enc(org)}/${enc(project)}/_apis/policy/evaluations`, { query: { artifactId: `vstfs:///CodeReview/CodeReviewId/${projectId}/${p.pullRequestId}`, 'api-version': preview }, allow: [403, 404] });
+    return (r.json?.value ?? []).filter(isCheckPolicy);
+  };
   const textComments = (list) => list.flatMap((t) => (t.comments ?? []).filter((c) => c.commentType !== 'system' && !c.isDeleted).map((c) => ({ thread: t, c })));
 
   const host = {
@@ -262,13 +277,23 @@ export function createAzureDevopsHost(settings, deps = {}) {
           const [status, conclusion] = statusState(s.state);
           out.push({ name, status, conclusion, url: s.targetUrl ?? null });
         }
-        const projectId = p?.repository?.project?.id;
-        if (projectId) {
-          const r = await http.request('GET', `/${enc(org)}/${enc(project)}/_apis/policy/evaluations`, { query: { artifactId: `vstfs:///CodeReview/CodeReviewId/${projectId}/${numOf(pr)}`, 'api-version': preview }, allow: [403, 404] });
-          for (const e of r.json?.value ?? []) {
-            const [status, conclusion] = statusState(e.status);
-            out.push({ name: e.configuration?.settings?.displayName || e.configuration?.type?.displayName || 'policy', status, conclusion, url: null });
-          }
+        for (const e of await checkPolicies(p)) {
+          const name = policyName(e);
+          const [status, conclusion] = statusState(redBefore(e) ? 'queued' : e.status);
+          // A Status policy decides over the status posted for it: after a push it waits again while the old post is green.
+          const posted = e.configuration.type.displayName === 'Status' && latest.has(name) ? out.find((c) => c.name === name) : null;
+          if (posted) Object.assign(posted, { status, conclusion });
+          else out.push({ name, status, conclusion, url: null });
+        }
+        return out;
+      },
+      // Azure Repos queues no build validation on a draft by itself: each one with no build on the current head is queued.
+      async startChecks(pr) {
+        const waiting = (await checkPolicies(await rawPr(pr))).filter((e) => e.configuration.type.displayName === 'Build' && notBuilt(e));
+        const out = { started: [], refused: [] };
+        for (const e of waiting) {
+          const r = await http.request('PATCH', `/${enc(org)}/${enc(project)}/_apis/policy/evaluations/${enc(e.evaluationId)}`, { query: { 'api-version': preview }, allow: [400, 403, 404] });
+          (r.status < 300 ? out.started : out.refused).push(policyName(e));
         }
         return out;
       },

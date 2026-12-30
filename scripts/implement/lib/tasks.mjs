@@ -1,6 +1,7 @@
 // Task prompts the orchestrated implement flow gives its agents. Each agent's standing instructions are in
 // agents/<name>.agent.md; these add the run-specific facts and the exact result line to end with.
 import path from 'node:path';
+import { scopeRule } from '../../pipeline/lib/agents.mjs';
 import { GUIDANCE_SHAPE, guidanceAsk, guidanceText } from '../../pipeline/lib/clean-code.mjs';
 import { decisionsBlock } from '../../pipeline/lib/human-decisions.mjs';
 import { formatFindings, uiStoryHint } from './plan.mjs';
@@ -125,7 +126,7 @@ export function epicNoteBlock(note) {
 }
 
 // What implementers and verifiers hold findings to: the ticket, not taste. See implement.md#nits-and-scope.
-const disputeFields = '"disputes": [{"finding": "<finding id or quoted issue>", "kind": "nit" | "out-of-scope", "reason": "<the acceptance criterion, owns glob or mockup that shows why>"}], "followUps": [{"title": "<real problem outside this ticket>", "reason": "<why it matters>"}]';
+const disputeFields = '"disputes": [{"finding": "<finding id or quoted issue>", "kind": "nit" | "out-of-scope", "reason": "<the acceptance criterion, owns glob or mockup that shows why>"}], "followUps": [{"title": "<real problem a user could already hit before this change>", "reason": "<why it matters>"}]';
 
 export function pairImplementerTask({ key, storyFile, st, worktree, branch, base, round, maxRounds, findings, screenshots, diagnostics, self = false, mockups = null, mockupRenders = [], decisions = null }) {
   const ui = st.verify === 'ui' && Boolean(mockups);
@@ -158,7 +159,8 @@ export function pairImplementerTask({ key, storyFile, st, worktree, branch, base
       // task-builder: its callers route (pairImplementerTask)
       formatFindings(findings),
       '',
-      'Fix what the ticket needs: its acceptance criteria, correctness, security and the mockup. Do not act on nits (style, naming or preference that touches none of those) or on requests that widen the scope (features, refactors or fixes outside the acceptance criteria and owns), and do not ignore them silently: dispute each in `disputes` with the acceptance criterion, owns glob or mockup that shows why. The next verifier accepts the dispute or re-asserts the finding with evidence; a finding re-asserted twice can no longer be disputed. A real problem outside this ticket goes to `followUps` (filed as a new ticket later), not into this change.',
+      'Fix what the ticket needs: its acceptance criteria, correctness, security and the mockup. Do not act on nits (style, naming or preference that touches none of those) or on requests that widen the scope (features, refactors or fixes the acceptance criteria and owns do not call for), and do not ignore them silently: dispute each in `disputes` with the acceptance criterion, owns glob or mockup that shows why. The next verifier accepts the dispute or re-asserts the finding with evidence; a finding re-asserted twice can no longer be disputed. A real problem a user could already hit before this change goes to `followUps`, not into this change.',
+      scopeRule(),
     );
   }
   if (screenshots?.length) lines.push('', 'Screenshots the UI verifier took (open them to see what it saw):', ...screenshots.map((s) => `- ${s}`));
@@ -180,7 +182,8 @@ const verdictLine = (ui) =>
 function judgingBlock(disputes) {
   const lines = [
     '',
-    "Judge against the subtask's acceptance criteria and owns, the story's mockup (UI) and correctness and security. Style, naming or preference findings that touch none of those are `minor` (they never block). Never ask for work beyond the ticket: features, refactors or fixes outside the acceptance criteria and owns are not findings (mention a real problem there as `minor`).",
+    "Judge against the subtask's acceptance criteria and owns, the story's mockup (UI) and correctness and security. Style, naming or preference findings that touch none of those are `minor` (they never block). Never ask for work beyond the ticket: features, refactors or fixes the acceptance criteria and owns do not call for are not findings (name a real problem there in `followUps`).",
+    scopeRule(),
   ];
   if (disputes) {
     lines.push(

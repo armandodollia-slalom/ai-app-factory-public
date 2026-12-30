@@ -104,7 +104,7 @@ async function deliver(root, server, { baseMode, config = {}, scope = { video: t
     runAgent: stub.runAgent,
   };
   const recordCmd = `node ${JSON.stringify(path.join(INSTALL, 'node_modules/@playwright/test/cli.js'))} test -c playwright.config.ts {specs}`;
-  const r = await produceLocal({ root, config: { ...config, prVideo: { specPatterns: ['e2e/*.spec.ts'], recordCmd, testTimeoutSec: 45 } }, base: 'main', key: 'fix/bug-7', headSha: 'f00dfeed', host: { repo: 'acme/shop', fileUrl: (f, b) => `https://host/${b}/${f}` }, deps, log: () => {}, env: { ...env, E2E_DEMO_PACING: JSON.stringify({ stepDelayMs: 80, holdMs: 250, typeDelayMs: 5, cursorMs: 80 }) } });
+  const r = await produceLocal({ root, config: { ...config, prVideo: { specPatterns: ['e2e/*.spec.ts'], recordCmd, testTimeoutSec: 45, ...config.prVideo } }, base: 'main', key: 'fix/bug-7', headSha: 'f00dfeed', host: { repo: 'acme/shop', fileUrl: (f, b) => `https://host/${b}/${f}` }, deps, log: () => {}, env: { ...env, E2E_DEMO_PACING: JSON.stringify({ stepDelayMs: 80, holdMs: 250, typeDelayMs: 5, cursorMs: 80 }) } });
   return { r, published, stub, stackRoots };
 }
 
@@ -143,7 +143,7 @@ test('a UI bug that reproduces: "Before the fix" and "After the fix" under its t
     assert.ok(at(/### ✅ TC-BRAND-2-01/) > at(/#### ✅ After the fix/));
     assert.ok(at(/<details><summary>Evidence: 2 more test-case video/) > at(/### ✅ TC-BRAND-2-01/));
     assert.ok(at(/TC-BRAND-2-03/) > at(/<details>/));
-    assert.match(section, /silent with subtitles: an evidence video/);
+    assert.match(section, /^- ✅ .*TC-BRAND-2-03.*\[Full video \(WebM\)\]/m, 'one line for an evidence video');
   } finally {
     server.close();
     fs.rmSync(root, { recursive: true, force: true });
@@ -164,7 +164,9 @@ test('a UI bug that does not reproduce on the base, or fails earlier: no before 
     assert.match(same.published.at(-1).section, /#### Before the fix\n\nNot shown: none of its 2 browser cases failed at its check on the base \(TC-BUG-7-00: the bug does not reproduce on the base: the reproduction check passed before the fix; TC-BUG-7-01: the bug does not reproduce on the base/);
     assert.ok(same.r.entries.some((e) => e.pair?.side === 'after' && e.video), 'the after video is still published');
 
-    const early = await deliver(root, server, { baseMode: 'early' });
+    const early = await deliver(root, server, { baseMode: 'early', config: { prVideo: { maxTotalMb: 0.001 } } });
+    assert.match(early.published.at(-1).section, /^- ✅ .*TC-BRAND-2-03.*: not published: the PR's videos are kept under 0\.001 MB/m);
+    assert.ok(!early.published.at(-1).files.some((f) => /brand-2-03/i.test(f)), 'and it is not on the storage branch');
     // In the "early" base the Daybird card is missing: the reproducing case fails at its click, the other passes.
     const earlyWhy = early.r.entries.find((e) => e.pair?.side === 'before').missing;
     assert.match(earlyWhy, /TC-BUG-7-01: the before run failed at an earlier step \(the click action after 1 action\(s\)\), not at the reproduction check\)$/);

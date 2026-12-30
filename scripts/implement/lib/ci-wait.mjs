@@ -76,6 +76,24 @@ export async function waitForPrCi(config, pr, { target = ciTarget(config), wait 
   return { state: ci.state, outcome: ciOutcome(ci), line: ciLine(ci), failing: ci.failing ?? [] };
 }
 
+// Starts a draft's checks on a host that starts none by itself (Azure Repos). Asked at every poll: a new head, or a build
+// that registers late, needs its own start, and one already started is left alone.
+function startDraftChecks(host, pr, { log, told }) {
+  if (host.capabilities?.startChecks !== true) return;
+  const say = (m) => {
+    if (!told.has(m)) log(m);
+    told.add(m);
+  };
+  try {
+    if (!host.pr.get(pr)?.draft) return;
+    const { started, refused } = host.pr.startChecks?.(pr) ?? { started: [], refused: [] };
+    if (started.length) log(`${pr}: started on the draft: ${started.join(', ')}`);
+    if (refused.length) say(`${pr}: the code host refused to start ${refused.join(', ')} on the draft: a person must queue it`);
+  } catch (error) {
+    say(`${pr}: the draft's checks could not be started (${String(error?.message ?? error).split('\n')[0]})`);
+  }
+}
+
 export async function waitForCi(target, repo, pr, { timeoutSec = WAIT.timeoutSec, pollSec = WAIT.pollSec, settleSec = WAIT.settleSec, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), log = () => {}, now = Date.now, resolveDirty = null, maxResolves = 2, unknownPolls = UNKNOWN_POLLS, ciOptions = {} } = {}) {
   const deadline = now() + timeoutSec * 1000;
   let last = null;
@@ -83,6 +101,7 @@ export async function waitForCi(target, repo, pr, { timeoutSec = WAIT.timeoutSec
   let unreadable = 0;
   let greenSince = null;
   let greenNames = null;
+  const told = new Set();
   // A just-pushed PR may report no checks for a while: that is not "success" and not a reason to stop.
   for (;;) {
     last = ciState(target, repo, pr, ciOptions);
@@ -113,6 +132,7 @@ export async function waitForCi(target, repo, pr, { timeoutSec = WAIT.timeoutSec
         if (!r?.merged) return { ...last, state: 'conflict', mergeState: merge, detail: r?.reason ?? null };
       }
     }
+    if (['none', 'pending'].includes(last.state)) startDraftChecks(ciTarget(target, repo).host, pr, { log, told });
     if (now() >= deadline) return { ...last, state: last.state === 'none' ? 'none' : last.state, timedOut: true };
     await sleep(pollSec * 1000);
   }

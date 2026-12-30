@@ -8,6 +8,10 @@ const PATTERNS = [
   /\bcrash(?:es|ed|ing)?\b/i,
   /\b(?:unhandled|uncaught)\b[^.]{0,40}(?:exception|error|rejection)\b/i,
   /\b(?:returns?|responds?\s+with|gives?)\s+(?:an?\s+)?(?:http\s+)?5\d\d\b/i,
+  /\b(?:stays?|stuck|hangs?|remains?)\s+(?:on|at|in)\s+(?:an?\s+|the\s+)?["'\u201c\u2018]?(?:its\s+)?loading\b/i,
+  /\b(?:never\s+(?:finishes|stops|ends)|stuck|hangs)\s+loading\b/i,
+  /\bloading\s+(?:forever|endlessly|without\s+end)\b/i,
+  /\b(?:spins?|loads?)\s+(?:forever|endlessly|without\s+end)\b/i,
 ];
 
 export const describesUserError = (text) => PATTERNS.some((re) => re.test(String(text ?? '')));

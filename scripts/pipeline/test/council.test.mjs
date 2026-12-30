@@ -11,9 +11,10 @@ import { loadConfig } from '../lib/config.mjs';
 import { councilProblems, envProblems } from '../lib/council-config.mjs';
 import { poolProblems } from '../lib/pool.mjs';
 import { councilSettings, poolSettings, seatedCouncil } from './fixtures/pool.mjs';
-import { agentEnv, councilActionsText, councilDoctorRows, memberLogin, memberRunEnv, councilFor, councilReviewSection, councilRounds, disputesFor, guardProtectedTests, memberTask, mergeCouncil, normalizeFinding, protectedTestFinding, runCouncil, runDetachedMember, takeLate, testProtection, withCouncilReview } from '../lib/council.mjs';
-import { agentDefinition, cliInvocation } from '../lib/agents.mjs';
-import { sha } from '../lib/util.mjs';
+import { agentEnv, councilActionsText, councilDoctorRows, memberLogin, memberRunEnv, councilFor, councilRecords, councilReviewSection, councilRounds, disputesFor, guardProtectedTests, memberTask, mergeCouncil, normalizeFinding, protectedTestFinding, recordRunStart, runCouncil, runDetachedMember, takeLate, testProtection, withCouncilReview } from '../lib/council.mjs';
+import { agentDefinition, agentText, cliInvocation } from '../lib/agents.mjs';
+import { metricsFile } from '../lib/state.mjs';
+import { appendJsonl, sha } from '../lib/util.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const INSTALL = path.resolve(here, '../../..');
@@ -283,6 +284,19 @@ test('the PR body gets the skill\'s "Council review" table with every sitting, r
   assert.match(auto, /\| sol \(codex\) \| 10\/10 \(test-value\) \| 8\/10 \(test-value\) \| 10\/10 \(test-value\) \| 10\/10 \(test-value\) \|/);
 });
 
+// A ticket started over kept its first attempt's scores, given under a lower pass mark, in its PR's table.
+test('a PR shows the council records of its own run: the ones since the ticket last started from scratch', () => {
+  const config = { root: fs.mkdtempSync(path.join(os.tmpdir(), 'run-start-')), stateDir: '.factory/state', metricsDir: '.factory/metrics' };
+  const round = (story, ts) => appendJsonl(metricsFile(config, 'council-rounds.jsonl'), [{ ts, story, stage: 'prCheck', round: 1 }]);
+  const seen = () => councilRecords(config, ['A-1', 'A-2']).map((r) => `${r.story} ${r.ts.slice(0, 4)}`);
+  round('A-1', '2020-01-01T00:00:00.000Z');
+  round('A-2', '2020-01-01T00:00:00.000Z');
+  assert.deepEqual(seen(), ['A-1 2020', 'A-2 2020'], 'records from before run starts were marked');
+  recordRunStart(config, 'A-1');
+  round('A-1', '2999-01-01T00:00:00.000Z');
+  assert.deepEqual(seen(), ['A-2 2020', 'A-1 2999']);
+});
+
 test('doctor lists every pool entry with its family and login check, and each stage\'s seats', () => {
   const rows = councilDoctorRows({ ...POOLED, council: COUNCIL }, { probe: (cmd, args) => !(cmd === 'codex' && args[0] === 'login'), env: {}, home: '/nowhere', versionOf: () => 'codex-cli 0.167.1' });
   const get = (what) => rows.find((r) => r[0] === what);
@@ -480,7 +494,7 @@ test('prompt versions: without a council the acting agents\' definitions carry n
     const def = agentDefinition(plain, name);
     assert.doesNotMatch(def.body, /Council findings|DELETE TEST|council/i, `${name}'s definition has no council text`);
     // The version is the hash of the shipped definition and its clean-code section (no addendum or lessons here).
-    assert.equal(def.version, sha(`${fs.readFileSync(path.join(INSTALL, 'agents', `${name}.agent.md`), 'utf8')}\n\n${def.cleanCodeText}`, 8));
+    assert.equal(def.version, sha(`${agentText(path.join(INSTALL, 'agents', `${name}.agent.md`))}\n\n${def.cleanCodeText}`, 8));
     assert.equal(agentDefinition(withCouncil, name).version, def.version, 'the council adds to the task, never to the definition');
   }
   assert.match(councilActionsText(), /^### Council findings: deleting tests and rewrites[\s\S]*DELETE TEST[\s\S]*REWRITE[\s\S]*or your `owns`/);
@@ -552,6 +566,7 @@ test('rule 3 by the harness: a finding on a line the change did not touch is a n
   assert.equal(run(at(233)).findings.length, 1, 'on a changed line it stands');
   assert.equal(run(at(91, { evidence: 'called from src/Catalog.API/Apis/CatalogApi.cs:232' })).findings.length, 1, 'citing a changed line it stands');
   assert.equal(run(at(91, { lens: 'acceptance' })).findings.length, 1, 'acceptance is left to the members');
+  assert.equal(run(at(91, { exposedBy: 'the new file type' })).findings.length, 1, 'old code that only the change exposes: it stands');
   assert.equal(run(at(91), {}).findings.length, 1, 'without the change\'s lines nothing is demoted');
   assert.equal(outsideChange({ ...at(10), file: 'src/Other.cs' }, changed), false, 'a file the change did not touch is left to the members');
 });

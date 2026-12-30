@@ -33,11 +33,12 @@ setLogTag('pr-video');
 
 const USAGE = `Usage: node scripts/pr-video/pr-video.mjs <command> [options]
 
-  local --base <ref> --key <branch> [--head-sha <sha>] [--tickets <KEY,KEY>]
+  local --base <ref> --key <branch> [--head-sha <sha>] [--tickets <KEY,KEY>] [--plans <ID,ID>]
         On this machine: lease a test-stack slot, run the changed specs in demo mode, narrate, render, check
         for secrets, and store the videos, subtitles and the "Demo video" section (section.md) for the branch
         on the storage branch, where the delivery reads them when it opens the PR. The API summary as with api --key.
         --tickets: the PR's tickets (the delivery passes them); without it, the ticket key in the branch name.
+        --plans: test plans of the PR that belong to no ticket (an epic's journeys), filmed with the tickets' own.
 
   specs --base <ref>
         Print the e2e specs (prVideo.specPatterns) changed since the merge base with <ref>, one per line.
@@ -67,7 +68,8 @@ project.services[].kind) and prVideo.backendPaths / prVideo.neutralPaths.
 
 Needs git push access and the gh CLI (GH_TOKEN).`;
 
-const VALUE_FLAGS = new Set(['result', 'key', 'tickets', 'base', 'pr', 'specs', 'videos-dir', 'note', 'branch', 'head-sha', 'run-url', 'manifest', 'openapi', 'api', 'frontend']);
+const listOf = (v) => String(v ?? '').split(',').map((k) => k.trim()).filter(Boolean);
+const VALUE_FLAGS = new Set(['result', 'key', 'tickets', 'plans', 'base', 'pr', 'specs', 'videos-dir', 'note', 'branch', 'head-sha', 'run-url', 'manifest', 'openapi', 'api', 'frontend']);
 
 // A section written for a branch before its PR exists: one file in its own folder of the storage branch, with the head.
 function storeKeyed(root, { branch, folder, file, text }) {
@@ -118,7 +120,7 @@ async function main() {
     const writeResult = (value) => flags.result && writeText(flags.result, `${JSON.stringify(value, null, 2)}\n`);
     let result;
     try {
-      result = await produceLocal({ root, config, base: flags.base, key: flags.key, headSha: flags['head-sha'], host: prHost.sync, tickets: flags.tickets ? flags.tickets.split(',').map((k) => k.trim()).filter(Boolean) : null, deps });
+      result = await produceLocal({ root, config, base: flags.base, key: flags.key, headSha: flags['head-sha'], host: prHost.sync, tickets: flags.tickets ? listOf(flags.tickets) : null, plans: listOf(flags.plans), deps });
     } catch (error) {
       writeResult({ video: null, error: String(error?.message ?? error), stack: String(error?.stack ?? '').split('\n').slice(0, 6).join('\n') });
       throw error;

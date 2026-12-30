@@ -76,6 +76,19 @@ test('a test file that launches a real agent fails, naming the file; a fake firs
   }
 });
 
+// Three files of tests that block back to back were ended on a loaded machine, each time with nothing stuck.
+test('the stall limit counts for one test: a file of tests that each block for less than it is not ended', () => {
+  const parent = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'guard-busy-')));
+  try {
+    const env = { ...process.env, FACTORY_TEST_TMP_PARENT: parent, FACTORY_TEST_STALL_SECONDS: '5' };
+    const r = spawnSync(process.execPath, [path.join(here, 'run.mjs'), path.join(here, 'fixtures', 'busy.fixture.mjs')], { encoding: 'utf8', env, timeout: 90_000 });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.match(r.stdout, /# pass 4\n/);
+  } finally {
+    fs.rmSync(parent, { recursive: true, force: true });
+  }
+});
+
 // FU-R10-3 (council round 10): a test file whose event loop stays blocked runs past its tests' timeouts and the run's
 // SIGTERM. The run's watchdog (temp-preload.mjs) ends it after FACTORY_TEST_STALL_SECONDS, naming the file and the
 // processes it started, which it kills too; the run fails instead of hanging.

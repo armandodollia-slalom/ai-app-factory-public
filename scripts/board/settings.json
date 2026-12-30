@@ -10,6 +10,7 @@
   "board.fields.<field>": { "does": "The project's field names for the pipeline's fields: `impact`, `complexity`, `fixRisk`, `severity`, `confidence`, `reopens`.", "type": "string", "defaultText": "`Impact`, `Complexity`, `Fix risk`, `Severity`, `Confidence`, `Human reopens`", "readBy": "scripts/board/lib/trackers/github.mjs" },
   "board.columns.<lane>": { "does": "The board's column for each pipeline lane: `backlog`, `ready`, `inProgress`, `testing`, `review`, `failed`, `done`.", "type": "string", "defaultText": "`Backlog`, `Ready`, `In Progress`, `Testing`, `Pending Review`, `Failed`, `Done`" },
   "board.storyLabel": { "does": "The label of a story ticket.", "type": "string" },
+  "board.fileFollowUps": { "does": "Whether a PR's follow-ups become tickets by themselves (`always`), or are listed on the ticket with the command that files them (`ask`).", "type": "enum", "values": ["ask","always"], "readBy": "scripts/board/board.mjs" },
   "board.epicLabel": { "does": "The label of an epic ticket.", "type": "string" },
   "board.spikeLabel": { "does": "The label of a spike ticket.", "type": "string" },
   "board.blockedLabel": { "does": "The label of a ticket a person must decide.", "type": "string" },

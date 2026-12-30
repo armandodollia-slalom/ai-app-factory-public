@@ -14,7 +14,8 @@
     "recordCmd": "npx playwright test -c playwright.teststack.config.ts --project scenarios --no-deps --timeout 900000 {specs}",
     "slotWaitSec": 3600,
     "testTimeoutSec": 900,
-    "localTimeoutSec": 5400
+    "localTimeoutSec": 5400,
+    "maxTotalMb": 100
   },
   "video": {
     "narration": {

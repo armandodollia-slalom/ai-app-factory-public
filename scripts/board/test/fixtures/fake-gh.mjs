@@ -125,6 +125,14 @@ function main() {
     return out('');
   }
   if (a === 'pr' && b === 'list') return out(JSON.stringify((state.prs ?? []).filter((pr) => !opt('--head') || pr.head === opt('--head'))));
+  if (a === 'pr' && b === 'view') {
+    const pr = (state.prs ?? []).find((x) => String(x.number) === args[2].split('/').pop());
+    return pr ? out(JSON.stringify(pr)) : process.exit(1);
+  }
+  if (a === 'pr' && b === 'edit') {
+    (state.prs ?? []).find((x) => String(x.number) === args[2]).body = fs.readFileSync(0, 'utf8');
+    return out('');
+  }
   // A PR's commits through the code host adapter (`gh api repos/<repo>/pulls/<n>/commits --paginate --jq '.[]'`).
   if (a === 'api' && /^repos\/[^/]+\/[^/]+\/pulls\/\d+\/commits$/.test(b)) {
     const pr = (state.prs ?? []).find((x) => String(x.number) === b.split('/')[4]);

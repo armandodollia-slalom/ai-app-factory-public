@@ -226,3 +226,45 @@ test('pr-check --wait-ci waits with the repository\'s implement.ci.wait settings
   assert.deepEqual([seen[0].repo, seen[0].pr, seen[0].opts.timeoutSec, seen[0].opts.pollSec, seen[0].opts.settleSec, seen[0].opts.ciOptions], ['acme/shop', 42, 1234, 7, 3, { ciSettings: { required: ['build'] } }]);
   assert.deepEqual([out.state, out.failing], ['failure', ['build']]);
 });
+
+// Azure Repos starts no build on a draft: the first delivery there waited for builds nobody had queued.
+const hostWith = (over = {}) => {
+  const calls = [];
+  const st = { green: false, draft: true, head: 'h1', ...over };
+  const pr = {
+    checks: () => [{ name: 'build', status: st.green ? 'completed' : 'pending', conclusion: st.green ? 'success' : null }],
+    get: () => ({ draft: st.draft, headSha: st.head }),
+    startChecks: () => (calls.push(st.head), st.start?.() ?? { started: ['build'], refused: [] }),
+  };
+  return { calls, st, target: { host: { capabilities: { startChecks: true, ...over.capabilities }, pr }, ci: { runs: () => [] } } };
+};
+const waitOn = (h, more = {}) => waitForCi(h.target, null, 1, { ciOptions: W, settleSec: 0, sleep: async () => {}, ...more });
+
+test('on a host that starts no checks on a draft, the wait starts them, again on a new head', async () => {
+  const h = hostWith();
+  let polls = 0;
+  const r = await waitOn(h, { sleep: async () => { polls += 1; if (polls === 2) h.st.head = 'h2'; if (polls === 4) h.st.green = true; } });
+  assert.equal(r.state, 'success');
+  assert.deepEqual([...new Set(h.calls)], ['h1', 'h2']);
+});
+
+test('the wait starts no checks on a ready PR, or on a host that starts them itself', async () => {
+  for (const h of [hostWith({ draft: false, green: true }), hostWith({ capabilities: { startChecks: false }, green: true })]) {
+    assert.equal((await waitOn(h)).state, 'success');
+    assert.deepEqual(h.calls, []);
+  }
+});
+
+test('checks that could not be started are logged once, and the wait goes on', async () => {
+  const h = hostWith({ start: () => { throw new Error('403 no permission'); } });
+  const lines = [];
+  let polls = 0;
+  const r = await waitOn(h, { log: (m) => lines.push(m), sleep: async () => { polls += 1; if (polls === 3) h.st.green = true; } });
+  assert.equal(r.state, 'success');
+  assert.equal(lines.filter((l) => /could not be started.*403 no permission/.test(l)).length, 1);
+});
+
+test('the review-quorum status is not CI under its Azure name either', () => {
+  const t = { host: { pr: { checks: () => [{ name: 'factory/review-quorum', status: 'pending', conclusion: null }, { name: 'build', status: 'completed', conclusion: 'success' }] } }, ci: { runs: () => [] } };
+  assert.equal(ciState(t, null, 1, W).state, 'success');
+});

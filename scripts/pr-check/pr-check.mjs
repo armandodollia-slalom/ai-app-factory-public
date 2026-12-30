@@ -8,6 +8,7 @@ import { ciTarget } from '../pipeline/lib/ci/index.mjs';
 import { trackerFor } from '../board/lib/trackers/index.mjs';
 import { prAnalysisSection } from '../pipeline/lib/analysis/fixloop.mjs';
 import { withStaticAnalysis } from '../pipeline/lib/analysis/report.mjs';
+import { refreshLeftToPeople } from '../implement/lib/follow-ups.mjs';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -250,6 +251,15 @@ async function executeCheck(config, flags) {
         }
       }
     }
+    // What this check left to people: an open PR's lists were written before it ran.
+    if (flags.push && ctx.pr && !ctx.pr.fromFork) {
+      const was = prBody(config, ctx.pr.number)?.replace(/\n$/, '');
+      const next = was == null ? was : refreshLeftToPeople(config, was, (ctx.tickets ?? [ctx.story]).map((t) => t.key));
+      if (next !== was) {
+        const e = setPrBody(config, ctx.pr.number, next);
+        log(`PR #${ctx.pr.number}: ${e.status === 0 ? 'body lists what this check left to people' : 'what this check left to people was not written to the body'}`);
+      }
+    }
     // The "Static analysis" section, regenerated like the council table (only with analysis on).
     const analysisSection = prAnalysisSection(config, (ctx.tickets ?? [ctx.story]).map((t) => t.key), { cwd: ctx.workRoot ?? config.root });
     if (flags.push && ctx.pr && !ctx.pr.fromFork && analysisSection) {
@@ -317,6 +327,7 @@ async function executeCheck(config, flags) {
         return [...seen.values()];
       })(),
       followUps: followUpsOf(result.history),
+      handChecks: [...new Set(result.history.flatMap((h) => h.handChecks ?? []).map((h) => h.what))],
       // Ticket lines the check could not settle because the ticket contradicts the application: an owner decides.
       questions: last?.questions ?? [],
       ...(ci ? { ci } : {}),

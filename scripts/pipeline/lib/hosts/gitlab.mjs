@@ -92,7 +92,7 @@ const countDiff = (diff) => {
 // What GitLab can do for the harness (providers/contracts.mjs CAPABILITIES.host). Required checks: "Pipelines must
 // succeed" covers the whole merge request pipeline (and external status checks on Ultimate); code owner approval
 // needs Premium (doctor says when the tier refuses it).
-export const CAPABILITIES = { requiredChecks: true, codeOwners: 'partial', autoMerge: true, mergeHeadGuard: true, cancelAutoMerge: true, drafts: true, labels: true, checkAnnotations: 'partial', commitStatus: true, attachments: true, botIdentity: true, diff: true, reviewCommentThreads: true, stateEvents: true };
+export const CAPABILITIES = { requiredChecks: true, codeOwners: 'partial', autoMerge: true, mergeHeadGuard: true, cancelAutoMerge: true, drafts: true, labels: true, checkAnnotations: 'partial', commitStatus: true, attachments: true, botIdentity: true, diff: true, reviewCommentThreads: true, stateEvents: true, startChecks: false };
 
 export function createGitlabHost(settings, deps = {}) {
   const url = String(settings.url ?? DEFAULT_URL).replace(/\/+$/, '');

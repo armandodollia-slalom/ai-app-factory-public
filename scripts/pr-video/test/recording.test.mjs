@@ -7,7 +7,9 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { INSTALL_ROOT } from '../../pipeline/lib/settings.mjs';
 import { makeRepo, needsYaml } from '../../teststack/test/helpers.mjs';
-import { runStack } from '../lib/local.mjs';
+import { demoVideoArgs } from '../../implement/lib/implement.mjs';
+import { renderSection } from '../lib/pr-video.mjs';
+import { fitVideos, ownTests, runStack } from '../lib/local.mjs';
 
 // A repository's store adapter runs inside the teststack command. It once saw the shell's environment only here, so the
 // recording could not start a stack whose store reads a variable of isolation.env.
@@ -54,4 +56,43 @@ test('the main page\'s video comes first in the manifest, also when a tab the te
     if (keep === undefined) delete process.env.E2E_KEEP_VIDEOS;
     else process.env.E2E_KEEP_VIDEOS = keep;
   }
+});
+
+const e2eCase = (plan, n) => ({ id: `TC-${plan}-0${n}`, plan, layer: 'e2e' });
+const specFiles = (files) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'own-tests-'));
+  for (const [name, text] of Object.entries(files)) fs.writeFileSync(path.join(root, name), text);
+  return root;
+};
+
+// A shared helper moved out of three older spec files, and all their tests were filmed with the ticket's own four.
+test('a delivery films its tickets\' own cases, not the other tests of the specs it touched', () => {
+  const root = specFiles({ 'new.spec.ts': "test('TC-APP-1-01 a'); test('TC-APP-1-02 b'); test('SB-01 c');", 'old.spec.ts': "test('SB-09 d'); test('TC-APP-9-01 e');" });
+  const specs = ['new.spec.ts', 'old.spec.ts'];
+  const cases = [e2eCase('APP-1', 1), e2eCase('APP-1', 2), e2eCase('APP-9', 1), { ...e2eCase('APP-1', 3), layer: 'unit' }];
+  assert.deepEqual(ownTests(root, specs, cases, ['APP-1']), { specs: ['new.spec.ts'], grep: 'TC-APP-1-01|TC-APP-1-02', skipped: ['old.spec.ts'] });
+  assert.deepEqual(ownTests(root, specs, cases, ['APP-1', 'APP-9']).specs, specs, 'every ticket of a group PR');
+  assert.deepEqual(ownTests(root, specs, [...cases, { id: 'TC-APP-9-01', plan: 'EPIC-5', layer: 'e2e' }], ['APP-1', 'EPIC-5']).skipped, [], 'an epic\'s journeys belong to its own plan');
+  assert.deepEqual(demoVideoArgs({ base: 'main', branch: 'b', head: 'h', keys: ['APP-1'], plans: ['EPIC-5'], resultFile: 'r' }).slice(-4), ['--tickets', 'APP-1', '--plans', 'EPIC-5']);
+  const whole = { specs, grep: null, skipped: [] };
+  assert.deepEqual(ownTests(root, specs, cases, ['APP-5']), whole, 'no spec names a case of the ticket');
+  assert.deepEqual(ownTests(root, specs, cases, null), whole, 'a manual run names no ticket');
+});
+
+test('over the size limit the last evidence videos are left out, never a headline demo', () => {
+  const dir = specFiles({});
+  const entry = (name, headline) => {
+    for (const ext of ['webm', 'vtt']) fs.writeFileSync(path.join(dir, `${name}.${ext}`), '');
+    fs.truncateSync(path.join(dir, `${name}.webm`), 600 * 1024);
+    return { title: name, file: 'a.spec.ts', ok: true, headline, video: `${name}.webm`, vtt: `${name}.vtt`, preview: null };
+  };
+  const entries = [entry('main', true), entry('first', false), entry('last', false)];
+  assert.deepEqual(fitVideos(entries, dir, 2), [], 'under the limit');
+  assert.deepEqual(fitVideos(entries, dir, 1).map((e) => e.title), ['last', 'first']);
+  assert.deepEqual(fs.readdirSync(dir).sort(), ['main.vtt', 'main.webm']);
+  assert.match(entries[2].blocked, /under 1 MB \(prVideo\.maxTotalMb\)/);
+  assert.deepEqual(fitVideos([entries[0]], dir, 0), [], 'the headline demo stays, whatever its size');
+  const section = renderSection({ repo: 'o/r', branch: 'pr-videos', pr: 7, videos: entries });
+  assert.match(section, /^- ✅ last: not published: /m);
+  assert.doesNotMatch(section, /last\.webm/);
 });

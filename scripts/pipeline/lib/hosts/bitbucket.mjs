@@ -21,7 +21,7 @@ import { expandEnv } from '../env.mjs';
 import { DEFAULT_URLS, defaultMergeMethod } from '../products.mjs';
 
 export const DEFAULT_URL = DEFAULT_URLS['bitbucket'];
-export const CAPABILITIES = { requiredChecks: 'partial', codeOwners: false, autoMerge: false, mergeHeadGuard: false, cancelAutoMerge: false, drafts: true, labels: false, checkAnnotations: false, commitStatus: true, attachments: false, botIdentity: true, diff: true, reviewCommentThreads: true, stateEvents: false };
+export const CAPABILITIES = { requiredChecks: 'partial', codeOwners: false, autoMerge: false, mergeHeadGuard: false, cancelAutoMerge: false, drafts: true, labels: false, checkAnnotations: false, commitStatus: true, attachments: false, botIdentity: true, diff: true, reviewCommentThreads: true, stateEvents: false, startChecks: false };
 
 const STATE = { OPEN: 'open', MERGED: 'merged', DECLINED: 'closed', SUPERSEDED: 'closed' };
 const CHECK = { SUCCESSFUL: ['completed', 'success'], FAILED: ['completed', 'failure'], STOPPED: ['completed', 'cancelled'], INPROGRESS: ['pending', null] };

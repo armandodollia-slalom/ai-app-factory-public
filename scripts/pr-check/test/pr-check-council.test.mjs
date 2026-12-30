@@ -8,6 +8,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, beforeEach, test } from 'node:test';
+import { leftToPeople } from '../../pipeline/lib/set-aside.mjs';
+import { sha } from '../../pipeline/lib/util.mjs';
 import { fileURLToPath } from 'node:url';
 import { seedTicket } from '../../pipeline/test/fixtures/tickets.mjs';
 import { poolSettings } from '../../pipeline/test/fixtures/pool.mjs';
@@ -63,6 +65,8 @@ before(() => {
   write('.factory/state/council/seats/prCheck--DEMO-1.json', JSON.stringify({ members: COUNCIL.members.map((m) => ({ name: m.name, entry: m.name, lens: m.lens, blocking: m.blocking !== false })) }));
   seedTicket(repo, { key: 'DEMO-1', slug: 'DEMO-1-apply-coupon', text: '# DEMO-1 Apply coupon\n\nAC 1: a valid coupon gives 10% off. AC 2: an expired coupon is rejected with 400.\n' });
   write(OTHER_TEST, "test('TC-DEMO-9-01 coupons of another story', () => {});\n");
+  const panel = (last) => write('src/Basket/Panel.cs', `${Array.from({ length: 19 }, (_, i) => `// line ${i + 1}`).join('\n')}\n${last}\n`);
+  panel('// old');
   sh('git', ['init', '-q', '-b', 'main']);
   sh('git', ['config', 'user.email', 'fv@example.com']);
   sh('git', ['config', 'user.name', 'T']);
@@ -70,6 +74,7 @@ before(() => {
   sh('git', ['commit', '-qm', 'init']);
   sh('git', ['switch', '-q', '-c', 'feature/DEMO-1']);
   write('src/Basket/Coupons.cs', '// coupons\n');
+  panel('// new');
   sh('git', ['add', '-A']);
   sh('git', ['commit', '-qm', 'DEMO-1: coupons']);
 });
@@ -274,6 +279,62 @@ test('a three-member PR check council: the judge\'s 8.9 with no lens scores and 
     assert.equal(again.status, 1, JSON.stringify(judge));
     assert.notEqual(out.verdict, 'PASS', JSON.stringify(judge));
   }
+});
+
+test('a three-member PR check council: a problem a member sets aside is ruled on, and the round keeps the ruling', () => {
+  const rounds = path.join(repo, '.factory/metrics/council-rounds.jsonl');
+  const id = 'ASIDE-' + sha('Totals round down\u0000same on main').slice(0, 8).toUpperCase();
+  const flow = clean();
+  fs.writeFileSync(scriptFile, JSON.stringify({
+    'pr-check-acceptance': [{ result: { score: 10, summary: 'all met', coverage: rowsMet, findings: [] } }],
+    'pr-check-flow@opus': [{ ...flow, result: { ...flow.result, followUps: [{ title: 'Totals round down', reason: 'same on main' }] } }],
+    'pr-check-flow@sol': [clean()],
+    'pr-check-style@slow': [clean()],
+    'pr-check-judge': [{ result: { score: 10, lensScores: {}, summary: 'ok', rulings: [{ id, ruling: 'dismissed', reason: 'same on main', followUp: 'Round totals to the cent' }] } }],
+  }));
+  for (const suffix of ['.calls.json', '.prompts.log']) fs.rmSync(scriptFile + suffix, { force: true });
+  const env = { ...process.env, FACTORY_METRICS_SHARD: '0', FACTORY_METRICS_SPOOL: '0', PIPELINE_AGENT_CMD: `"${process.execPath}" "${fakeAgent}"`, PIPELINE_FAKE_SCRIPT: scriptFile, PIPELINE_BASE_REF: 'main', TESTSTACK_STATE_HOME: leaseHome };
+  delete env.PIPELINE_CHILD;
+  delete env.PIPELINE_DISABLE;
+  const r = spawnSync(process.execPath, ['scripts/pr-check/pr-check.mjs', 'run', '--story', 'DEMO-1', '--no-fix', '--json'], { cwd: repo, encoding: 'utf8', env, timeout: 1_800_000 });
+  assert.ok(r.stdout.includes('{'), r.stderr.slice(-1500));
+  const last = JSON.parse(fs.readFileSync(rounds, 'utf8').trim().split('\n').at(-1));
+  assert.deepEqual([last.ruled.settled, last.ruled.followUps.map((u) => u.title)], [[id], ['Round totals to the cent']], r.stderr.slice(-1500));
+  const check = JSON.parse(fs.readFileSync(path.join(repo, '.factory/metrics/pr-checks.jsonl'), 'utf8').trim().split('\n').at(-1));
+  assert.deepEqual(check.dismissed, [], 'no critic learns from it that it raised a dismissed finding');
+});
+
+// A member reported a problem on a line the change did not touch and did not say what the change lets in: the harness
+// demoted it, and whatever the judge then ruled did not count.
+test('a three-member PR check council: a finding demoted as old code is ruled on as a problem set aside', () => {
+  const old = { severity: 'major', title: 'The panel shows nothing for a coupon', file: 'src/Basket/Panel.cs', line: 2, evidence: 'src/Basket/Panel.cs:2 has no case for it' };
+  const flow = clean();
+  const check = (rulings, score = 10) => {
+    fs.writeFileSync(scriptFile, JSON.stringify({
+      'pr-check-acceptance': [{ result: { score: 10, summary: 'all met', coverage: rowsMet, findings: [] } }],
+      'pr-check-flow@opus': [{ ...flow, result: { ...flow.result, findings: [old] } }],
+      'pr-check-flow@sol': [clean()],
+      'pr-check-style@slow': [clean()],
+      'pr-check-judge': [{ result: { score, lensScores: {}, summary: 's', rulings } }],
+    }));
+    for (const suffix of ['.calls.json', '.prompts.log']) fs.rmSync(scriptFile + suffix, { force: true });
+    const env = { ...process.env, FACTORY_METRICS_SHARD: '0', FACTORY_METRICS_SPOOL: '0', PIPELINE_AGENT_CMD: `"${process.execPath}" "${fakeAgent}"`, PIPELINE_FAKE_SCRIPT: scriptFile, PIPELINE_BASE_REF: 'main', TESTSTACK_STATE_HOME: leaseHome };
+    delete env.PIPELINE_CHILD;
+    delete env.PIPELINE_DISABLE;
+    const r = spawnSync(process.execPath, ['scripts/pr-check/pr-check.mjs', 'run', '--story', 'DEMO-1', '--no-fix', '--json'], { cwd: repo, encoding: 'utf8', env, timeout: 1_800_000 });
+    assert.ok(r.stdout.includes('{'), r.stderr.slice(-1500));
+    return JSON.parse(r.stdout.slice(r.stdout.indexOf('{')));
+  };
+  const listed = () => leftToPeople({ root: repo, stateDir: '.factory/state', metricsDir: '.factory/metrics' }, ['DEMO-1']).followUps.filter((u) => /panel shows nothing/.test(`${u.title} ${u.reason}`));
+  // Not ruled on: no pass, and its id is what the judge was given.
+  assert.notEqual(check([]).verdict, 'PASS');
+  const id = /"id": "(ASIDE-[0-9A-F]+)",\s+"title": "The panel shows nothing/.exec(fs.readFileSync(`${scriptFile}.prompts.log`, 'utf8'))?.[1];
+  assert.ok(id, 'the judge is asked about it');
+  const upheld = check([{ id, ruling: 'upheld', severity: 'major', reason: 'only this change shows a coupon there', fix: 'add the case', resolves: 'code' }]);
+  assert.deepEqual([upheld.verdict, upheld.openFindings.map((f) => [f.id, f.severity])], ['FAIL', [[id, 'major']]]);
+  const rejected = check([{ id, ruling: 'dismissed', reason: 'not real: line 9 fills it' }]);
+  assert.equal(rejected.verdict, 'PASS');
+  assert.deepEqual(listed(), [], 'what the judge rejected is on no list');
 });
 
 // Council r5 (sol-26): the panel's shadow raising the deciding acceptance critic's finding is recorded under that

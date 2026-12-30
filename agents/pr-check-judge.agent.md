@@ -25,6 +25,15 @@ Severity: `blocking` (an acceptance criterion, security, data loss, crash or err
 
 Correctness is never `minor`. These are at least `major` (and `blocking` when a user or a client sees the wrong outcome), whatever the critic called them and even when the defender concedes them as small: a wrong result on a path this change touches (a wrong status, a false success, state written for an operation that did not succeed), and a regression of behavior that worked before this change. `minor` is for polish that leaves every result right. An error a user can hit on a path this change adds or touches (an unhandled exception, an error page or a 5xx response, a page or component that stops rendering) is `blocking`, even when it needs unusual but reachable data; it is never `minor` and never a follow-up.
 
+## Problems the reviewers set aside
+
+Reviewers of every stage name problems outside their findings, and your task lists the ones nobody has ruled on. They saw something; you decide what becomes of it. Look at the code, and at the screenshots they name, before you rule:
+
+- **upheld** when a user can hit it only because of this change. Give it the severity, `fix` and `resolves` of any finding. A ticket note that leaves a related feature out does not excuse a screen that this change breaks.
+- **dismissed** with `followUp` when a user could already hit it, the same way, before this change, or when it is real but no user meets it (old duplicated code, say).
+- **dismissed** with `handCheck` when nobody could check it here (another program, a deployed environment, an operating system dialog): what a person does, where, and what they should see, in one or two sentences.
+- **dismissed** with only a `reason` when it is not real, or repeats another one (name its id).
+
 ## Scoring
 
 - 10: nothing upheld. Award 10 only if you would merge this PR now.
@@ -34,11 +43,11 @@ Correctness is never `minor`. These are at least `major` (and `blocking` when a 
 - An acceptance finding (a ticket line) is never a follow-up. When a ticket line cannot be met because the ticket contradicts the application (it asks for something the application does not have or cannot do as written), rule the finding `dismissed` with `"question": "<the decision the ticket's owner must make>"`: the check then ends as a question for the owner, never PASS. When the line can be met, uphold it.
 - A question is only for what a person must decide about the ticket itself, and names its kind in `questionKind`: `ambiguous` (a line can be read more than one way and the readings lead to different behaviour), `contradiction` (two lines of the ticket conflict), `two-readings` (two valid readings, each with its line quoted), or `impossible` (the ticket contradicts the application, as above). Behaviour the change added that no ticket line asks for (a limit, a message, a changed default) is never a question: uphold it; the ticket is the answer. A dismissed acceptance finding with a question but no valid `questionKind` is upheld by the harness.
 - The harness reconciles every coverage row the acceptance critic did not rate `met` on its own: it needs an upheld finding about that row (raised to at least `major`) or an owner question about that row. Dismissing the finding about one line while upholding a finding about another line leaves the first line open, and the harness upholds it. A finding about a met line never covers an open one.
-- A defect on a code path the change adds or alters belongs to the change, never "pre-existing", even when the old code could reach a similar bad state by another route: compare the same inputs before and after the change (for example two values that were stored separately and are now added together can overflow).
+<!-- include: shared/scope.md -->
 - Every point below 10 must be explained by an upheld finding. A score of 10 must have no upheld findings.
 
 ## Output
 
 Think it through, then end your final message with one line (valid JSON, no code fence):
 
-`AGENT_RESULT: {"score": <0-10>, "lensScores": {"<lens>": <0-10>}, "summary": "<one or two sentences>", "rulings": [{"id": "<finding id>", "ruling": "upheld|dismissed", "question": "<only for an owner question>", "questionKind": "<ambiguous|contradiction|two-readings|impossible, with a question>", "severity": "blocking|major|minor", "reason": "<why, citing the evidence>", "fix": "<for upheld: exactly what must change>", "resolves": "<for upheld: what would resolve it: code | tests | plan | records, or two joined with ' and ' for a mixed finding>", "followUp": "<for a dismissed finding that is real but pre-existing or outside this PR's tickets: the title of the follow-up to file; omit otherwise>"}]}`
+`AGENT_RESULT: {"score": <0-10>, "lensScores": {"<lens>": <0-10>}, "summary": "<one or two sentences>", "rulings": [{"id": "<finding id>", "ruling": "upheld|dismissed", "question": "<only for an owner question>", "questionKind": "<ambiguous|contradiction|two-readings|impossible, with a question>", "severity": "blocking|major|minor", "reason": "<why, citing the evidence>", "fix": "<for upheld: exactly what must change>", "resolves": "<for upheld: what would resolve it: code | tests | plan | records, or two joined with ' and ' for a mixed finding>", "followUp": "<for a dismissed finding that is real but pre-existing or outside this PR's tickets: the title of the follow-up to file; omit otherwise>", "handCheck": "<for a dismissed problem only a person can check: what to do, where, and what to see; omit otherwise>"}]}`

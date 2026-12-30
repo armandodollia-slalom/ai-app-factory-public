@@ -350,7 +350,7 @@ test('azure-devops: every method against an Azure DevOps Server under /tfs', asy
   await assert.rejects(host.pr.diff(n), (e) => e instanceof UnsupportedError && /git diff/.test(e.message));
   pr.statuses = [{ id: 1, state: 'pending', context: { genre: 'factory', name: 'review-quorum' } }, { id: 2, state: 'succeeded', context: { genre: 'factory', name: 'review-quorum' }, targetUrl: 'u' }];
   pr.evaluations = [{ status: 'rejected', configuration: { type: { displayName: 'Minimum number of reviewers' }, settings: {} } }];
-  assert.deepEqual(await host.pr.checks(n), [{ name: 'factory/review-quorum', status: 'completed', conclusion: 'success', url: 'u' }, { name: 'Minimum number of reviewers', status: 'completed', conclusion: 'failure', url: null }]);
+  assert.deepEqual(await host.pr.checks(n), [{ name: 'factory/review-quorum', status: 'completed', conclusion: 'success', url: 'u' }], 'a reviewer policy is a person\'s, never a check');
   await host.pr.setStatus('sha1', { name: 'factory/review-quorum', state: 'success', description: 'ok', pr: n });
   assert.deepEqual(az.state.commitStatuses.at(-1), { sha: 'sha1', state: 'succeeded', description: 'ok', context: { name: 'review-quorum', genre: 'factory' } });
   assert.equal(pr.statuses.at(-1).state, 'succeeded', 'and the PR status the policies read');
@@ -382,6 +382,63 @@ test('azure-devops: every method against an Azure DevOps Server under /tfs', asy
   assert.deepEqual(await host.repo.branchProtection('main'), { enforced: true, branch: 'main', requiredChecks: ['factory/review-quorum'], requiredApprovals: 2, codeOwnerReview: true });
   await host.repo.ensureLabel('x');
   assert.ok(az.state.requests.every((r) => r.query['api-version']), 'every request names an api-version');
+});
+
+// The first Azure delivery: both builds had passed, and the wait went on for the reviewers' approval.
+test('azure-devops: the checks are the builds and statuses, not the policies a person satisfies or a build only a person queues', async () => {
+  const host = hostFor(azConfig(), { remote: '', sleep: noSleep });
+  const { number } = await host.pr.open({ head: 'feat/checks', title: 'Checks' });
+  const build = (status, settings, extra = {}) => ({ status, configuration: { type: { displayName: 'Build' }, settings }, ...extra });
+  const policy = (displayName, settings = {}) => ({ status: 'queued', configuration: { type: { displayName }, settings } });
+  az.state.prs.get(number).evaluations = [
+    build('approved', { buildDefinitionId: 441 }),
+    build('running', { buildDefinitionId: 1083, displayName: 'PR testbed' }),
+    build('queued', { buildDefinitionId: 7, displayName: 'by hand', manualQueueOnly: true }),
+    build('rejected', { buildDefinitionId: 8, displayName: 'security', manualQueueOnly: true }, { context: { buildId: 9 } }),
+    build('rejected', { buildDefinitionId: 11, displayName: 'CI' }),
+    build('approved', { buildDefinitionId: 12, displayName: 'CI' }),
+    policy('Status', { statusGenre: 'factory', statusName: 'review-quorum' }),
+    policy('Minimum number of reviewers'),
+    policy('Required reviewers'),
+    policy('Comment requirements'),
+    policy('Work item linking'),
+  ];
+  assert.deepEqual((await host.pr.checks(number)).map((c) => [c.name, c.status, c.conclusion]), [['Build 441', 'completed', 'success'], ['PR testbed', 'in_progress', null], ['security', 'completed', 'failure'], ['CI', 'completed', 'failure'], ['CI', 'completed', 'success'], ['factory/review-quorum', 'pending', null]]);
+});
+
+test('azure-devops: a Status policy that waits again after a push, or is rejected, decides over an old green post', async () => {
+  const host = hostFor(azConfig(), { remote: '', sleep: noSleep });
+  const { number } = await host.pr.open({ head: 'feat/status', title: 'Status' });
+  const pr = az.state.prs.get(number);
+  pr.statuses = [{ id: 1, state: 'succeeded', context: { genre: 'sonar', name: 'quality' }, targetUrl: 'u' }];
+  for (const [status, want] of [['queued', ['pending', null]], ['rejected', ['completed', 'failure']], ['approved', ['completed', 'success']]]) {
+    pr.evaluations = [{ status, configuration: { type: { displayName: 'Status' }, settings: { statusGenre: 'sonar', statusName: 'quality' } } }];
+    assert.deepEqual(await host.pr.checks(number), [{ name: 'sonar/quality', status: want[0], conclusion: want[1], url: 'u' }], status);
+  }
+});
+
+// Azure Repos runs no build validation on a draft by itself, so a draft's checks never turned green.
+test('azure-devops: startChecks queues each build that has not started on the head, once, and says which it could not', async () => {
+  const host = hostFor(azConfig(), { remote: '', sleep: noSleep });
+  const { number } = await host.pr.open({ head: 'feat/start', title: 'Start', draft: true });
+  const ev = (evaluationId, status, more = {}) => ({ evaluationId, status, configuration: { type: { displayName: 'Build' }, settings: { displayName: evaluationId, ...more.settings } }, context: more.context, refuse: more.refuse });
+  const pr = az.state.prs.get(number);
+  pr.evaluations = [
+    ev('new', 'queued'),
+    ev('expired', 'queued', { context: { buildId: 5, isExpired: true } }),
+    ev('old-head', 'queued', { context: { buildId: 4, isExpired: false, buildIsNotCurrent: true } }),
+    ev('red-before', 'rejected', { context: { buildId: 3, buildIsNotCurrent: true } }),
+    ev('red', 'rejected', { context: { buildId: 8 } }),
+    ev('waiting', 'queued', { context: { buildId: 6, isExpired: false } }),
+    ev('green', 'approved', { context: { buildId: 7 } }),
+    ev('by-hand', 'queued', { settings: { manualQueueOnly: true } }),
+    ev('refused', 'queued', { refuse: true }),
+    { evaluationId: 'people', status: 'queued', configuration: { type: { displayName: 'Minimum number of reviewers' }, settings: {} } },
+  ];
+  assert.equal(host.capabilities.startChecks, true, 'the wait asks only a host that says it can');
+  assert.deepEqual((await host.pr.checks(number)).filter((c) => /^red/.test(c.name)).map((c) => [c.name, c.status]), [['red-before', 'pending'], ['red', 'completed']], 'a red build of an earlier head is not this head\'s');
+  assert.deepEqual(await host.pr.startChecks(number), { started: ['new', 'expired', 'old-head', 'red-before'], refused: ['refused'] });
+  assert.deepEqual(await host.pr.startChecks(number), { started: [], refused: ['refused'] }, 'a started build is not queued again');
 });
 
 // Azure Repos refuses a pull request description over 4,000 characters.

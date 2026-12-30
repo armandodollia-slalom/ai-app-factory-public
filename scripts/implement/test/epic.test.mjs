@@ -11,10 +11,12 @@ import { after, test } from 'node:test';
 import { seedTicket } from '../../pipeline/test/fixtures/tickets.mjs';
 import { loadConfig } from '../../pipeline/lib/config.mjs';
 import { loadTicket, resetTicketMemo } from '../../pipeline/lib/tickets.mjs';
-import { readJsonl } from '../../pipeline/lib/util.mjs';
+import { councilRecords } from '../../pipeline/lib/council.mjs';
+import { metricsFile, updateState } from '../../pipeline/lib/state.mjs';
+import { appendJsonl, readJsonl } from '../../pipeline/lib/util.mjs';
 import { recordOutage } from '../../pipeline/lib/outage.mjs';
 import { ticketDir } from '../../board/lib/source.mjs';
-import { defaultDeps, epicShape, epicToJoin, loadEpicRun, runEpic, saveEpicRun } from '../lib/epic.mjs';
+import { defaultDeps, epicFv, epicShape, epicToJoin, loadEpicRun, runEpic, saveEpicRun } from '../lib/epic.mjs';
 import { EPIC_PRS, deliveryShape, featureGroupTitle, epicDeps, epicPrBody, groupDeps, journeyGroup, nextStories, ownsConflict, singleGroups, validateGroups, validateNote } from '../lib/epic-plan.mjs';
 import { groupRow, labelDecisions } from '../lib/decisions.mjs';
 import { failedResults } from '../lib/board-events.mjs';
@@ -854,7 +856,11 @@ test('epic join: a reopened ticket of a group whose PR is open puts the PR on ho
   git(env.repo, 'remote', 'add', 'origin', origin);
   const note = { summary: 'one area', stories: [], prGroups: [{ id: 'cart', title: 'Cart', tickets: ['BUG-1', 'BUG-2', 'BUG-3'], reason: 'same area', risk: 'low' }] };
   const onPush = (o) => (git(o.worktree, 'push', '-q', 'origin', `HEAD:refs/heads/${o.branch}`), { pushed: true });
+  note.journeys = [{ id: 'cart-to-order', title: 'Cart then order', stories: ['BUG-1', 'BUG-2'], steps: ['add', 'order'], expected: 'order placed' }];
+  const filmed = [];
+  const demoVideo = ({ plans }) => (filmed.push(plans), null);
   const f = fakeDeps(note, { startWorker: fakeWorker().startWorker, onPush });
+  f.deps.deliveryIo.demoVideo = demoVideo;
   await epicRun(env, f);
   assert.equal(loadEpicRun(env.config, 'epic-shop').status, 'delivered');
   const bug1 = env.tickets.find((t) => t.key === 'BUG-1');
@@ -863,12 +869,23 @@ test('epic join: a reopened ticket of a group whose PR is open puts the PR on ho
   git(env.repo, 'branch', '-D', 'feat/bug-1');
   const order = [];
   const again = fakeWorker({ files: { 'BUG-1': 'src/BUG-1-reopen-fix.cs' } });
-  const startWorker = (config, s) => (order.push(['agent', s.key]), again.startWorker(config, s));
-  const f2 = fakeDeps(note, { startWorker, onPush });
+  const startWorker = async (config, s) => (order.push(['agent', s.key]), { ...(await again.startWorker(config, s)), followUps: [{ title: 'Slow cart page', reason: 'N+1' }] });
+  // Reviewers of the re-run set a problem aside, and its writer lists another: no PR check of the unit follows.
+  const rounds = (o) => {
+    appendJsonl(metricsFile({ ...env.config, root: o.worktree }, 'council-rounds.jsonl'), [{ ts: new Date().toISOString(), story: 'BUG-1', stage: 'pairUiVerify', round: 1, setAside: [{ title: 'The export panel hangs', reason: 'old code', member: 'opus' }] }, { ts: new Date().toISOString(), story: 'EPIC-10', stage: 'testPlan', round: 1, setAside: [{ title: 'No journey for guests', reason: 'seed data', member: 'opus' }] }]);
+    return onPush(o);
+  };
+  const f2 = fakeDeps(note, { startWorker, onPush: rounds });
+  f2.deps.deliveryIo.demoVideo = demoVideo;
+  const bodies = [];
+  const update = f2.deps.deliveryIo.updateBody;
+  f2.deps.deliveryIo.updateBody = (pr, body) => (bodies.push(body), update(pr));
   const realHold = f2.deps.deliveryIo.hold;
   f2.deps.deliveryIo.hold = (pr, o) => (order.push(['hold', pr]), realHold(pr, o));
   const j = await runEpic(env.config, { epic: env.epic, tickets: [bug1], inputs: [env.inputs[env.tickets.indexOf(bug1)]], base: 'main', only: ['BUG-1'], force: true, pr: true, deps: f2.deps, log: () => {} });
   assert.equal(j.epic.outcome, 'joined');
+  assert.deepEqual(filmed, [['EPIC-10'], ['EPIC-10']], 'the journeys are filmed on the first delivery and on this one');
+  assert.match(bodies[0], /the earlier body[^]*## Follow-ups \(not in this PR\)\n\n- Slow cart page \(N\+1\)\n- The export panel hangs .*no judge ruled on it\)\n- No journey for guests .*no judge ruled on it/);
   assert.deepEqual(order.map((o) => o[0]), ['hold', 'agent'], 'the PR was on hold before the agent started');
   assert.equal(f2.parities.length, 1, 'the joined re-run runs CI parity like every group delivery (Sol 34)');
   assert.equal(f2.prs.length, 0, 'the open PR is never opened again');
@@ -1370,4 +1387,20 @@ test('epic resume: a PR the earlier run opened but did not record is not adopted
   const cart = f2.order.slice(0, f2.order.findIndex((o) => o[0] === 'regate'));
   assert.ok(cart.some((o) => o[0] === 'assess') && !cart.some((o) => o[0] === 'open'), `rated again on the found PR, never a second one: ${JSON.stringify(cart)}`);
   assert.equal(unitState(env, 'cart').delivery.pr ?? unitState(env, 'cart').pr, found.url);
+});
+
+test('an epic started over shows none of the earlier attempt\'s journey councils; one that goes on keeps its own', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'epic-fv-'));
+  const config = { ...loadConfig('implement', root), root };
+  const old = { ts: '2020-01-01T00:00:00.000Z', story: 'EPIC-5', stage: 'testPlan', round: 1 };
+  appendJsonl(metricsFile(config, 'council-rounds.jsonl'), [old]);
+  const env = { wtConfig: config, worktree: root, base: 'main', epic: { key: 'E-5', title: 'Epic' }, stories: [] };
+  // No repository here: the plan stage fails at once, after the start was marked.
+  await epicFv(env, { key: 'EPIC-5', note: { summary: '', journeys: [] } });
+  assert.deepEqual(councilRecords(config, ['EPIC-5']), []);
+  const now = { ...old, ts: new Date(Date.now() + 1000).toISOString() };
+  appendJsonl(metricsFile(config, 'council-rounds.jsonl'), [now]);
+  updateState(config, 'EPIC-5', (st) => Object.assign(st.plan, { status: 'verified' }));
+  await epicFv(env, { key: 'EPIC-5', note: { summary: '', journeys: [] } });
+  assert.deepEqual(councilRecords(config, ['EPIC-5']).map((r) => r.ts), [now.ts]);
 });

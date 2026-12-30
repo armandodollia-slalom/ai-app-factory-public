@@ -47,6 +47,11 @@ export function renderReport(ctx, result) {
   const notFixed = history.flatMap((h) => h.fix?.notFixed ?? []);
   if (notFixed.length) lines.push('', '## The fixer could not fix', '', ...notFixed.map((n) => `- ${n.id}: ${cell(n.reason)}`));
 
+  const followUps = history.flatMap((h) => h.followUps ?? []);
+  if (followUps.length) lines.push('', '## Follow-ups (not in this PR)', '', ...followUps.map((u) => `- ${u.id ? `${u.id}: ` : ''}${cell(u.title)}${u.reason ? ` (${cell(u.reason)})` : ''}`));
+  const handChecks = history.flatMap((h) => h.handChecks ?? []);
+  if (handChecks.length) lines.push('', '## Check by hand', '', ...handChecks.map((h) => `- ${cell(h.what)}`));
+
   lines.push('', '## Video evidence', '');
   if (!ctx.video.videos.length && !ctx.video.unreadable.length) lines.push('No videos were found, so the video lens did not run.');
   for (const v of ctx.video.videos) lines.push(`- ${v.source}: ${v.duration ? `${v.duration.toFixed(1)}s, ` : ''}${v.frames.length} frames (${v.extractor})`);

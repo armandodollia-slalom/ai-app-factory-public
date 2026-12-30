@@ -3,7 +3,7 @@
 // serialization), the cross-story journey ticket for the epic-level feature verification, and the epic PR body.
 // The runner is lib/epic.mjs; see docs/ai-pipeline/implement.md#epic-delivery.
 import { globsOverlap } from './plan.mjs';
-import { dedupeFollowUps, followUpLine } from './follow-ups.mjs';
+import { followUpsSection } from './follow-ups.mjs';
 import { sideEffectsSection } from './side-effects.mjs';
 import { allowedValues, defaultSettings } from '../../pipeline/lib/settings.mjs';
 import { PR_MARKER } from '../../pipeline/lib/util.mjs';
@@ -486,7 +486,7 @@ export function epicPrBody({ epic, branch, stories, results, fv = null, prChecks
   if (conditions) lines.push(conditions);
   if (parity) lines.push(parity);
   if (fullProjects) lines.push(fullProjects);
-  if (followUps.length) lines.push('## Follow-ups (not in this PR)', '', ...dedupeFollowUps(followUps).map(followUpLine), '');
+  if (followUps.length) lines.push(followUpsSection(followUps).trim(), '');
   // Behaviour outside the tickets' lines, from the PR checks' flow critics (council C7).
   const side = [...new Set(Object.values(prChecks ?? {}).flatMap((p) => p?.sideEffects ?? []))];
   if (side.length) lines.push(sideEffectsSection(side), '');

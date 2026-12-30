@@ -6,6 +6,8 @@
 import { issueComments } from './flow.mjs';
 import { trackerFor } from './trackers/index.mjs';
 
+export { followUpsFromPrBody, handChecksFromPrBody } from './pr-lists.mjs';
+
 const DATA = /<!-- pipeline-epic-evidence:(\{[\s\S]*?\}) -->/;
 const MAX_CHARS = 60000;
 
@@ -95,19 +97,6 @@ export function upsertEpicEvidence(config, { storyNumber = null, epicNumber = nu
     return { epic: number, url: existing.url, created: false };
   }
   return { epic: number, url: tracker.tickets.comment(number, body).url, created: true };
-}
-
-// The PR body's "## Follow-ups (not in this PR)" section, up to the next heading.
-export function followUpsFromPrBody(body) {
-  const lines = String(body ?? '').split('\n');
-  const at = lines.findIndex((l) => /^## Follow-ups \(not in this PR\)/.test(l));
-  if (at < 0) return '';
-  const out = [];
-  for (const line of lines.slice(at + 1)) {
-    if (/^\s*[-*] /.test(line) || (out.length && /^\s{2,}\S/.test(line))) out.push(line);
-    else if (out.length || /^\S/.test(line)) break;
-  }
-  return out.join('\n').trim();
 }
 
 // Council C6: a follow-up that stays outside the PR is filed as an issue of its own, so it is tracked, not only listed.

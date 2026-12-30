@@ -135,6 +135,9 @@ test('implement run: each story gets a worktree and branch, loops with the revie
   // The orchestrator's own first run is counted with its plan and pair (the decision log); the run after the review block is the implementer's one more.
   assert.deepEqual(metrics.map((m) => [m.story, m.outcome, m.implementer_runs, m.review_blocks]), [['DEMO-1', 'done', 1, 1]]);
 
+  const starts = (wt) => fs.readFileSync(path.join(wt, '.factory/metrics/run-conditions.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((r) => r.kind === 'run-start').map((r) => r.story);
+  assert.deepEqual(starts(wt1), ['DEMO-1'], 'a run from scratch marks its start: the PR shows the councils since');
+
   assert.equal(sh(wt2, 'git', ['merge-base', '--is-ancestor', 'feat/demo-1-apply-coupon', 'HEAD']), '', 'DEMO-2 is stacked on DEMO-1');
   assert.equal(sh(wt2, 'git', ['log', '-1', '--format=%s']), 'DEMO-2: Add verified test plan and automated tests');
   assert.ok(!fs.existsSync(path.join(tmp, 'shop-worktrees', 'demo-4')), 'a story whose blocker failed never starts');
@@ -170,6 +173,7 @@ test('implement run: each story gets a worktree and branch, loops with the revie
   assert.match(resumed.stdout, /DEMO-1 +skip: done in a previous run[\s\S]*DEMO-3 +feat\/demo-3-loyalty <- main {2}\(resume\)[\s\S]*DEMO-4 +feat\/demo-4-loyalty-tiers <- feat\/demo-3-loyalty/);
   assert.match(resumed.stdout, /DEMO-3 +done[\s\S]*DEMO-4 +done/);
   assert.equal(calls().implementer, 2, 'only the unfinished stories run again');
+  assert.equal(starts(path.join(tmp, 'shop-worktrees', 'demo-3')).filter((k) => k === 'DEMO-3').length, 1, 'a resumed run keeps the start it had');
   const demo4 = JSON.parse(fs.readFileSync(path.join(runs, 'DEMO-4.json'), 'utf8'));
   // A fresh start drops the earlier attempt's findings; the run's agent count is this attempt's own (the orchestrated run records it).
   assert.ok(!demo4.findings, "a fresh start drops the earlier attempt's findings");

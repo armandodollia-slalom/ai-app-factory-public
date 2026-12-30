@@ -29,6 +29,10 @@ if (registry && context.startsWith('child') && !process.env.FACTORY_TEST_TMP_FIL
   const testFile = process.argv[1] ?? '';
   process.env.FACTORY_TEST_FILE = testFile;
   stallWatchdog(testFile);
+  // Tests that block on the commands they run, back to back, never let the heartbeat beat: a turn of the event loop before
+  // each one makes the limit count for one test, not for the whole file.
+  const { beforeEach } = await import('node:test');
+  beforeEach(() => new Promise((resolve) => setTimeout(resolve, 10)));
   if (process.env.FACTORY_TEST_KEEP_TMP !== '1') {
     process.on('exit', () => {
       try {

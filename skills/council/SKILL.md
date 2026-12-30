@@ -48,15 +48,20 @@ fixes to code that is being replaced.
    work because it exists. If a better implementation is possible by deleting
    what the branch did and writing it another way, say so (see "Rewrite").
    This covers the branch's own changes only. Code already on the base branch
-   is outside the ticket unless the ticket names it.
+   is outside the ticket unless the ticket names it or rule 3 brings it in.
 2. **No nits.** Style, naming and preference that touch none of the
    acceptance criteria, correctness, security or the mockup are not findings.
    If you must mention one, give it `severity: "minor"`. Minor never blocks
    and never lowers your score.
 3. **No major scope creep.** Judge the change against the ticket: its
    acceptance criteria, its `owns`, its mockup. Never ask for features,
-   refactors or fixes outside them. A real problem outside the ticket is a
-   `followUp`, not a finding. A change that resolves a finding the council
+   refactors or fixes outside them. A real problem a user could already hit,
+   the same way, before this change is a `followUp`, not a finding. A problem
+   a user can hit only because of this change is a finding, even when the code
+   at fault is old: a new input, file type, role or state that the change lets
+   into a path makes that path part of the change. "The change does not touch
+   that code" and "other inputs already did that" are not reasons to leave it
+   out. A change that resolves a finding the council
    upheld in an earlier round is required by that finding: it is in scope.
 4. **Evidence or nothing.** Every finding names a file and line, a command
    and its output, or a screenshot. A suspicion you cannot prove is a

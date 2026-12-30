@@ -36,10 +36,10 @@ export function createAzurePipelines(settings = {}, deps = {}) {
     capabilities: CAPABILITIES,
     prEvents: null,
     // The Build validation policies of the target branch: each build definition a PR into it must pass (a non-blocking
-    // policy is expected only once it runs).
+    // policy, and one only a person queues, is expected only once it runs).
     expected({ base }) {
       const list = api.json('GET', `${P()}/policy/configurations?repositoryId=${repositoryId()}&refName=${encodeURIComponent(`refs/heads/${base}`)}&policyType=${BUILD_POLICY}&${API}`)?.value ?? [];
-      return list.filter((p) => p.isEnabled && !p.isDeleted).map((p) => ({ id: `def-${p.settings?.buildDefinitionId}`, name: p.settings?.displayName || `build definition ${p.settings?.buildDefinitionId}`, required: Boolean(p.isBlocking) }));
+      return list.filter((p) => p.isEnabled && !p.isDeleted).map((p) => ({ id: `def-${p.settings?.buildDefinitionId}`, name: p.settings?.displayName || `build definition ${p.settings?.buildDefinitionId}`, required: Boolean(p.isBlocking) && !p.settings?.manualQueueOnly }));
     },
     runs({ head = null, branch = null, pr = null, limit = 50 } = {}) {
       const n = prNum(pr);

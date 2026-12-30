@@ -12,6 +12,7 @@
   "prVideo.recordCmd": { "does": "How the specs are run in demo mode (`{specs}`: the changed spec files).", "type": "string", "allowed": "a command line with `{specs}`", "readBy": "scripts/pr-video/lib/local.mjs" },
   "prVideo.slotWaitSec": { "does": "How long the demo video step waits for a free test-stack slot.", "type": "integer", "min": 0, "unit": "seconds" },
   "prVideo.localTimeoutSec": { "does": "How long the whole local demo video step may take.", "type": "integer", "min": 1, "unit": "seconds" },
+  "prVideo.maxTotalMb": { "does": "The most the published videos of one PR may take together. Over it, evidence videos are left out, the last ones first.", "type": "integer", "min": 1, "unit": "MB", "readBy": "scripts/pr-video/lib/local.mjs" },
   "prVideo.testTimeoutSec": { "does": "The shortest timeout a test gets in demo mode, so a spec's own timeout cannot cut a recording short.", "type": "integer", "min": 1, "unit": "seconds", "readBy": "scripts/pr-video/lib/local.mjs" },
   "video.narration.enabled": { "does": "Speaks each step of a demo video (`false`: silent videos with subtitles).", "type": "boolean", "readBy": "scripts/pr-video/lib/tools.mjs" },
   "video.narration.voice": { "does": "The Kokoro voice of the narration.", "type": "string", "readBy": "scripts/pr-video/lib/tools.mjs" },

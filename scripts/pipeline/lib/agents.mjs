@@ -42,8 +42,11 @@ export function agentText(file) {
 export function sharedSection(rel, dir = path.join(INSTALL_ROOT, 'agents')) {
   const shared = [dir, path.join(INSTALL_ROOT, 'agents')].map((d) => path.join(d, rel)).find((f) => fs.existsSync(f));
   if (!shared) throw new Error(`${rel} is not in the factory's agents/ folder`);
-  return read(shared).replace(/^<!-- markdownlint-[^\n]*-->\n/, '').trim();
+  return read(shared).replace(/^<!-- markdownlint-[^\n]*-->\n/, '').trim().replace(INCLUDE_LINE, (_, nested) => sharedSection(nested, dir));
 }
+
+// The scope rule every reviewer and writer follows, as a sentence for task texts.
+export const scopeRule = () => sharedSection('shared/scope.md').replace(/^- /, '');
 
 export function agentSources(config, name) {
   const overlayDir = setting(config, 'agentOverlayDir');

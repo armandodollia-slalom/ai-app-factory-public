@@ -7,11 +7,11 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { agentDefinition } from '../lib/agents.mjs';
+import { agentDefinition, sharedSection } from '../lib/agents.mjs';
 import { loadConfig } from '../lib/config.mjs';
 
 const INSTALL = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
-const sharedText = (name) => fs.readFileSync(path.join(INSTALL, 'agents/shared', name), 'utf8').replace(/^<!-- markdownlint-[^\n]*-->\n/, '').trim();
+const sharedText = (name) => sharedSection(`shared/${name}`);
 // Each agent that includes a shared file, by the include line in its definition.
 const including = fs.readdirSync(path.join(INSTALL, 'agents')).filter((f) => f.endsWith('.agent.md')).flatMap((f) => [...fs.readFileSync(path.join(INSTALL, 'agents', f), 'utf8').matchAll(/^<!-- include: shared\/([\w-]+\.md) -->$/gm)].map((m) => [f.replace('.agent.md', ''), m[1]]));
 

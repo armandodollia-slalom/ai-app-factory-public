@@ -36,6 +36,7 @@ export const CAPABILITIES = {
     diff: { summary: 'the PR\'s unified diff from the API', degrade: 'git diff of the base and head locally', safety: false },
     reviewCommentThreads: { summary: 'line review comments', degrade: 'reopens are counted from review states only', safety: false },
     stateEvents: { summary: 'the close, reopen and merge events of a pull request', degrade: 'a person\'s close or reopen of a PR cannot be told from the pipeline\'s holds, so a bug fix on this host never merges itself (the review gate asks a person)', safety: true },
+    startChecks: { summary: 'the harness can start the checks of a draft, on a host that starts none on a draft by itself', degrade: 'the wait counts on the host starting a draft\'s checks', safety: false },
   },
   tracker: {
     boardLanes: { summary: 'a board whose columns or statuses the pipeline moves tickets through', degrade: 'lanes are labels (`lane:<name>`) on the ticket', safety: false },
@@ -92,6 +93,7 @@ export const CONTRACTS = {
     op('pr.files', 'read', 'the changed files', { args: 'pr', returns: '[{ path, status, additions, deletions }]', check: 'read' }),
     op('pr.diff', 'read', 'the unified diff', { args: 'pr', returns: 'string', capability: 'diff', check: 'read' }),
     op('pr.checks', 'read', 'the checks and statuses the host shows for the PR\'s head', { args: 'pr', returns: '[{ name, status pending|completed, conclusion success|failure|cancelled|skipped|neutral|null, url }] | null when none are reported', check: 'read' }),
+    op('pr.startChecks', 'write', 'starts the checks that have not run on a draft\'s head', { args: 'pr', returns: '{ started: [name], refused: [name] }', capability: 'startChecks', check: 'write' }),
     op('pr.mergeState', 'read', 'whether the host would merge now (asked again while it is still computing)', { args: 'pr', returns: '{ state open|merged|closed, mergeState clean|dirty|blocked|behind|unstable|unknown, mergedAt, autoMerge }', check: 'read' }),
     op('pr.merge', 'write', 'merges, bound to the head SHA the gate assessed; `auto` hands the merge to the host (only with implement.autoMerge.hostAutoMerge.enabled)', { args: 'pr, { method, headSha, auto }', returns: '{ merged, mergedAt, autoMerge }', check: 'write' }),
     op('pr.cancelAutoMerge', 'write', 'disarms the host\'s auto-merge', { args: 'pr', capability: 'cancelAutoMerge', check: 'write' }),

@@ -180,7 +180,7 @@ test('the reduction order is fixed and deterministic; reviewer-critical sections
   assert.deepEqual(steps.map((s) => s.dropped.at(-1) ?? 'full'), ['full', 'pr-demo-video', 'council-review', 'static-analysis', 'follow-ups', 'pr-check-side-effects', 'run-details', 'title']);
   assert.deepEqual(reductionSteps(TITLE, BODY, { minimalTitle: 'PWD-1' }), steps, 'same input, same steps');
   assert.deepEqual(PR_DROP_FIRST.slice(0, 2), ['pr-demo-video', 'pr-api-summary']);
-  assert.deepEqual(PR_DROP_LAST, ['follow-ups', 'pr-check-side-effects']);
+  assert.deepEqual(PR_DROP_LAST, ['follow-ups', 'check-by-hand', 'pr-check-side-effects']);
   const last = steps.at(-1);
   for (const kept of ['Implements PWD-1', '- Architecture review: approved', '- CI before this PR:', "- CI's analysis jobs before the push:"]) assert.ok(last.body.includes(kept), kept);
   assert.equal(last.title, 'PWD-1');

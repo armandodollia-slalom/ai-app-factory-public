@@ -120,6 +120,8 @@ When a story reaches Pending Review, the issue gets a comment with the PR link a
 
 With `metrics.ticketBundles.enabled`, the move to Pending Review from another lane also attaches the ticket's trace bundle, its run records redacted and gzipped, on a tracker that takes attachments, and an epic that reaches Pending Review with that move gets one of its own ([trace bundles](../observability.md#trace-bundles)). A failed upload is logged and the move stands.
 
+The comment also lists what the PR leaves to a person: **Check by hand** (what no agent could check) and the **follow-ups**. A follow-up is not filed as a ticket by itself: the comment names the command that files them, `factory board follow-ups <KEY> --pr <url>` (one ticket per title, an open one with the same title reused). `board.fileFollowUps: "always"` files them when the PR opens.
+
 ## Epic evidence
 
 Whenever a story posts evidence (Pending Review), fails, or reaches Done, its epic issue gets the same links on **one rolling comment**, edited in place and found by a hidden marker (`<!-- pipeline-epic-evidence:{...} -->`, which also carries the data, so any machine can update its story's section without losing the others). The comment has:
@@ -325,6 +327,7 @@ factory board clear-resolved <KEY>          # drop escalation-resolved (a re-run
 factory board clear-reopened <KEY>          # drop reopened (implement run does this once the open PR is held, or at the start with no open PR to hold or no --pr)
 factory board move <KEY> backlog|ready|inProgress|testing|review|failed|done [--force]
 factory board review <KEY> [--pr <url>] [--epic-branch <branch>]   # Pending Review + evidence
+factory board follow-ups <KEY> --pr <url>   # file the PR's follow-ups as tickets
 factory board epic-pr <epic issue> --pr <url> [--branch <name>] [--video <url>] [--group <id> [--title <text>] [--tickets K1,K2]]
 factory board status [KEY]                  # lane and last event (number, owner)
 factory board sync-epic <issue>             # give an epic's open stories its assignees

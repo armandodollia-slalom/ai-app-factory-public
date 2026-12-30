@@ -7,13 +7,15 @@
 // twice stays blocking. Feature verification bugs are failing tests, so their disputes are recorded for the retro only.
 // See docs/ai-pipeline/implement.md#nits-and-scope.
 import { logDecision } from '../../pipeline/lib/decisions.mjs';
+import { scopeRule } from '../../pipeline/lib/agents.mjs';
 import { writeJson } from '../../pipeline/lib/util.mjs';
 import { readReviewDisputes, reviewDisputesFile } from '../../review/lib/review.mjs';
 import { openDisputes, parseImplementerReport, withIds } from './disputes.mjs';
 
 const SOURCE_ID = { 'architecture-reviewer': 'review', 'test-automation': 'fv' };
 
-export const DISPUTE_INSTRUCTIONS = 'You do not have to act on a nit (a style, naming or preference finding that does not affect the acceptance criteria, correctness, security or the mockup) or on a request that widens the ticket\'s scope. Dispute it instead in your AGENT_RESULT: `"disputes": [{"finding": "<id>", "kind": "nit" | "out-of-scope", "reason": "<the acceptance criterion, owns or mockup that shows why>"}]`, and list real problems outside this ticket as `"followUps": [{"title": "...", "reason": "..."}]`. The reviewer rules on each dispute; a finding it re-asserts with evidence twice stays blocking.';
+const DISPUTES = 'You do not have to act on a nit (a style, naming or preference finding that does not affect the acceptance criteria, correctness, security or the mockup) or on a request that widens the ticket\'s scope. Dispute it instead in your AGENT_RESULT: `"disputes": [{"finding": "<id>", "kind": "nit" | "out-of-scope", "reason": "<the acceptance criterion, owns or mockup that shows why>"}]`, and list real problems a user could already hit before this change as `"followUps": [{"title": "...", "reason": "..."}]`. The reviewer rules on each dispute; a finding it re-asserts with evidence twice stays blocking.';
+const disputeInstructions = () => `${scopeRule()} ${DISPUTES}`;
 
 export function newFeedbackLog() {
   let current = null;
@@ -34,7 +36,7 @@ export function newFeedbackLog() {
       });
       current = { source, findings: list };
       if (!list.length) return '';
-      return `\n\nFinding ids (use them in disputes):\n${list.map((f) => `- ${f.id}: ${String(f.issue ?? f.title ?? '').slice(0, 300)}`).join('\n')}\n\n${DISPUTE_INSTRUCTIONS}`;
+      return `\n\nFinding ids (use them in disputes):\n${list.map((f) => `- ${f.id}: ${String(f.issue ?? f.title ?? '').slice(0, 300)}`).join('\n')}\n\n${disputeInstructions()}`;
     },
     // After an orchestrator run: its disputes and follow-ups are recorded, and review disputes are handed
     // to the next review round.

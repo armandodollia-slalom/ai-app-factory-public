@@ -4,6 +4,7 @@
 import { writeText } from '../../pipeline/lib/redact.mjs';
 import { recordAnalysis, reportFor } from '../../pipeline/lib/analysis/fixloop.mjs';
 import { evidenceText } from '../../pipeline/lib/analysis/report.mjs';
+import { openSetAside, rulesOnAll, setAsideFindings, setAsideRulings, setAsideTask, withoutSetAside } from '../../pipeline/lib/set-aside.mjs';
 import { describesUserError, describesWeakerAuthz } from '../../pipeline/lib/user-errors.mjs';
 import { wantsSlot, withAgentSlot } from '../../feature-verification/lib/slots.mjs';
 import { harnessLoadsScenario, scenarioLoadCommand } from '../../feature-verification/lib/workflows.mjs';
@@ -15,7 +16,7 @@ import { decide, guide, orchestratorRun, producerRun } from '../../pipeline/lib/
 import { selectCouncil, ticketShape } from '../../pipeline/lib/selection.mjs';
 import { CRITIC_LENS, recordMisses, recordPrCheckRound, seatFacts } from '../../pipeline/lib/findings.mjs';
 import { entryFor } from '../../pipeline/lib/pool.mjs';
-import { councilReadOnly, changedSince, cleanCodeEvidenceProblem, holdCleanCodeBlocking, isCleanCodeSeat, sameDefect, contestedText, councilActionsText, councilFor, councilMemory, fixDeclarationText, fixesFile, memoryFile, memberRunEnv, guardProtectedTests, lateBox, memberScore, memberTask, mergeCouncil, normalizeFinding as normalizeCouncilFinding, adjudicate, planCases, recordCouncilRound, rewriteText, testProtection, unavailableReason } from '../../pipeline/lib/council.mjs';
+import { councilReadOnly, changedSince, cleanCodeEvidenceProblem, holdCleanCodeBlocking, isCleanCodeSeat, sameDefect, contestedText, councilActionsText, councilFor, councilMemory, fixDeclarationText, fixesFile, memoryFile, memberRunEnv, guardProtectedTests, lateBox, memberScore, memberTask, mergeCouncil, normalizeFinding as normalizeCouncilFinding, adjudicate, planCases, recordCouncilRound, rewriteText, testProtection, unavailableReason, followUpsGiven } from '../../pipeline/lib/council.mjs';
 import { runIntercomDiscussion } from '../../pipeline/lib/intercom.mjs';
 import { escalate, metricsFile } from '../../pipeline/lib/state.mjs';
 import { appendJsonl, escapeRe, extractResult, log, nowIso, sha, writeJson } from '../../pipeline/lib/util.mjs';
@@ -320,7 +321,11 @@ export function scoreRound({ lenses, findings, rulings = [], judgeLensScores = {
   const followUps = rulings
     .filter((r) => r?.ruling === 'dismissed' && typeof r.followUp === 'string' && r.followUp.trim() && !accIds.has(String(r.id)))
     .map((r) => ({ id: String(r.id), lens: findings.find((f) => f.id === String(r.id))?.lens ?? null, title: r.followUp.trim(), reason: (r.reason ?? '').trim() }));
-  return { score: Math.min(...Object.values(lensScores), overall ?? 10), lensScores, judgeScores, judgeOverall: overall, judged: judged && !unusable, upheld: holdCleanCodeBlocking(upheld), followUps, questions };
+  // What only a person can check (another program, a deployed environment): the PR and its ticket list it.
+  const handChecks = rulings
+    .filter((r) => r?.ruling === 'dismissed' && typeof r.handCheck === 'string' && r.handCheck.trim())
+    .map((r) => ({ id: String(r.id), what: r.handCheck.trim() }));
+  return { score: Math.min(...Object.values(lensScores), overall ?? 10), lensScores, judgeScores, judgeOverall: overall, judged: judged && !unusable, upheld: holdCleanCodeBlocking(upheld), followUps, handChecks, questions };
 }
 
 // A judge's score as a number from 0 to 10 (one decimal), or null when it is not one ('n/a', '', null, 11).
@@ -595,7 +600,7 @@ async function debate(config, ctx, files, round, findings, lenses) {
   }
 }
 
-async function judge(config, ctx, files, round, lenses, findings, coverage, failedLenses, previousUpheld) {
+async function judge(config, ctx, files, round, lenses, findings, coverage, failedLenses, previousUpheld, setAside) {
   writeJson(path.join(files.roundAbs, 'coverage.json'), coverage);
   const openGaps = previousUpheld.filter((f) => /-coverage-/.test(f.id)).map((f) => `${f.id} (${f.title})`);
   const task = [
@@ -609,14 +614,16 @@ async function judge(config, ctx, files, round, lenses, findings, coverage, fail
     `Coverage gaps without a finding use the id "<lens>-coverage-<n>", for example "acceptance-coverage-1".${openGaps.length ? ` One of the round before that is still open keeps its id: ${openGaps.join('; ')}.` : ''}`,
     '',
     findings.length ? json(findings.map(({ thread, ...f }) => ({ ...f, exchanges: thread.length }))) : 'No findings were raised. Check the coverage tables before you award 10.',
+    ...setAsideTask(setAside),
   ].join('\n');
   return callAgent(config, ctx, files, {
     role: 'judge',
     agent: 'pr-check-judge',
     label: 'judge',
     task,
-    // An out-of-range or unreadable score is asked for again; if it stays, the round is unjudged (scoreRound).
-    validate: (r) => validScore(r.score) != null && Array.isArray(r.rulings),
+    // An out-of-range or unreadable score, or a set-aside problem with no ruling, is asked for again; if it stays, the
+    // round is unjudged (scoreRound).
+    validate: (r) => validScore(r.score) != null && Array.isArray(r.rulings) && rulesOnAll(setAside, r.rulings),
   });
 }
 
@@ -881,7 +888,9 @@ async function councilFindings(config, ctx, round, lenses, reviews, ids, lateMem
   } catch (error) {
     log(`round ${round}: the council's feedback was not recorded: ${error.message}`);
   }
-  for (const f of [...merged.findings, ...merged.notes.filter((x) => !x.supersededBy && !x.disposition && !x.feedback)]) {
+  // One the harness took for old code (outsideChange) goes to the judge as a problem set aside: as a finding its demotion
+  // would stand whatever the judge ruled.
+  for (const f of [...merged.findings, ...merged.notes.filter((x) => !x.supersededBy && !x.disposition && !x.feedback && !x.outsideChange)]) {
     const lens = lenses.find((l) => lensInfo(ctx, l).member?.name === f.member) ?? lenses.find((l) => lensInfo(ctx, l).member?.blocking !== false) ?? lenses[0];
     const fix = f.action === 'rewrite' ? rewriteText(f) : f.action === 'delete-test' ? `Delete the test ${f.test || '(named in the evidence)'}${f.file ? ` in ${f.file}` : ''}: it adds no protection.` : f.fix;
     const why = f.protected ? ` Not acted on: ${f.protected}.` : f.notUpheld ? ` Not upheld: ${f.notUpheld}.` : f.feedback ? ` Feedback from non-blocking council member ${f.member}.` : '';
@@ -908,7 +917,7 @@ export function councilOutcome(config, ctx, round, lenses, council, scored) {
   Object.assign(scored, decidePass(config, ctx, { ...scored, failedLenses: council.failedLenses }, council));
   // The judge's upheld findings are what the council upheld this round (council.mjs councilMemory).
   if (!merged.error) ctx.councilMemory?.remember(scored.upheld.filter(blocks));
-  recordCouncilRound(config, { stage: 'prCheck', story: ctx.story.key, check: ctx.checkRun, stories: checkStories(ctx), round, council: ctx.council, merged: { ...merged, pass: scored.pass } });
+  recordCouncilRound(config, { stage: 'prCheck', story: ctx.story.key, check: ctx.checkRun, stories: checkStories(ctx), round, council: ctx.council, merged: { ...merged, pass: scored.pass, ruled: scored.ruled } });
 }
 
 // A critic of the panel (the PR check's council of one) as a seat: its lens key, its agent's pool entry, and the council
@@ -927,14 +936,14 @@ const seatTrace = (seat, review) => (seat.lens === CLEAN_CODE_LENS ? { fixed: tr
 
 // The panel's round in council-rounds.jsonl, each critic a seat, so a council of one counts in the scorecard as a
 // council of several does (councilOutcome records those).
-function recordPanelRound(config, ctx, round, lenses, failedLenses, scored, reviews = []) {
+function recordPanelRound(config, ctx, round, lenses, failedLenses, scored, reviews = [], setAsideSaid = []) {
   try {
     const shadow = ctx.panelShadow ? [{ ...ctx.panelShadow, blocking: false }] : [];
     const seats = [...lenses.map((lens) => panelSeat(config, ctx, lens)), ...shadow];
     const council = { ...councilFor(config, 'prCheck', { subject: ctx.story?.key ?? ctx.id }), members: seats };
     // The shadow is never waited for: `late` in the record, as a non-blocking council member is.
     const members = seats.map((m) => ({ name: m.name, cli: m.cli, model: m.model, lens: m.lens, blocking: m.blocking !== false, status: m.blocking === false ? 'late' : failedLenses.includes(m.name) ? 'failed' : 'ok', score: m.blocking === false ? null : scored.lensScores?.[m.name] ?? null, ...seatTrace(m, reviews[lenses.indexOf(m.name)]) }));
-    recordCouncilRound(config, { stage: 'prCheck', story: ctx.story?.key ?? ctx.id, check: ctx.checkRun, stories: checkStories(ctx), round, council, merged: { pass: scored.pass, score: scored.score, members, findings: (scored.upheld ?? []).filter((f) => f.severity !== 'minor'), notes: [] } });
+    recordCouncilRound(config, { stage: 'prCheck', story: ctx.story?.key ?? ctx.id, check: ctx.checkRun, stories: checkStories(ctx), round, council, merged: { pass: scored.pass, score: scored.score, members, findings: (scored.upheld ?? []).filter((f) => f.severity !== 'minor'), notes: [], followUps: setAsideSaid, ruled: scored.ruled } });
   } catch (error) {
     log(`round ${round}: the panel's round was not recorded: ${error.message}`);
   }
@@ -1040,7 +1049,14 @@ export async function runRound(config, ctx, round, previousUpheld, { carry = {} 
   });
 
   await debate(config, ctx, files, round, findings, lenses);
-  const verdict = await judge(config, ctx, files, round, lenses, findings, coverage, failedLenses, previousUpheld);
+  const asideLenses = lenses.filter((l) => !acceptanceLensesOf(ctx).includes(l));
+  const demoted = (council?.merged.followUps ?? []).filter((u) => u.demoted).map((u) => ({ title: u.title, reason: u.reason, by: u.member }));
+  const saidAside = [...reviews.flatMap((review, i) => followUpsGiven(review).map((u) => ({ ...u, by: lenses[i] }))), ...demoted];
+  // One a critic raised again as a finding is ruled on as that finding.
+  const setAside = asideLenses.length ? openSetAside(config, (ctx.tickets ?? [ctx.story]).filter(Boolean).map((t) => t.key), saidAside).filter((x) => !findings.some((f) => f.id === x.id)) : [];
+  const verdict = await judge(config, ctx, files, round, lenses, findings, coverage, failedLenses, previousUpheld, setAside);
+  // One that is upheld goes on as a finding.
+  if (verdict) findings.push(...setAsideFindings(setAside, asideLenses));
   if (!verdict) log(`round ${round}: the judge gave no ruling; every finding not withdrawn stands`);
   const raised = new Set(findings.map((f) => f.id));
   const rulings = (verdict?.rulings ?? []).map((r) => (r?.id && !raised.has(String(r.id)) ? { ...r, id: ids.ofGap(String(r.id)) } : r));
@@ -1052,6 +1068,7 @@ export async function runRound(config, ctx, round, previousUpheld, { carry = {} 
   const filteredLenses = ctx.ciFixIds?.length ? [...new Set([...findings.filter(aboutCi).map((f) => f.lens), ...rulings.filter(aboutCi).map((r) => findings.find((f) => f.id === String(r.id))?.lens ?? /^(.+)-coverage-/.exec(String(r.id))?.[1]).filter(Boolean)])] : [];
   if (ctx.ciFixIds?.length) for (const c of Object.values(coverage)) c.coverage = (c.coverage ?? []).filter((row) => !aboutCi(row));
   const scored = scoreRound({ lenses, findings: keptFindings, rulings: keptRulings, judgeLensScores: verdict?.lensScores ?? {}, judgeScore: verdict ? verdict.score : null, overallCaps: keptRulings.length === rulings.length, gapId: ids.ofGap, filteredLenses, judged: Boolean(verdict), failedLenses, coverage, acceptanceLenses: acceptanceLensesOf(ctx) });
+  const setAsideSaid = saidAside.map(({ by, ...u }) => ({ ...u, member: by }));
   // What the panel's shadow said so far: follow-ups of the round, never part of its verdict.
   if (!council && ctx.panelShadow) {
     (ctx.roundFindings ??= {})[round] = findings;
@@ -1060,14 +1077,15 @@ export async function runRound(config, ctx, round, previousUpheld, { carry = {} 
   if (council?.feedback?.length) scored.followUps = [...(scored.followUps ?? []), ...council.feedback];
   // A carried-over lens keeps its last score (10, nothing upheld) without a critic run; it counts in the pass decision.
   for (const [lens, score] of Object.entries(carry)) scored.lensScores[lens] = score;
+  scored.ruled = verdict ? { ...setAsideRulings(rulings), followUps: scored.followUps, handChecks: scored.handChecks.map((h) => h.what) } : null;
   if (council) councilOutcome(config, ctx, round, lenses, council, scored);
   else {
     Object.assign(scored, decidePass(config, ctx, { ...scored, failedLenses }));
-    recordPanelRound(config, ctx, round, lenses, failedLenses, scored, reviews);
+    recordPanelRound(config, ctx, round, lenses, failedLenses, scored, reviews, setAsideSaid);
   }
   // Every finding of the round, who raised it, and the judge's ruling on it (council-findings.jsonl); an upheld finding
   // also counts as a miss against the earlier councils that passed for the ticket, by its lens.
-  recordPrCheckFindings(config, ctx, round, keptFindings, scored, keptRulings);
+  recordPrCheckFindings(config, ctx, round, withoutSetAside(keptFindings), scored, keptRulings);
   writeJson(files.rulingsAbs, { round, score: scored.score, lensScores: scored.lensScores, summary: verdict?.summary ?? '', upheld: scored.upheld, questions: scored.questions ?? [], rulings });
   return {
     round,
@@ -1108,7 +1126,8 @@ export function lessonFields(result, previousUpheld = []) {
       evidence: clip(f.evidence, 200),
       repeat: earlier.has(f.id),
     })),
-    dismissed: result.findings
+    // A problem another reviewer set aside is nobody's dismissed finding: it teaches no critic to keep quiet.
+    dismissed: withoutSetAside(result.findings)
       .filter((f) => rulings.has(f.id) && rulings.get(f.id).ruling !== 'upheld')
       .map((f) => ({ id: f.id, lens: f.lens, severity: f.severity, title: clip(f.title, 200), reason: clip(rulings.get(f.id).reason) })),
   };
@@ -1236,7 +1255,7 @@ export async function runPrCheck(config, ctx, { fix, resume = null, onProgress =
     const memberNames = new Set((ctx.council?.members ?? []).map((m) => m.name));
     const carry = ctx.council ? Object.fromEntries(Object.entries(own).filter(([lens]) => memberNames.has(lens) || stageCritic(ctx, lens, 'design') || stageCritic(ctx, lens, 'video'))) : own;
     const result = await runRound(config, ctx, round, previousUpheld, { carry });
-    const entry = { round, score: result.score, pass: result.pass, lensScores: result.lensScores, raised: result.findings.length, upheld: result.upheld, followUps: result.followUps ?? [], questions: result.questions ?? [], failedLenses: result.failedLenses, summary: result.summary, videoKey: ctx.videoKey ?? null, sideEffects: result.sideEffects ?? [] };
+    const entry = { round, score: result.score, pass: result.pass, lensScores: result.lensScores, raised: result.findings.length, upheld: result.upheld, followUps: result.followUps ?? [], handChecks: result.handChecks ?? [], questions: result.questions ?? [], failedLenses: result.failedLenses, summary: result.summary, videoKey: ctx.videoKey ?? null, sideEffects: result.sideEffects ?? [] };
     history.push(entry);
     appendJsonl(metricsFile(config, PR_CHECKS_FILE), {
       ...checkRecordOf(ctx),

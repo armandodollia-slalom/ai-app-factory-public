@@ -47,6 +47,7 @@
 | `diff` | yes | nothing to change |
 | `reviewCommentThreads` | yes | nothing to change |
 | `stateEvents` | no | a person's close or reopen of a PR cannot be told from the pipeline's holds, so a bug fix on this host never merges itself (the review gate asks a person) |
+| `startChecks` | no | the wait counts on the host starting a draft's checks |
 <!-- /generated:capabilities-bitbucket -->
 
 **Verified:** against fakes only. API docs, read 2026-11-17: <https://developer.atlassian.com/cloud/bitbucket/rest/api-group-pullrequests/>, <https://developer.atlassian.com/cloud/bitbucket/rest/api-group-commit-statuses/>, <https://developer.atlassian.com/cloud/bitbucket/rest/api-group-branch-restrictions/>, <https://developer.atlassian.com/cloud/bitbucket/rest/api-group-source/>.

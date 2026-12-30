@@ -193,7 +193,8 @@ export function checksSummary(host, pr, { ignore = ['review-quorum'] } = {}) {
   } catch (error) {
     return { state: 'unknown', failing: [], pending: [], error: String(error?.message ?? error).split('\n')[0] };
   }
-  checks = (checks ?? []).filter((c) => !ignore.includes(c.name));
+  // The harness's own statuses are posted under the genre `factory` where a host has genres.
+  checks = (checks ?? []).filter((c) => !ignore.includes(String(c.name).replace(/^factory\//, '')));
   if (!checks.length) return { state: 'none', failing: [], pending: [] };
   const RED = new Set(['failure', 'cancelled', 'timed_out', 'action_required', 'error']);
   const failing = checks.filter((c) => c.status === 'completed' && RED.has(c.conclusion));

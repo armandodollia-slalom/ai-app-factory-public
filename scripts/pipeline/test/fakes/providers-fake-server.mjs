@@ -282,7 +282,7 @@ function azure(method, p) {
   let m;
   const A = '/o/p/_apis';
   if (p === `${A}/git/repositories/app`) return [200, { id: 'repo-1', name: 'app' }];
-  if (p === `${A}/policy/configurations`) return [200, { value: [{ isEnabled: true, isBlocking: true, isDeleted: false, settings: { buildDefinitionId: 9, displayName: 'app-ci' } }] }];
+  if (p === `${A}/policy/configurations`) return [200, { value: [{ isEnabled: true, isBlocking: true, isDeleted: false, settings: { buildDefinitionId: 9, displayName: 'app-ci' } }, { isEnabled: true, isBlocking: true, isDeleted: false, settings: { buildDefinitionId: 10, displayName: 'by hand', manualQueueOnly: true } }] }];
   if (p === `${A}/build/builds`) return [200, { value: state.azBuilds }];
   if (new RegExp(`^${A}/build/builds/(\\d+)/timeline$`).test(p)) return [200, { records: [{ name: 'Test', result: 'failed', log: { id: 5 } }, { name: 'Build', result: 'succeeded', log: { id: 4 } }] }];
   if ((m = new RegExp(`^${A}/build/builds/(\\d+)/logs/(\\d+)$`).exec(p))) return [200, `log ${m[2]}: FAIL CartTests\n`];

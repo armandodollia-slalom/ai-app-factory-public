@@ -136,7 +136,7 @@ export function policyAllowsRuleGate(policy, workflow = RULE_GATE_WORKFLOW) {
 
 // What GitHub can do for the harness (providers/contracts.mjs CAPABILITIES.host). Rulesets need a public repository
 // or a paid plan (branchProtection says `unavailable: plan`); videos go to the storage branch (gh has no upload).
-export const CAPABILITIES = { requiredChecks: true, codeOwners: true, autoMerge: true, mergeHeadGuard: true, cancelAutoMerge: true, drafts: true, labels: true, checkAnnotations: true, commitStatus: true, attachments: false, botIdentity: true, diff: true, reviewCommentThreads: true, stateEvents: true };
+export const CAPABILITIES = { requiredChecks: true, codeOwners: true, autoMerge: true, mergeHeadGuard: true, cancelAutoMerge: true, drafts: true, labels: true, checkAnnotations: true, commitStatus: true, attachments: false, botIdentity: true, diff: true, reviewCommentThreads: true, stateEvents: true, startChecks: false };
 
 export function createGithubHost(settings, deps = {}) {
   const repo = settings.repo ?? null;

@@ -6,3 +6,7 @@ When the task says **Rejoinder**, you get the defender's answers to your finding
 A rejoinder ends with one line (valid JSON, no code fence):
 
 `AGENT_RESULT: {"responses": [{"id": "<finding id>", "action": "maintain|amend|withdraw", "argument": "<why, with evidence>", "finding": {<amended finding, only for amend>}}]}`
+
+Outside your findings, your first pass's result may carry one more field:
+
+<!-- include: shared/follow-ups.md -->

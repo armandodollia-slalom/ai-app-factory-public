@@ -13,7 +13,7 @@ import { log, nowIso, readJson, setLogTag } from '../pipeline/lib/util.mjs';
 import { runAgent } from '../pipeline/lib/agents.mjs';
 import { COLUMNS, findIssue, isActive, issueItem, listItems, moveStory, project, removeLabel, setup, storyKind, syncEpicAssignees } from './lib/board.mjs';
 import { decisionForPr, supersedingStop, failureComment, resolveCheck, resolvedLabel } from './lib/escalation.mjs';
-import { fileFollowUps, followUpsFromPrBody, upsertEpicEvidence } from './lib/epics.mjs';
+import { fileFollowUps, followUpsFromPrBody, handChecksFromPrBody, upsertEpicEvidence } from './lib/epics.mjs';
 import { captureApiEvidence, featureVideo } from './lib/evidence.mjs';
 import { fetchCommand, migrateCommand, newCommand, publishCommand } from './lib/ticket-commands.mjs';
 import { EVENTS, SETTLED, applyEvent, bugComment, cardFlow, claimComment, eventsForState, failStory, issueComments, ownerLabel, readFlow, testingComment } from './lib/flow.mjs';
@@ -79,6 +79,8 @@ Cards
                                 responses, or the UI video) to the issue and to its epic; with
                                 metrics.ticketBundles.enabled, the ticket's trace bundle too (and the
                                 epic's once its last story is in review)
+  follow-ups <story> --pr <url> file the follow-ups the pull request lists as tickets, one each (an
+                                open ticket with the same title is reused)
   epic-pr <epic issue> --pr <url> [--branch <name>] [--video <url>] [--group <id> [--title <text>] [--tickets K1,K2]]
                                 record an epic delivered as one branch (or, with --group, one PR group
                                 of a bug epic) on the epic's evidence comment
@@ -391,6 +393,20 @@ async function main() {
       return 0;
     }
 
+    case 'follow-ups': {
+      requireActive(config);
+      const [key] = positional;
+      const pr = str(flags.pr);
+      if (!key || !pr) {
+        console.error('Usage: board follow-ups <story> --pr <url>');
+        return 2;
+      }
+      const followUps = followUpsFromPrBody(hostFor(config).sync.pr.get(pr)?.body);
+      const filed = fileFollowUps(config, followUps, { pr, key, log });
+      console.log(filed.length ? filed.map(filedLine).join('\n') : followUps ? `No follow-up of ${pr} was filed.` : `${pr} lists no follow-ups.`);
+      return followUps && !filed.length ? 1 : 0;
+    }
+
     case 'epic-pr': {
       requireActive(config);
       const number = Number(String(positional[0] ?? '').replace(/^#/, ''));
@@ -543,6 +559,8 @@ function followUpList(text) {
   }
 }
 
+const filedLine = (f) => `- ${f.url}${f.existing ? ' (already open)' : ''}`;
+
 function markReadyForReview(config, story, { pr, epicBranch = null, id = null }) {
   const issue = findIssue(config, story.key);
   if (!issue) return { message: `${story.key} has no issue on the board; nothing to update.`, result: { status: 'no-issue' } };
@@ -567,10 +585,12 @@ function markReadyForReview(config, story, { pr, epicBranch = null, id = null })
   }
   // Follow-ups the PR left out on purpose land on the ticket too, so a person can file them (council C2).
   const prBody = pr ? (hostFor(config).sync.pr.get(pr)?.body ?? '') : '';
+  const handChecks = handChecksFromPrBody(prBody);
+  if (handChecks) lines.push('### Check by hand', '', 'The factory could not check these.', '', handChecks, '');
   const followUps = followUpsFromPrBody(prBody);
   if (followUps) {
-    const filed = fileFollowUps(config, followUps, { pr, key: story.key, log });
-    lines.push('### Follow-ups (not in the PR)', '', followUps, '', ...(filed.length ? ['Filed as issues:', '', ...filed.map((f) => `- ${f.url}${f.existing ? ' (already open)' : ''}`), ''] : []));
+    const filed = setting(config, 'board.fileFollowUps') === 'always' ? fileFollowUps(config, followUps, { pr, key: story.key, log }) : [];
+    lines.push('### Follow-ups (not in the PR)', '', followUps, '', ...(filed.length ? ['Filed as tickets:', '', ...filed.map(filedLine), ''] : [`No ticket was filed for them. To file them: \`factory board follow-ups ${story.key} --pr ${pr}\``, '']));
   }
   const state = loadState(config, story.key);
   const verifiedHash = state.automation?.verifiedHash;

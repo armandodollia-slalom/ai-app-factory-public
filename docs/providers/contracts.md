@@ -100,6 +100,7 @@ Capabilities of a tracker adapter (`safety`: the harness keeps the safety proper
 | `pr.files` | read | required | the changed files | `pr` | `[{ path, status, additions, deletions }]` |
 | `pr.diff` | read | `diff` | the unified diff | `pr` | `string` |
 | `pr.checks` | read | required | the checks and statuses the host shows for the PR's head | `pr` | `[{ name, status pending\|completed, conclusion success\|failure\|cancelled\|skipped\|neutral\|null, url }] \| null when none are reported` |
+| `pr.startChecks` | write | `startChecks` | starts the checks that have not run on a draft's head | `pr` | `{ started: [name], refused: [name] }` |
 | `pr.mergeState` | read | required | whether the host would merge now (asked again while it is still computing) | `pr` | `{ state open\|merged\|closed, mergeState clean\|dirty\|blocked\|behind\|unstable\|unknown, mergedAt, autoMerge }` |
 | `pr.merge` | write | required | merges, bound to the head SHA the gate assessed; `auto` hands the merge to the host (only with implement.autoMerge.hostAutoMerge.enabled) | `pr, { method, headSha, auto }` | `{ merged, mergedAt, autoMerge }` |
 | `pr.cancelAutoMerge` | write | `cancelAutoMerge` | disarms the host's auto-merge | `pr` | `nothing` |
@@ -127,6 +128,7 @@ Capabilities of a host adapter (`safety`: the harness keeps the safety property 
 | `diff` | no | the PR's unified diff from the API | git diff of the base and head locally |
 | `reviewCommentThreads` | no | line review comments | reopens are counted from review states only |
 | `stateEvents` | yes | the close, reopen and merge events of a pull request | a person's close or reopen of a PR cannot be told from the pipeline's holds, so a bug fix on this host never merges itself (the review gate asks a person) |
+| `startChecks` | no | the harness can start the checks of a draft, on a host that starts none on a draft by itself | the wait counts on the host starting a draft's checks |
 
 ### ci
 

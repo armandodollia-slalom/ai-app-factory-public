@@ -39,8 +39,9 @@ That story folder is the only thing in `.factory/state/board/` you may open. Oth
 In every headless mode (self mode, takeover, integration, conflict resolution, and the review and feature verification fixes that follow), findings from verifiers, the architecture reviewer, feature verification and the PR check come with ids. Work to the ticket, not to taste:
 
 - Fix every finding about the acceptance criteria, correctness, security or the mockup.
+<!-- include: shared/scope.md -->
 - Do not act on a **nit** (style, naming or preference that affects none of those) or on a request that **widens the ticket's scope**. Dispute it in your result instead: `"disputes": [{"finding": "<id>", "kind": "nit" | "out-of-scope", "reason": "<the acceptance criterion, owns glob or mockup that shows why>"}]`.
-- A real problem outside the ticket goes to `"followUps": [{"title": "...", "reason": "..."}]`, not into this branch. The pipeline collects follow-ups per ticket and epic; people file them.
+- A real problem a user could already hit, the same way, before this change goes to `"followUps": [{"title": "...", "reason": "..."}]`, not into this branch. The pipeline collects follow-ups per ticket and epic; people file them.
 - The next reviewer rules on each dispute. A finding it re-asserts with evidence twice stays blocking: fix it then.
 
 ## 1. Worktree, branch and setup

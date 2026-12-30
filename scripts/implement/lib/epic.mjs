@@ -32,12 +32,12 @@ import { metaFor } from '../../board/lib/ticket-format.mjs';
 import { worktreeFor } from './batch.mjs';
 import { boardEvent } from './board-events.mjs';
 import { OUTCOMES_FILE } from './decisions.mjs';
-import { councilRecords, councilReviewSection, withCouncilReview } from '../../pipeline/lib/council.mjs';
+import { councilRecords, councilReviewSection, withCouncilReview, recordRunStart } from '../../pipeline/lib/council.mjs';
 import { EPIC_PLAN_STAGE, featureGroupTitle, deliveryShape, epicDeps, journeyGroup, epicPlanDecision, epicPlanTask, epicPrBody, epicSlug, epicTestKey, groupDeps, groupOutcome, groupsDecision, journeyTicket, nextStories, noteMarkdown, oneGroup, singleGroups, validateNote } from './epic-plan.mjs';
 import { parityGate, paritySection } from './ci-parity.mjs';
 import { ciFixBudget } from './ci-wait.mjs';
 import { HARNESS_EXCLUDES, commitAll, commitEnv, commitRecords, headSha, mergeInProgress, stackedRef, unmergedFiles } from './gitops.mjs';
-import { adoptOpenedPr, afterOpen, prCheckFixSettings, cleanDelivered, confirmRecordedHold, loadRun, takeRemoteHead, publishRatingOrHold, prCheckHold, deliverFinished, deliveryIo, holdOpenPr, fullProjectRuns, fullProjectsSection, plan as planStories, prCheckFollowUps, runConditions, runConditionsSection, runsDir, saveRun, shipMetrics, skippedOutcome, startWorker, withoutResolved, ownerDecisionBlock, waitingForPerson } from './implement.mjs';
+import { adoptOpenedPr, afterOpen, prCheckFixSettings, cleanDelivered, confirmRecordedHold, loadRun, takeRemoteHead, publishRatingOrHold, prCheckHold, deliverFinished, deliveryIo, holdOpenPr, fullProjectRuns, fullProjectsSection, plan as planStories, runConditions, runConditionsSection, runsDir, saveRun, shipMetrics, skippedOutcome, startWorker, ownerDecisionBlock, waitingForPerson, prCheckFollowUps, withoutResolved } from './implement.mjs';
 import { lspAdapter } from './lsp.mjs';
 import { waitForMemory } from './resources.mjs';
 import { createContext, runSelf } from './orchestrate.mjs';
@@ -328,8 +328,10 @@ export async function epicFv(env, { key, note }) {
   writeTicket(wtConfig, key, { content: text, meta: metaFor({ key, type: 'story', title: `${key}: ${epic.title ?? epic.key} (cross-story journeys)`, slug: `${key}-${epicSlug(epic.key)}`, source: null, parent: epic.key }, text), origin: 'file' });
   const sources = [ticketDir(wtConfig, key)];
   const timeoutSec = wtConfig.implement.waitSec.featureVerification;
-  const planned = cli(FV_CLI, worktree, base, ['plan', key], { timeoutSec, sources });
   const state = () => loadState(wtConfig, key);
+  // A unit started over has no state for its journeys: what an earlier attempt's councils said of them is not this one's.
+  if (['idle', undefined].includes(state().plan?.status)) recordRunStart(wtConfig, key);
+  const planned = cli(FV_CLI, worktree, base, ['plan', key], { timeoutSec, sources });
   if (state().plan?.status !== 'verified') return { status: `plan-${state().plan?.status ?? (planned.status === 0 ? 'unknown' : 'failed')}` };
   cli(FV_CLI, worktree, base, ['automate', key], { timeoutSec, sources });
   return { status: state().automation?.status ?? 'unknown', bugs: state().automation?.bugs ?? [] };
@@ -883,6 +885,7 @@ async function deliverUnit(env, unit, units, epicWt) {
       title: null,
       body: joinedParity ? `${prBody.split('\n').filter((l) => !l.startsWith('- CI checks run before this PR:')).join('\n').replace(/\s+$/, '')}\n${joinedParity}` : prBody,
       result: {},
+      writersFollowUps: results.flatMap((r) => r.followUps ?? []),
       existingPr: openPr,
       holds: held.holds ?? [],
       openedAt: held.openedAt ?? null,
@@ -1005,7 +1008,7 @@ async function deliverUnit(env, unit, units, epicWt) {
   const now = loadEpicRun(config, epic.key).units?.[unit.id] ?? {};
   const existing = now.pr && now.delivery?.holds?.some((h) => !h.to) ? now.pr : null;
   const out = await deliverFinished(config, wtConfig, {
-    ...unitDelivery(env, unit, uenv, { feature, fvKey: fv?.key ?? null }),
+    ...unitDelivery(env, unit, uenv, { feature }),
     // An earlier run reached the rating (its CI proof passed): the rating it saved and the demo media of the same head are
     // reused, as for a single ticket, never repeated (a repeated rating can come out different).
     resumed: now.delivery?.phase === 'pre-open' && Boolean(now.delivery.greenAt),
@@ -1026,12 +1029,15 @@ async function deliverUnit(env, unit, units, epicWt) {
 }
 
 // What every delivery of a unit's PR shares (a first delivery, a re-delivery, a joined ticket, a resume).
-function unitDelivery(env, unit, uenv, { feature, fvKey = null }) {
+function unitDelivery(env, unit, uenv, { feature }) {
   const { config, epic, deps } = env;
   const keys = unit.keys;
+  // The unit's cross-story journeys, planned by this run or by the one that opened its PR.
+  const fvKey = loadEpicRun(config, epic.key)?.units?.[unit.id]?.fv?.key ?? null;
   return {
     id: `${epic.key}--${unit.id}`,
     keys,
+    demoPlans: fvKey ? [fvKey] : [],
     // The PR's ready audit covers every agent run of its tickets, their feature verification and the epic's own stages.
     auditKeys: [...keys, ...(fvKey ? [fvKey] : []), ...(feature ? [epic.key] : [])],
     label: feature ? epic.key : `group ${unit.id}`,

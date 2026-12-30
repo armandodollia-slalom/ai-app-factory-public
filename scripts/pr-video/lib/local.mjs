@@ -160,7 +160,8 @@ export function renderRecorded({ videosDir, stageDir, renderDir, tools, log = de
     }
     fs.copyFileSync(path.join(renderDir, report.video), path.join(stageDir, `${x.name}.webm`));
     fs.copyFileSync(path.join(renderDir, report.subtitles), path.join(stageDir, `${x.name}.vtt`));
-    const preview = makePreview(path.join(stageDir, `${x.name}.webm`), path.join(stageDir, `${x.name}.gif`), tools.ffmpeg) ? `${x.name}.gif` : null;
+    // An evidence video is one line of the section, with no preview.
+    const preview = entry.headline && makePreview(path.join(stageDir, `${x.name}.webm`), path.join(stageDir, `${x.name}.gif`), tools.ffmpeg) ? `${x.name}.gif` : null;
     entries.push({ ...entry, video: `${x.name}.webm`, vtt: `${x.name}.vtt`, preview, durationSec: report.durationSec, narration: report.narration ? `${report.narration.voice}, speed ${report.narration.speed}` : null, narrationWhyOff: report.narration ? null : report.narrationWhyOff, rendered: path.join(renderDir, report.video), renderedVtt: path.join(renderDir, report.subtitles), secretCheck: report.secretCheck, quality: report.quality ?? null });
   }
   for (const m of missing) entries.unshift({ title: `${m.key}: before the fix`, file: null, ok: false, headline: true, pair: { key: m.key, side: 'before', title: ticketFor(root ?? '.', m.key, config.stateDir).title }, missing: redactText(m.why, { env }).text });
@@ -172,11 +173,44 @@ export function renderRecorded({ videosDir, stageDir, renderDir, tools, log = de
 // load on the base.
 const beforeError = (before, key) => before?.error ?? before?.unloaded?.[key] ?? null;
 
+// What a delivery films: its tickets' own cases. A changed spec that names none of them is an older test the change only
+// touched (a shared helper moved, say), and filming those took most of one PR's 372 MB. `grep` null: every test of the
+// specs, when no ticket is given or no changed spec names a case of theirs.
+export function ownTests(root, specs, cases, tickets) {
+  const own = cases.filter((c) => c.layer === 'e2e' && (tickets ?? []).includes(c.plan));
+  const named = specs.map((spec) => {
+    const file = path.join(root, spec);
+    const text = own.length && fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
+    return { spec, ids: own.filter((c) => namesCase(text, c.id)).map((c) => c.id) };
+  }).filter((x) => x.ids.length);
+  if (!named.length) return { specs, grep: null, skipped: [] };
+  const mine = named.map((x) => x.spec);
+  return { specs: mine, grep: [...new Set(named.flatMap((x) => x.ids))].join('|'), skipped: specs.filter((s) => !mine.includes(s)) };
+}
+
+const MB = 1024 * 1024;
+const entryBytes = (stageDir, e) => [e.video, e.vtt, e.preview].filter(Boolean).reduce((n, f) => n + fs.statSync(path.join(stageDir, f)).size, 0);
+
+// Keeps a PR's videos under `maxMb`: every clone of the repository fetches the storage branch. The last evidence videos
+// go first; a headline demo always stays.
+export function fitVideos(entries, stageDir, maxMb) {
+  let total = entries.reduce((n, e) => n + entryBytes(stageDir, e), 0);
+  const left = [];
+  for (const e of entries.filter((x) => x.video && !x.headline).reverse()) {
+    if (total <= maxMb * MB) break;
+    total -= entryBytes(stageDir, e);
+    for (const f of [e.video, e.vtt, e.preview].filter(Boolean)) fs.rmSync(path.join(stageDir, f), { force: true });
+    Object.assign(e, { video: null, vtt: null, preview: null, blocked: `the PR's videos are kept under ${maxMb} MB (prVideo.maxTotalMb); this one stays on the machine that ran the pipeline` });
+    left.push(e);
+  }
+  return left;
+}
+
 // Harness mode: the changed specs by ticket, in order. A spec goes to the first of the PR's tickets (`prTickets`, in
 // order) whose plan cases (TC-<KEY>-<n>) it names; a spec that names none of theirs to the ticket of the first other case
 // it names (an older ticket's spec the change touched); a spec that names no case to the PR's one ticket (none when the
 // PR has several: that group is not recorded, saying why).
-function specsByTicket(root, specs, cases, prTickets, log) {
+function specsByTicket(root, specs, cases, prTickets, grep, log) {
   const ownKey = prTickets.length === 1 ? prTickets[0] : null;
   const groups = new Map();
   for (const spec of specs) {
@@ -187,7 +221,7 @@ function specsByTicket(root, specs, cases, prTickets, log) {
     const key = mine[0] ?? named[0] ?? ownKey;
     groups.set(key, [...(groups.get(key) ?? []), spec]);
   }
-  return [...groups].map(([key, list]) => ({ key, specs: list, grep: null }));
+  return [...groups].map(([key, list]) => ({ key, specs: list, grep }));
 }
 
 // Harness mode: the bugs' reproduction cases by ticket (one bug can be both a UI and a backend bug).
@@ -197,11 +231,11 @@ function reproByTicket(bugs) {
     const g = groups.get(b.key) ?? { key: b.key, specs: [], caseIds: [] };
     groups.set(b.key, { key: b.key, specs: [...new Set([...g.specs, ...b.specs])], caseIds: [...new Set([...g.caseIds, ...b.caseIds])] });
   }
-  return [...groups.values()].map((g) => ({ key: g.key, specs: g.specs, grep: g.caseIds.join('|') }));
+  return [...groups.values()].map((g) => ({ key: g.key, specs: g.specs, grep: g.caseIds.join('|'), retry: false }));
 }
 
 // Harness mode (featureVerification.scenarioLoad "harness": the specs never load a scenario themselves): each group
-// ({ key, specs, grep }) is recorded after its ticket's scenario loads on the stack of `stackRoot` (null: this
+// ({ key, specs, grep, retry }) is recorded after its ticket's scenario loads on the stack of `stackRoot` (null: this
 // checkout's). The scenario is always this checkout's folder, by absolute path, so a bug's base stack gets the branch's
 // new scenario. The e2e reporter replaces videosDir on every run, so each group's output moves aside and videosDir ends
 // with all of them under one manifest. Returns { exitCode (the first failing recording's), unloaded: [{ key, specs,
@@ -222,7 +256,7 @@ async function recordByTicket(groups, { root, config, stackRoot, videosDir, reco
       unloaded.push({ ...g, why: why.split('\n')[0] });
       continue;
     }
-    const code = await record(g.specs, g.grep, stackRoot);
+    const code = await record(g.specs, g.grep, stackRoot, g);
     if (exitCode === 0 && code !== 0) exitCode = code;
     if (!fs.existsSync(videosDir)) continue;
     fs.mkdirSync(parts, { recursive: true });
@@ -326,7 +360,7 @@ function backendEvidence({ root, config, key, backend, before, afterManifest, se
 // The whole local step for one story branch. Returns { video, api, entries, note }. Never opens or edits a PR.
 // `tickets`: the PR's ticket keys, as the delivery passes them (`--tickets`); null (a manual run) reads the ticket key in
 // the branch name.
-export async function produceLocal({ root, config, base, key, headSha, host, tickets = null, deps = {}, log = defaultLog, env = process.env }) {
+export async function produceLocal({ root, config, base, key, headSha, host, tickets = null, plans = [], deps = {}, log = defaultLog, env = process.env }) {
   const settings = { ...defaultSettings().prVideo, ...(config.prVideo ?? {}) };
   const tools = deps.tools ?? resolveTools(config, { env });
   const folder = keyFolder(key);
@@ -343,11 +377,13 @@ export async function produceLocal({ root, config, base, key, headSha, host, tic
   try {
     const stateDir = setting(config, 'stateDir');
     const cases = deps.cases ?? planCases(root, setting(config, 'featureVerification.plansDir'));
+    // A delivery shows its own tickets' bugs; another ticket's spec it only touched films nothing.
+    const bugCases = tickets ? cases.filter((c) => tickets.includes(c.plan)) : cases;
     const pairSettings = bugPairSettings(config);
     const apiSettings = apiEvidenceSettings(config);
     // Backend bugs whose reproduction case a changed spec runs: their requests are captured before and after the fix,
     // whether or not the change also has a browser-visible part.
-    const backend = apiSettings.enabled && specs.length ? backendBugs({ root, cases, specs, stateDir }) : [];
+    const backend = apiSettings.enabled && specs.length ? backendBugs({ root, cases: bugCases, specs, stateDir }) : [];
     if (!scope.video && !backend.length) {
       // A backend-only change (a backend bug among them) has no browser-visible part: the section says so.
       section(scope.api ? renderSection({ repo: String(host.repo), fileUrl, branch: settings.storageBranch, headSha, note: 'No demo video: this change has no browser-visible part (backend only).', folder, footer: LOCAL_FOOTER }) : '');
@@ -361,11 +397,13 @@ export async function produceLocal({ root, config, base, key, headSha, host, tic
       return { video: 'note', entries: [], note };
     }
     if (scope.video && !tools.ffmpeg) throw new Error('no ffmpeg for the demo video: run `factory video install` (or set video.ffmpeg)');
-    const bugs = scope.video && pairSettings.enabled ? uiBugs({ root, cases, specs, stateDir }) : [];
+    const bugs = scope.video && pairSettings.enabled ? uiBugs({ root, cases: bugCases, specs, stateDir }) : [];
+    const film = ownTests(root, specs, cases, tickets && [...tickets, ...plans]);
+    if (film.skipped.length) log(`${key}: not filmed, no case of ${tickets.join(', ')} in them: ${film.skipped.join(', ')}`);
     const videosDir = path.join(root, settings.videosDir);
     const beforeDir = `${videosDir}-before`;
     // `stackRoot`: the checkout whose stack is up; the specs' own stack calls (loading a scenario) go to it.
-    const record = (files, grep = null, stackRoot = null) => sh(`${settings.recordCmd.replace('{specs}', files.map((s) => JSON.stringify(s)).join(' '))}${grep ? ` --retries 0 --grep ${JSON.stringify(grep)}` : ''}`, { ...demoEnv(tools, env, { tickets: ticketTitles(root, stateDir), timeoutSec: settings.testTimeoutSec, config }), ...(stackRoot ? { TESTSTACK_ROOT: stackRoot } : {}) });
+    const record = (files, grep = null, stackRoot = null, { retry = true } = {}) => sh(`${settings.recordCmd.replace('{specs}', files.map((s) => JSON.stringify(s)).join(' '))}${retry ? '' : ' --retries 0'}${grep ? ` --grep ${JSON.stringify(grep)}` : ''}`, { ...demoEnv(tools, env, { tickets: ticketTitles(root, stateDir), timeoutSec: settings.testTimeoutSec, config }), ...(stackRoot ? { TESTSTACK_ROOT: stackRoot } : {}) });
     // featureVerification.scenarioLoad "harness": each ticket's specs are recorded after its scenario loads (recordByTicket),
     // by default with `teststack load` on the slot this step leased (pr-video.mjs sets TESTSTACK_SLOT when the stack comes up).
     const harness = harnessLoadsScenario(config);
@@ -395,7 +433,7 @@ export async function produceLocal({ root, config, base, key, headSha, host, tic
           before.exitCode = r.exitCode;
           before.unloaded = Object.fromEntries(r.unloaded.map((u) => [u.key, u.why]));
         } else {
-          before.exitCode = await record(reproSpecs, reproCases.join('|'), before.base.dir);
+          before.exitCode = await record(reproSpecs, reproCases.join('|'), before.base.dir, { retry: false });
         }
         before.healthy = deps.stackHealthy ? deps.stackHealthy(before.base.dir) : true;
       } catch (error) {
@@ -421,9 +459,9 @@ export async function produceLocal({ root, config, base, key, headSha, host, tic
       // A backend-only change runs only its bugs' reproduction cases (nothing to film).
       if (harness) {
         const prTickets = tickets?.length ? tickets : [...keysInText(key)].slice(0, 1);
-        ({ exitCode: recorded, unloaded } = await byTicket(scope.video ? specsByTicket(root, specs, cases, prTickets, (m) => log(`${key}: ${m}`)) : reproByTicket(backend), null));
+        ({ exitCode: recorded, unloaded } = await byTicket(scope.video ? specsByTicket(root, film.specs, cases, prTickets, film.grep, (m) => log(`${key}: ${m}`)) : reproByTicket(backend), null));
       } else {
-        recorded = scope.video ? await record(specs) : await record(reproSpecs, backend.flatMap((b) => b.caseIds).join('|'));
+        recorded = scope.video ? await record(film.specs, film.grep) : await record(reproSpecs, backend.flatMap((b) => b.caseIds).join('|'), null, { retry: false });
       }
     } finally {
       deps.stackDown?.(root, { release: true });
@@ -434,6 +472,8 @@ export async function produceLocal({ root, config, base, key, headSha, host, tic
     const entries = scope.video ? renderRecorded({ videosDir, stageDir: stage, renderDir, tools, log, env, root, config, key, runAgent, cases, bugs, before: { ...before, dir: beforeDir } }) : [];
     // A spec whose ticket's scenario did not load was not recorded: its video is failed, saying why.
     if (scope.video) for (const u of unloaded) for (const spec of u.specs) entries.push({ title: spec, file: spec, ok: false, failed: true, blocked: redactText(u.why, { env }).text });
+    const left = fitVideos(entries, stage, settings.maxTotalMb);
+    if (left.length) log(`${key}: ${left.length} evidence video(s) left out to keep the PR's videos under ${settings.maxTotalMb} MB`);
     const api = backendEvidence({ root, config, key, backend, before, afterManifest: readJsonFile(path.join(videosDir, 'manifest.json')), settings: apiSettings, runAgent, postComment: deps.postComment ?? ((issue, body, opts) => trackerFor(config).tickets.comment(issue, body, opts)), env, log, stateDir, renderDir });
     const findings = [
       ...entries.filter((e) => e.pair?.side === 'before' && e.missing).map((e) => ({ id: `DEMO-NO-REPRO-${e.pair.key}`, severity: 'minor', title: `The bug ${e.pair.key} could not be shown before the fix`, detail: e.missing })),
@@ -448,9 +488,9 @@ export async function produceLocal({ root, config, base, key, headSha, host, tic
     const evidenceText = hits.length
       ? ['## Before the fix / After the fix', '', `Not shown: the scan gate flagged the recorded exchanges (${hits.join(', ')}).`, ...(commentNotes.length ? ['', ...commentNotes] : [])].join('\n')
       : evidence;
-    section([renderSection({ repo: String(host.repo), fileUrl, branch: settings.storageBranch, headSha, specs, videos: entries, note, folder, footer: LOCAL_FOOTER }), evidenceText].filter(Boolean).join('\n\n'));
+    section([renderSection({ repo: String(host.repo), fileUrl, branch: settings.storageBranch, headSha, specs: film.specs, videos: entries, note, folder, footer: LOCAL_FOOTER }), evidenceText].filter(Boolean).join('\n\n'));
     publish({ branch: settings.storageBranch, folder, stageDir: stage, message: `Demo videos of ${key}${headSha ? ` at ${headSha.slice(0, 7)}` : ''}` });
-    log(`${key}: ${entries.filter((e) => !e.blocked).length} demo video(s) published to ${settings.storageBranch}/${folder}${entries.some((e) => e.blocked) ? `; ${entries.filter((e) => e.blocked).length} held back by the secret gate` : ''}${api.items.length ? `; request evidence for ${api.items.map((i) => i.key).join(', ')}` : ''}`);
+    log(`${key}: ${entries.filter((e) => !e.blocked).length} demo video(s) published to ${settings.storageBranch}/${folder}${entries.some((e) => e.blocked) ? `; ${entries.filter((e) => e.blocked).length} not published (the section says why)` : ''}${api.items.length ? `; request evidence for ${api.items.map((i) => i.key).join(', ')}` : ''}`);
     return { video: scope.video ? 'published' : null, entries, note, narratorRuns: [...(entries.narratorRuns ?? []), ...api.runs], findings, block, apiEvidence: api.items.map((i) => ({ key: i.key, ok: Boolean(i.ev?.ok), why: i.why ?? null, case: i.caseId ?? null, comment: i.comment ?? null, prose: i.prose?.by ?? null })) };
   } finally {
     fs.rmSync(stage, { recursive: true, force: true });

@@ -664,6 +664,7 @@ the allowed values, and a name not listed here.
 | `board.fields.<field>` | The project's field names for the pipeline's fields: `impact`, `complexity`, `fixRisk`, `severity`, `confidence`, `reopens`. | text | text | `Impact`, `Complexity`, `Fix risk`, `Severity`, `Confidence`, `Human reopens` | none |
 | `board.columns.<lane>` | The board's column for each pipeline lane: `backlog`, `ready`, `inProgress`, `testing`, `review`, `failed`, `done`. | text | text | `Backlog`, `Ready`, `In Progress`, `Testing`, `Pending Review`, `Failed`, `Done` | none |
 | `board.storyLabel` | The label of a story ticket. | text | text | `story` | none |
+| `board.fileFollowUps` | Whether a PR's follow-ups become tickets by themselves (`always`), or are listed on the ticket with the command that files them (`ask`). | choice | `ask`, `always` | `ask` | none |
 | `board.epicLabel` | The label of an epic ticket. | text | text | `epic` | none |
 | `board.spikeLabel` | The label of a spike ticket. | text | text | `spike` | none |
 | `board.blockedLabel` | The label of a ticket a person must decide. | text | text | `needs-human` | none |
@@ -1105,6 +1106,7 @@ the allowed values, and a name not listed here.
 | `prVideo.recordCmd` | How the specs are run in demo mode (`{specs}`: the changed spec files). | text | a command line with `{specs}` | `npx playwright test -c playwright.teststack.config.ts --project scenarios --no-deps --timeout 900000 {specs}` | none |
 | `prVideo.slotWaitSec` | How long the demo video step waits for a free test-stack slot. | whole number | whole number of 0 or more seconds | `3600` | none |
 | `prVideo.localTimeoutSec` | How long the whole local demo video step may take. | whole number | whole number of 1 or more seconds | `5400` | none |
+| `prVideo.maxTotalMb` | The most the published videos of one PR may take together. Over it, evidence videos are left out, the last ones first. | whole number | whole number of 1 or more MB | `100` | none |
 | `prVideo.testTimeoutSec` | The shortest timeout a test gets in demo mode, so a spec's own timeout cannot cut a recording short. | whole number | whole number of 1 or more seconds | `900` | none |
 
 ### `recovery`

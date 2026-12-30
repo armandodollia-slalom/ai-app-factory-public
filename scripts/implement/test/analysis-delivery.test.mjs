@@ -2,6 +2,8 @@
 // nothing); a red branch CI goes back for the harness's way out and the new head is proven before the PR opens; a
 // pre-open failure keeps the first push time in the result (held-out C20: HINT-1's firstPushAt was null).
 import assert from 'node:assert/strict';
+import { metricsFile } from '../../pipeline/lib/state.mjs';
+import { appendJsonl } from '../../pipeline/lib/util.mjs';
 import { ciFixBudget } from '../lib/ci-wait.mjs';
 import { spawnSync as sh } from 'node:child_process';
 import fs from 'node:fs';
@@ -69,6 +71,18 @@ test('a red branch CI goes back for the harness\'s way out; the new head is prov
   assert.deepEqual(order.slice(0, 6), ['analysis-gate', 'push', 'branch-ci', 'remedy', 'branch-ci', 'sync']);
   assert.equal(opened, 1);
   assert.ok(out.firstPushAt, 'first push time kept');
+});
+
+test('what a CI fixing round before the open left to people is in the body the PR opens with', async () => {
+  const r = repo();
+  const ruled = { settled: [], upheld: [], followUps: [{ id: 'FLOW-1-1', title: 'Round totals', reason: 'old' }], handChecks: ['Print one'] };
+  const fixing = () => {
+    appendJsonl(metricsFile(r.config, 'council-rounds.jsonl'), [{ ts: new Date().toISOString(), story: 'HINT-1', stage: 'prCheck', round: 1, ruled }]);
+    return { retried: true, reason: 'fixed', decisions: [] };
+  };
+  let body = null;
+  await deliverFinished(r.config, r.config, args(r, { io: io([], { gates: [RED, GREEN], remedy: fixing }), open: (o) => ((body = o.body), { url: 'https://github.com/acme/shop/pull/1', pushed: true }) }));
+  assert.match(body, /## Check by hand[^]*- \[ \] Print one[^]*## Follow-ups \(not in this PR\)[^]*- Round totals/);
 });
 
 test('a red branch CI with no way out ends before the PR, and the result keeps the first push time', async () => {

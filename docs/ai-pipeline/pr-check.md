@@ -215,6 +215,19 @@ The factory's PR check job (on GitHub Actions `.github/workflows/factory-pr-chec
 
 The defaults are the `prCheck` section of the engine's `scripts/pr-check/config.json`; a repository overrides them in `.factory/config.json` ([configuration](../configuration.md)): `maxCouncilRounds`, `councilPassScore`, `maxDebateTurns`, `timeoutSec` (each critic, defender and judge call), `fixTimeoutSec`, `maxDiffChars` (the diff is cut there and the agents read the remaining files directly), `exclude` (paths left out of the diff and of fix commits), `conventions`, `mode`, `fixMinSeverity`, `bugFixMinSeverity`, `fixLenses`, `returnToImplementation`, `hook`, `video` and `models`. What counts as user interface is `project.frontendPaths`.
 
+## Problems reviewers set aside
+
+Reviewers of every council stage (the pair verifiers, the architecture review, the test plan and test automation verifiers, and the PR check's critics) may name a problem as a `followUps` entry and not as a finding. The harness keeps each one with the stage's council record, and the PR check's judge must rule on it (`scripts/pipeline/lib/set-aside.mjs`); an answer that leaves one out is asked for again.
+
+| Ruling | What happens |
+| --- | --- |
+| upheld | a finding like any other: a user can hit the problem only because of this change, also when the code at fault is old |
+| dismissed with `followUp` | listed under **Follow-ups** in the PR and on the ticket: a user could already hit it, the same way, before the change |
+| dismissed with `handCheck` | listed under **Check by hand** in the PR and on the ticket: only a person can check it (another program, a deployed environment) |
+| dismissed with a reason only | not real, or a repeat of another one |
+
+A dismissed problem is settled for the run; an upheld one is asked again until a judge finds it fixed. The rulings are kept in the round's council record (`ruled` in `council-rounds.jsonl`), and the bodies of ticket and epic PRs are written from every round since the run started, so a later check or a return to implementation loses none. A check that runs after the body was written (a CI fixing round) brings both lists up to date, on an open PR too, and keeps what a person ticked. A problem set aside after the last check, or with the check off, is listed as a follow-up that says no judge ruled on it.
+
 ## Findings about the production change go back to implementation
 
 When the report round upholds a finding at `prCheck.fixMinSeverity` or worse (`prCheck.bugFixMinSeverity` for a bug), the harness decides who fixes it from what it is about, never a model's choice (`lib/pr-check-return.mjs`):

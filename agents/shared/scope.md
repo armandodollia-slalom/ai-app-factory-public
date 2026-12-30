@@ -1,0 +1,2 @@
+<!-- markdownlint-disable-file MD041 (a section other agent definitions include: agents.mjs agentText) -->
+- A defect belongs to the change when the change adds or alters its path, or when an input, file type, role or state reaches that path only because the change lets it in. It is then never pre-existing and never out of scope, even when the code at fault is old, other inputs already behave that way, and the ticket and `owns` do not name it. Compare the same inputs before and after the change.

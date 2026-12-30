@@ -37,11 +37,10 @@ import { changedLineLint, parityGate, paritySection } from './ci-parity.mjs';
 import { analysisFindings, analysisGate, analysisGateSection, remedyRedBranch } from './analysis-gate.mjs';
 import { ciFixBudget, ciGate, ciLine, deliveryDecision } from './ci-wait.mjs';
 import { sideEffectsSection } from './side-effects.mjs';
-import { councilFor, councilRecords, councilReviewSection, fixDeclarationText, fixesFile, sealPendingFixes, withCouncilReview } from '../../pipeline/lib/council.mjs';
+import { councilFor, councilRecords, councilReviewSection, fixDeclarationText, fixesFile, recordRunStart, sealPendingFixes, withCouncilReview } from '../../pipeline/lib/council.mjs';
 import { freeReroute, returnSettings, returnTask, routeFindings, unaddressed } from './pr-check-return.mjs';
-import { dedupeFollowUps, followUpLine } from './follow-ups.mjs';
+import { followUpsSection, prCheckFollowUps, refreshLeftToPeople } from './follow-ups.mjs';
 
-export { dedupeFollowUps };
 import { changedInWorktree, commitAll, commitEnv, commitRecords, filesChanged, formattingOnlyHunks, headSha, listSubtaskWorktrees, removeWorktree, stackedRef } from './gitops.mjs';
 import { LSP_RECORD, formatDiagnostics, lspAdapter } from './lsp.mjs';
 import { LimitError, RESUME_NOTE, checkBudget, createContext, orchestrate, verifyLaterChange } from './orchestrate.mjs';
@@ -61,6 +60,9 @@ import { defaultSettings, setting } from '../../pipeline/lib/settings.mjs';
 import { fvEnabled } from '../../feature-verification/lib/enabled.mjs';
 import { RULES_STAGE, UNPROVED, rulesOn } from '../../rules/lib/enabled.mjs';
 import { rulesPrSection } from '../../rules/lib/pr.mjs';
+
+export { dedupeFollowUps } from './follow-ups.mjs';
+export { followUpsSection, prCheckFollowUps };
 
 // With a PR check council, the implementer answering a return says which lines answer which finding (council.mjs
 // fixDeclarationText); '' otherwise.
@@ -564,7 +566,7 @@ function implementerTask({ key, storyFile, branch, worktree, base, feedback, epi
     '- Nobody can answer questions during the run. If an Open Question or missing blocker makes the story unimplementable, stop and report `blocked` (the board then asks a human, and the ticket runs again with the answers under "Human decisions"). Otherwise make a reasonable, documented choice and continue.',
     '',
     'End your reply with exactly one line:',
-    'AGENT_RESULT: {"status": "done" | "blocked" | "partial", "reason": "<one sentence>", "disputes": [{"finding": "<finding id>", "kind": "nit" | "out-of-scope", "reason": "<the acceptance criterion, owns or mockup that shows why>"}], "followUps": [{"title": "<real problem outside this ticket>", "reason": "<why it matters>"}]}',
+    'AGENT_RESULT: {"status": "done" | "blocked" | "partial", "reason": "<one sentence>", "disputes": [{"finding": "<finding id>", "kind": "nit" | "out-of-scope", "reason": "<the acceptance criterion, owns or mockup that shows why>"}], "followUps": [{"title": "<real problem a user could already hit before this change>", "reason": "<why it matters>"}]}',
   ];
   lines.push(...decisionsBlock(decisions, 'implement'));
   if (epicNote) lines.push('', epicNoteBlock(epicNote));
@@ -1010,6 +1012,7 @@ async function implementStoryInner(config, opts, holder) {
   const wt = applyEnv(prep.config);
   holder.wt = wt;
   recordExternalCalls(wt, key);
+  if (!opts.resume && !opts.reopenedPr) recordRunStart(wt, key);
   // Resuming a story whose review already approved the code on disk goes straight to feature verification; otherwise the
   // implementer continues from the work left in the worktree.
   const prior = opts.resume ? loadState(wt, key) : null;
@@ -1586,6 +1589,9 @@ export async function deliverFinished(config, wt, o) {
   await io.analyse({ worktree, base, keys });
   const analysisNow = prAnalysisSection(wt, o.auditKeys ?? keys, { cwd: worktree, head, base });
   if (analysisNow) body = withStaticAnalysis(body, analysisNow);
+  // Every route's body gets the two lists as the council records have them now: a CI fixing round's check ran after the
+  // body was written, and a ticket that joins an open group PR brings its own (`writersFollowUps`).
+  body = refreshLeftToPeople(wt, body, o.auditKeys ?? keys, o.writersFollowUps);
   // The demo video, produced here on this machine (never in CI), after every agent stage and the CI proof: recorded in
   // demo mode, narrated, rendered, checked for secrets, and stored for this head; the body below embeds it once.
   // Deterministic and never a reason to hold the delivery: a failure is a note in the section. The one exception is a
@@ -1597,7 +1603,7 @@ export async function deliverFinished(config, wt, o) {
   let media = lastVideo?.head === head && lastVideo.exit === 0 && !lastVideo.block ? io.media({ folder: keyFolder(branch), head }) : null;
   if (media?.video || media?.api) log(`${label}: the demo media of ${head.slice(0, 7)} is stored already; not recorded or narrated again`);
   else {
-    const video = io.demoVideo ? await io.demoVideo({ worktree, base, branch, head, keys, out: videoFile }) : null;
+    const video = io.demoVideo ? await io.demoVideo({ worktree, base, branch, head, keys, plans: o.demoPlans ?? [], out: videoFile }) : null;
     if (video?.block) return notFinished({ outcome: 'demo-video-blocked', reason: video.block, findings: video.findings ?? [] }, video.block);
     media = io.media({ folder: keyFolder(branch), head });
   }
@@ -1781,7 +1787,8 @@ export function holdOpenPr(wt, pr, why, { io = deliveryIo(wt) } = {}) {
 // one place, injectable for fixture tests.
 // The `pr-video local` arguments of a delivery: the PR's tickets go with it (`--tickets`), so a harness-loaded scenario is
 // the right ticket's whatever the branch is called (an epic group's branch names the epic, not its tickets).
-export const demoVideoArgs = ({ base, branch, head, keys = [], resultFile }) => ['local', '--base', base, '--key', branch, '--head-sha', head, '--result', resultFile, ...(keys.length ? ['--tickets', keys.join(',')] : [])];
+// `plans`: test plans of the PR that belong to no ticket (an epic's journeys).
+export const demoVideoArgs = ({ base, branch, head, keys = [], plans = [], resultFile }) => ['local', '--base', base, '--key', branch, '--head-sha', head, '--result', resultFile, ...(keys.length ? ['--tickets', keys.join(',')] : []), ...(plans.length ? ['--plans', plans.join(',')] : [])];
 
 // Whether the repository wants demo videos (features.demoVideo in .factory/factory.json).
 function demoVideoOn(worktree) {
@@ -1808,12 +1815,12 @@ export function deliveryIo(wt) {
       }
     },
     media: ({ folder, head }) => preOpenMedia(host(), { folder, head, storageBranch: setting(wt, 'prVideo.storageBranch') }),
-    demoVideo: async ({ worktree, base, branch, head, keys, out }) => {
+    demoVideo: async ({ worktree, base, branch, head, keys, plans, out }) => {
       if (!demoVideoOn(worktree)) return null;
       // The step writes its outcome (or the error that stopped it) to a file of its own: never read from a log line.
       const resultFile = `${out}.result`;
       fs.rmSync(resultFile, { force: true });
-      const r = await runAsync(process.execPath, [path.join(INSTALL_ROOT, 'scripts/pr-video/pr-video.mjs'), ...demoVideoArgs({ base, branch, head, keys, resultFile })], { cwd: worktree, timeoutSec: Number(setting(wt, 'prVideo.localTimeoutSec')) });
+      const r = await runAsync(process.execPath, [path.join(INSTALL_ROOT, 'scripts/pr-video/pr-video.mjs'), ...demoVideoArgs({ base, branch, head, keys, plans, resultFile })], { cwd: worktree, timeoutSec: Number(setting(wt, 'prVideo.localTimeoutSec')) });
       const record = stepRecord(r, readJson(resultFile, null));
       fs.rmSync(resultFile, { force: true });
       writeJson(out, { at: nowIso(), head, ...record });
@@ -2130,26 +2137,6 @@ export const prHeadLine = (key, issueUrl, { resumed = false } = {}) => `Implemen
 // harness commit carries.
 export const codeChangedSince = (worktree, before) => filesChanged(worktree, before).some((f) => !/^(\.factory|graphify-out)\//.test(f) && !/\/graphify-out\//.test(f));
 
-// The follow-ups a PR check's judge named (findings dismissed as real but pre-existing or out of scope), once each.
-export function prCheckFollowUps(prcs) {
-  const seen = new Map();
-  for (const prc of prcs) for (const u of prc?.followUps ?? []) if (!seen.has(u.id)) seen.set(u.id, { title: u.title, reason: `PR check before this PR ${u.id}${u.reason ? `: ${u.reason}` : ''}` });
-  // Minor findings a fix-mode check left open (it stops at majors) are follow-ups too.
-  for (const prc of prcs) for (const f of prc?.openFindings ?? []) if (f.severity === 'minor' && !seen.has(f.id)) seen.set(f.id, { title: f.title, reason: `PR check before this PR ${f.id}, ${f.lens}, minor: not fixed in this PR` });
-  // What the fixer said it could not fix (council C4: its notes did not reach the board), unless a later round fixed it.
-  for (const prc of prcs) {
-    const resolved = new Set((prc?.resolvedFindings ?? []).map((f) => f.id));
-    for (const n of prc?.fixerNotes ?? []) if (!resolved.has(n.id) && !seen.has(n.id)) seen.set(n.id, { title: n.title ?? n.id, reason: `PR check ${n.id}: the fixer did not fix it: ${n.reason}` });
-  }
-  return [...seen.values()];
-}
-
-// The PR body's Follow-ups section: what the implementer and the PR check left out of this PR on purpose.
-export function followUpsSection(followUps) {
-  if (!followUps.length) return '';
-  return `\n## Follow-ups (not in this PR)\n\n${dedupeFollowUps(followUps).map(followUpLine).join('\n')}\n`;
-}
-
 // What the run had to go without or wait for (run-conditions.jsonl, written by the language-server adapter and the
 // stack-slot leases, merged in with each story's branch): a language server it ran without, a stack slot it waited
 // for or did not get. Every PR body that carries the stories says so (council C3: a story ran without C# and its
@@ -2318,7 +2305,7 @@ export function fixBeforePr(wt, { key, worktree, base, bug = false }, prc, { run
     const stillOpen = (f) => (out.openFindings ?? []).some((o) => o.id === f.id || o.title === f.title);
     const resolvedFindings = [...(prc.openFindings ?? []).filter((f) => !stillOpen(f)), ...(out.resolvedFindings ?? []).filter((f) => !stillOpen(f))];
     return { status: 'done', mode: 'fix', verdict: out.verdict, score: out.score, openFindings: out.openFindings ?? [], questions: out.questions ?? [], // The report round's and every fix round's, once each (council C8: `??` on an empty list dropped the report round's).
-      sideEffects: [...new Set([...(prc.sideEffects ?? []), ...(out.sideEffects ?? [])])], resolvedFindings, fixerNotes: [...(prc.fixerNotes ?? []), ...(out.fixerNotes ?? [])], rounds: out.rounds, fixRounds: out.fixRounds ?? null, commits: out.commits ?? [], reason: out.reason, ...reportFields };
+      sideEffects: [...new Set([...(prc.sideEffects ?? []), ...(out.sideEffects ?? [])])], resolvedFindings, fixerNotes: [...(prc.fixerNotes ?? []), ...(out.fixerNotes ?? [])], followUps: [...(prc.followUps ?? []), ...(out.followUps ?? [])], rounds: out.rounds, fixRounds: out.fixRounds ?? null, commits: out.commits ?? [], reason: out.reason, ...reportFields };
   } catch {
     log(`${key}: PR check fix mode failed (${tail(String(r.stderr || r.stdout), 300)}); the PR opens with the report round's verdict`);
     return { ...prc, fixError: tail(String(r.stderr || r.stdout), 300) };

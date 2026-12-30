@@ -127,7 +127,8 @@ A pipeline pull request opens once, when no agent stage has work left on it. Bef
    and each round is recorded in the run record (`ciFixSpent`) when its fixer starts, so a resumed run never gets more. Still red: an outcome `ci-red`, `ci-flaky`, `ci-conflict`,
    `ci-unverified` or `ci-escalated`, the findings on the ticket, no PR. If the base moved meanwhile it is merged
    in and the new head is proven again. A CI system without branch pipelines (capability `branchPipelines`)
-   cannot prove the head first: the PR opens as a draft and is marked ready when its own checks are green. The
+   cannot prove the head first: the PR opens as a draft and is marked ready when its own checks are green. Where the host starts no checks on a
+   draft by itself (capability `startChecks`: Azure Repos), the wait starts them, again on every new head. The
    draft is confirmed by re-reading the PR; if it cannot be, the work-in-progress label is added as well, and
    both are released once the checks are green. If neither hold is confirmed, the PR counts as ready from the open.
    With `implement.ci.wait.enabled: false` nothing is proven or waited for, and the body says so.
@@ -440,14 +441,16 @@ Pairs work to the ticket, not to taste. Every finding has an id (`<subtask>-r<ro
 1. **Verifiers** judge against the subtask's acceptance criteria and `owns`, the mockup, correctness and
    security. Nits are `minor` and never block; work beyond the ticket is never requested.
 2. **Implementers** do not act on nits or scope-widening requests and say so: `disputes` with a reason citing the
-   ticket, `owns` or mockup; real problems outside the ticket become `followUps`.
+   ticket, `owns` or mockup; problems a user could already hit before the change become `followUps`. One rule
+   (`agents/shared/scope.md`) tells every reviewer and writer what belongs to the change: a problem that an input
+   reaches only because of it does, also in old code.
 3. **The next verifier round** rules on each dispute: accepted drops the finding; re-asserted keeps it, with
    evidence. Re-asserted without evidence, it is accepted and demoted to minor.
 4. **No ping-pong:** a finding re-asserted twice can no longer be disputed; it stays blocking.
 
 The same rule holds above the pairs: review findings and feature verification bugs reach the orchestrator with
 ids, and it disputes nits and scope creep the same way. Follow-ups are recorded per ticket and listed in the PR;
-filing them as tickets is not automatic.
+filing them as tickets is not automatic ([board](board.md#pending-review-evidence)).
 
 ## Static analysis in the pair rounds
 

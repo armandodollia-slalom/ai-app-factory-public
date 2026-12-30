@@ -12,6 +12,7 @@ import { mergeEpicEvidence, parseEpicEvidence, renderEpicEvidence, upsertEpicEvi
 import { TRANSITIONS, allocateSeq, applyEvent, encodeMarker, eventsForState, failStory, flowDir, latestMarker, nextLane, parseMarker, readFlow } from '../lib/flow.mjs';
 import { videoFromPrBody } from '../lib/evidence.mjs';
 import { syncBoard, syncVideos } from '../lib/sync.mjs';
+import { renderSection } from '../../pr-video/lib/pr-video.mjs';
 import { failedResults, skipRefused } from '../../implement/lib/board-events.mjs';
 import { seedTicket } from '../../pipeline/test/fixtures/tickets.mjs';
 
@@ -365,6 +366,50 @@ test('the feature video comes from the PR demo video section; notes without a re
   assert.equal(videoFromPrBody(section('No frontend changes; no video recorded (commit abc1234).')), null);
   assert.equal(videoFromPrBody('no section here'), null);
   assert.equal(videoFromPrBody(null), null);
+});
+
+// Jira shows a collapsed block in full: one ticket got a 64,000-character comment, almost all of it evidence videos.
+test('the ticket gets the headline demo; the evidence videos are counted and stay in the PR', () => {
+  const video = (name, headline) => ({ title: name, file: 'a.spec.ts', ok: true, headline, video: `${name}.webm`, vtt: `${name}.vtt`, durationSec: 5 });
+  const body = (videos) => `<!-- pr-demo-video:start -->\n${renderSection({ repo: 'acme/shop', branch: 'pr-videos', pr: 7, specs: ['a.spec.ts'], videos, footer: 'Recorded on a machine' })}\n<!-- pr-demo-video:end -->`;
+  const v = videoFromPrBody(body([video('main', true), video('second', false), video('third', false)]));
+  assert.match(v.markdown, /### ✅ main[^]*main\.webm[^]*\n2 more test videos are in the pull request\.$/);
+  assert.doesNotMatch(v.markdown, /second|third|<details>|<sub>/);
+  assert.match(v.url, /main\.webm$/);
+  const none = videoFromPrBody(body([video('only', false)]));
+  assert.match(none.markdown, /\n1 more test video is in the pull request\.$/);
+  assert.match(none.url, /only\.webm$/, 'a PR with evidence videos only still has its video');
+});
+
+// Three tickets nobody asked for were filed in a shared Jira project.
+test('a PR\'s follow-ups are listed with the command that files them, and filed at once only when the setting says so', () => {
+  const pr = 'https://github.com/acme/shop/pull/7';
+  const review = (settings) => {
+    const inTesting = { title: 'DEMO-1: First', labels: ['story'], item: 'I12', column: 'Testing', parent: 10, comments: [] };
+    const f = fixture({ issues: { 12: inTesting }, origin: 'https://github.com/acme/shop.git', prs: [{ number: 7, url: pr, state: 'OPEN', headRefName: 'feat/demo-1', body: '## Check by hand\n\nThe factory could not check these.\n\n- [ ] Print one in TEST\n\n## Follow-ups (not in this PR)\n\n- Log levels (too noisy)\n' }] });
+    try {
+      seedTicket(f.root, { key: 'DEMO-1', slug: 'DEMO-1-first', text: '# DEMO-1: First\n\nText.\n' });
+      fs.writeFileSync(path.join(f.root, '.factory/config.json'), JSON.stringify({ tickets: { repo: 'acme/shop' }, board: { owner: 'acme', ownerType: 'user', repo: 'acme/shop', projectNumber: 1, projectTitle: 'Shop board', ...settings } }));
+      const board = (...args) => spawnSync(process.execPath, [BOARD_CLI, ...args], { cwd: f.root, encoding: 'utf8', env: { ...process.env, ...f.env, PIPELINE_ROOT: f.root } });
+      const titles = () => Object.values(f.gh().issues).map((x) => x.title).filter((x) => /^Follow-up/.test(x));
+      const r = board('review', 'DEMO-1', '--pr', pr);
+      assert.equal(r.status, 0, r.stderr);
+      const atReview = titles();
+      const filed = board('follow-ups', 'DEMO-1', '--pr', pr);
+      return { comment: f.gh().issues[12].comments.map((c) => c.body).join('\n'), atReview, filed, after: titles() };
+    } finally {
+      f.cleanup();
+    }
+  };
+  const ask = review({});
+  assert.match(ask.comment, /- Log levels \(too noisy\)[^]*No ticket was filed for them\. To file them: `factory board follow-ups DEMO-1 --pr https:\/\/github\.com\/acme\/shop\/pull\/7`/);
+  assert.match(ask.comment, /### Check by hand\n\nThe factory could not check these\.\n\n- \[ \] Print one in TEST\n/);
+  assert.deepEqual(ask.atReview, []);
+  assert.equal(ask.filed.status, 0, ask.filed.stderr);
+  assert.deepEqual(ask.after, ['Follow-up: Log levels']);
+  const always = review({ fileFollowUps: 'always' });
+  assert.deepEqual(always.atReview, ['Follow-up: Log levels']);
+  assert.match(always.comment, /Filed as tickets:/);
 });
 
 test('board sync posts feature videos published after Pending Review, on the story and the epic, once', () => {

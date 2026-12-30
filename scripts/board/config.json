@@ -33,6 +33,7 @@
       "noteChars": 6000,
       "storyChars": 6000
     },
+    "fileFollowUps": "ask",
     "epicLabel": "epic",
     "spikeLabel": "spike",
     "evidence": {
