@@ -107,6 +107,11 @@ export function precheckPlan(config, story, reader = fsReader(config.root)) {
   return { plan, errors };
 }
 
+// Whether what the index stamps as `what` (`verified`, `automation`) passed its council at `bar`, today's pass score. A
+// council also passes with a low score whose gaps were overruled, so the bar it passed at is stamped beside its lowest
+// score. Either is enough: a lowest score at a bar raised since would pass there too.
+const passedAt = (fm, what, bar) => [`${what}-bar`, `${what}-score`].some((k) => Number(fm[k]) >= bar);
+
 // The story text always comes from the ticket cache (the board is the source of truth), whatever
 // revision the plan files are read at.
 export function planStatus(config, story, reader = fsReader(config.root)) {
@@ -117,7 +122,7 @@ export function planStatus(config, story, reader = fsReader(config.root)) {
   const reasons = [];
   if (storyText != null && !storyMatches(fm['story-sha'], storyText)) reasons.push('story changed since the plan was written');
   if (reasons.length) return { state: 'stale', plan, reasons };
-  if (Number(fm['verified-score']) < setting(config, 'testPlan.councilPassScore')) reasons.push('plan has not passed the verifier');
+  if (!passedAt(fm, 'verified', setting(config, 'testPlan.councilPassScore'))) reasons.push('plan has not passed the verifier');
   else if (fm['plan-sha'] !== planContentSha(plan)) reasons.push('plan edited after verification');
   if (reasons.length) return { state: 'unverified', plan, reasons };
   return { state: 'verified', plan, reasons };
@@ -203,7 +208,7 @@ export function automationStatus(config, story, reader = fsReader(config.root)) 
   const { tests } = automationFiles(config, story, reader);
   if (tests.size === 0) return { state: 'none', reasons: [] };
   const fm = readPlan(config, story, reader).index?.data ?? {};
-  if (Number(fm['automation-score']) < setting(config, 'testAutomation.councilPassScore') || !fm['automation-sha']) {
+  if (!passedAt(fm, 'automation', setting(config, 'testAutomation.councilPassScore')) || !fm['automation-sha']) {
     return { state: 'unverified', reasons: ['automated tests have not passed the verifier'] };
   }
   if (fm['automation-sha'] !== automationSha(config, story, reader)) {

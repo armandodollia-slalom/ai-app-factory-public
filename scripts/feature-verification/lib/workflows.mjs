@@ -280,7 +280,7 @@ export async function planLoop(config, story, { force = false, resume = false, s
     if (verifyFirst && !force && !resume && initial.state === 'unverified' && !precheckPlan(config, story).errors.length) {
       const verdict = await verifyRound(config, { stage: 'plan', story, round: 0, producerVersion: 'unchanged', task: planVerifierTask(config, story, readPlan(config, story)), late });
       if (verdict.passed) {
-        stampIndex(config, story, { 'plan-sha': planContentSha(readPlan(config, story)), 'verified-score': verdict.score, 'verified-at': nowIso(), 'verified-by': `as-is/${verdict.verifierVersion}` });
+        stampIndex(config, story, { 'plan-sha': planContentSha(readPlan(config, story)), 'verified-score': verdict.score, 'verified-bar': stagePassScore(config, 'plan'), 'verified-at': nowIso(), 'verified-by': `as-is/${verdict.verifierVersion}` });
         clearEscalation(config, story, 'plan');
         finished('verified', { rounds: 0 });
         log(`${story.key}: the edited plan verified ${verdict.score}/10 as it is (no planner run).`);
@@ -319,7 +319,7 @@ export async function planLoop(config, story, { force = false, resume = false, s
         feedback = `The previous run ${producer.timedOut ? 'timed out' : `failed (exit ${producer.status})`}. Finish the plan.`;
         continue;
       }
-      stampIndex(config, story, { 'plan-sha': undefined, 'verified-score': undefined, 'verified-at': undefined, 'verified-by': undefined });
+      stampIndex(config, story, { 'plan-sha': undefined, 'verified-score': undefined, 'verified-bar': undefined, 'verified-at': undefined, 'verified-by': undefined });
       // A kept case the planner removed or rewrote is put back as it was.
       for (const [file, text] of keptSnapshot) {
         const abs = path.join(config.root, file);
@@ -365,6 +365,7 @@ export async function planLoop(config, story, { force = false, resume = false, s
         stampIndex(config, story, {
           'plan-sha': planContentSha(plan),
           'verified-score': verdict.score,
+          'verified-bar': stagePassScore(config, 'plan'),
           'verified-at': nowIso(),
           'verified-by': `${PRODUCER.plan}@${producer.version}/${verdict.verifierVersion}`,
         });
@@ -781,6 +782,7 @@ function markAutomationVerified(config, story, score) {
     'automation-sha': automationSha(config, story),
     'automation-plan-sha': readPlan(config, story).index.data['plan-sha'],
     'automation-score': score,
+    'automation-bar': stagePassScore(config, 'automation'),
     'automation-verified-at': nowIso(),
   });
   clearEscalation(config, story, 'automation');

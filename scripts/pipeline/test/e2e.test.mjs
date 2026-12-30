@@ -263,7 +263,7 @@ test('workflow 2: the dispatcher runs the review stage first, then automation lo
   assert.deepEqual(autoVerify.map((d) => d.decision), ['denied', 'approved']);
   assert.deepEqual(autoVerify[0].items.map((i) => [i.case, i.subject]), [['TC-DEMO-1-02', 'test-automation'], ['TC-DEMO-1-03', 'test-planner']]);
 
-  assert.match(read(`${PLAN}/_index.md`), /automation-score: 10/);
+  assert.match(read(`${PLAN}/_index.md`), /automation-score: 10\nautomation-bar: 9\n/, 'the tests are stamped with the bar they passed at');
   assert.match(pipeline(['status', 'DEMO-1']).stdout, /\[review\]\nDEMO-1 +review=APPROVED[\s\S]*\[feature-verification]\nDEMO-1 +plan=verified .*tests=1 +automation=verified\/verified/);
   assert.equal(stop(), null, 'approved and verified: nothing left to do');
 
@@ -843,4 +843,34 @@ test('the architecture review\'s orchestrator gives the fix writer guidance, del
       assert.match(prompts(), new RegExp(`=== stage-orchestrator #2[\\s\\S]*# You are doing the implementer work yourself[\\s\\S]*${reuse.source}`), 'the orchestrator\'s own fix run carries it');
     }
   }
+});
+
+// A council passes with a low score whose gaps were all outvoted. The plan was stamped with that score, read as below the
+// bar, and every round of the tests failed on "plan has not passed the verifier", which no test writer can fix.
+test('a plan its council passed over an outvoted low score is verified, and is not once the bar is raised', () => {
+  const settings = (over) => write('.factory/config.json', `${JSON.stringify({ ...FIXTURE_SETTINGS, ...over }, null, 2)}\n`);
+  const three = { council: { members: 3, blockQuorum: 'majority' } };
+  settings(three);
+  seedTicket(repo, { key: 'DEMO-6', slug: 'DEMO-6-gift-wrap', text: '# DEMO-6 Gift wrap\n\nRule: a wrapped order costs 2 more; a wrap for an empty cart is rejected with 400.\n' });
+  const script = {
+    'test-planner': [{ writePlan: happySad }],
+    'test-plan-verifier': [{ result: { score: 7, summary: 'one gap', gaps: [{ case: 'TC-DEMO-6-01', category: 'vague-expected', detail: 'the amount is not named', resolves: 'plan' }] } }, { result: { score: 10, summary: 'complete', gaps: [] } }],
+  };
+  agentScript(script);
+  const planned = fv(['plan', 'DEMO-6']);
+  assert.equal(planned.status, 0, planned.stderr);
+  assert.match(read('.factory/plans/DEMO-6-gift-wrap/_index.md'), /verified-score: 7\n/, 'the stamp keeps the lowest score');
+  assert.match(fv(['status', 'DEMO-6']).stdout, /plan=verified/);
+  settings({ testPlan: { councilPassScore: 10 } });
+  assert.match(fv(['status', 'DEMO-6']).stdout, /plan=unverified/);
+  // The stamp an earlier version left: the council judges the plan as it is, and no planner writes again.
+  settings(three);
+  agentScript(script);
+  const index = '.factory/plans/DEMO-6-gift-wrap/_index.md';
+  write(index, read(index).replace(/verified-bar: .*\n/, ''));
+  assert.match(fv(['status', 'DEMO-6']).stdout, /plan=unverified/);
+  assert.equal(fv(['plan', 'DEMO-6', '--verify-first']).status, 0);
+  assert.equal(calls()['test-planner'], undefined);
+  assert.match(fv(['status', 'DEMO-6']).stdout, /plan=verified/);
+  settings({});
 });

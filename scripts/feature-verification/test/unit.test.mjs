@@ -5,6 +5,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { formatEvidence, readEvidence } from '../lib/evidence.mjs';
 import { lessonCandidates, parseRules } from '../../retro/lib/lessons.mjs';
+import { loadConfig } from '../../pipeline/lib/config.mjs';
 import { digestIsEmpty, retroDigest } from '../../retro/lib/digest.mjs';
 import { clip, decisionRecord, formatBugs, normalizeBugs } from '../../pipeline/lib/decisions.mjs';
 import { computeMetrics } from '../lib/metrics.mjs';
@@ -427,6 +428,30 @@ test('a verifier loop that ends without a pass says why: the last lowest score a
   const config = { testPlan: { councilPassScore: 9 } };
   assert.equal(notPassed(config, 9, [{ id: 'g1' }]), 'last round: lowest score 9/10, 1 open gap(s); passing needs 9/10 and no open gap');
   assert.match(notPassed(config, null, []), /lowest score none\/10, 0 open gap/);
+});
+
+test('plans and tests are verified by the bar their council passed at; a stamp without one by its score', async () => {
+  const { stampIndex, planStatus, automationStatus, planContentSha, automationSha, readPlan } = await import('../lib/plans.mjs');
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'fv-bar-')));
+  const write = (rel, text) => (fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true }), fs.writeFileSync(path.join(root, rel), text));
+  write('.factory/config.json', JSON.stringify({ testPlan: { councilPassScore: 9.8 }, testAutomation: { councilPassScore: 9.8 } }));
+  write('e2e/ab-1.spec.ts', "test('TC-AB-1-01 works', () => {});\n");
+  const config = loadConfig('feature-verification', root);
+  const story = { key: 'AB-1', slug: 'AB-1-x', file: '.factory/state/board/AB-1/story.md', planDir: `${config.featureVerification.plansDir}/AB-1-x`, scenario: 'ab-1' };
+  write(story.file, '# AB-1\n');
+  write(`${story.planDir}/TC-AB-1-01-works.md`, '---\nid: TC-AB-1-01\n---\n\n# TC-AB-1-01: works\n');
+  write(`${story.planDir}/_index.md`, '# Test plan\n\n- TC-AB-1-01\n');
+  const states = (score, bar) => {
+    stampIndex(config, story, { 'plan-sha': planContentSha(readPlan(config, story)), 'verified-score': score, 'verified-bar': bar });
+    stampIndex(config, story, { 'automation-sha': automationSha(config, story), 'automation-plan-sha': planContentSha(readPlan(config, story)), 'automation-score': score, 'automation-bar': bar });
+    return [planStatus(config, story).state, automationStatus(config, story).state];
+  };
+  assert.deepEqual(states(9.5, 9.8), ['verified', 'verified'], 'passed with a low score that was overruled');
+  assert.deepEqual(states(9.5, 9), ['unverified', 'unverified'], 'passed at a lower bar than today\'s');
+  assert.deepEqual(states(10, 9), ['verified', 'verified'], 'every seat reached the bar raised since');
+  assert.deepEqual(states(9.5, undefined), ['unverified', 'unverified'], 'an older stamp below the bar');
+  assert.deepEqual(states(9.8, undefined), ['verified', 'verified'], 'an older stamp at the bar');
+  fs.rmSync(root, { recursive: true, force: true });
 });
 
 test('a plan stamp that is all digits stays a hash: written quoted, read back as text, and the plan is not stale', async () => {
