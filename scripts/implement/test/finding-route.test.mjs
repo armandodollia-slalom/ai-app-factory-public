@@ -9,6 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { changedInWorktree } from '../lib/gitops.mjs';
 import { freeReroute, routeFindings, unaddressed } from '../lib/pr-check-return.mjs';
 import { isTestGap, pairHandoff, resolvesOf, routeToRole } from '../../pipeline/lib/finding-route.mjs';
 import { enforceRequired, requiredProducerText, requiredVerifierText, unmetRequired } from '../../feature-verification/lib/required.mjs';
@@ -66,6 +67,31 @@ test('a return that changed nothing of what resolves its finding escalates with 
   assert.match(none[0].why, /no test or plan file/);
   assert.deepEqual(unaddressed(f, returns, { changed: ['e2e/x.spec.ts', 'src/A.cs'] }), []);
   assert.deepEqual(unaddressed(f, [], { changed: [] }), [], 'no earlier return, nothing to detect');
+});
+
+test('what a return changed: committed, uncommitted, new and deleted files, and both names of a moved one', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'return-changes-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const git = (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { cwd: dir, encoding: 'utf8' }).trim();
+  const write = (file, text) => {
+    fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
+    fs.writeFileSync(path.join(dir, file), text);
+  };
+  git('init', '-q');
+  for (const f of ['src/fixed.ts', 'src/moved.ts', 'src/gone.ts', 'src/same.ts', 'src/Pr\u00fcfung.spec.ts']) write(f, `${f}\n`);
+  git('add', '.');
+  git('commit', '-qm', 'the return begins');
+  const head = git('rev-parse', 'HEAD');
+  assert.deepEqual(changedInWorktree(dir, head), []);
+  write('src/fixed.ts', 'fixed\n');
+  fs.mkdirSync(path.join(dir, 'lib'));
+  git('mv', 'src/moved.ts', 'lib/moved.ts');
+  git('rm', '-q', 'src/gone.ts');
+  git('commit', '-qam', 'the implementer\'s fix');
+  write('src/Pr\u00fcfung.spec.ts', 'edited\n');
+  write('src/new.spec.ts', 'new\n');
+  write('graphify-out/graph.json', '{}\n');
+  assert.deepEqual(changedInWorktree(dir, head).sort(), ['lib/moved.ts', 'src/Pr\u00fcfung.spec.ts', 'src/fixed.ts', 'src/gone.ts', 'src/moved.ts', 'src/new.spec.ts']);
 });
 
 test('the judge\'s resolves field decides; a mixed finding is split and both parts keep the id', () => {

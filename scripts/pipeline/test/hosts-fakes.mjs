@@ -238,6 +238,8 @@ export async function fakeAzure(prefix = '/tfs') {
       state.commitStatuses.push({ sha: m[1], ...body });
       return [201, body];
     }
+    // The real limits: 4,000 characters in a description, and a list that cuts each one to 400.
+    if (/\/pullrequests(\/\d+)?$/.test(p) && body.description?.length > 4000) return [400, { message: 'Invalid argument value. Parameter name: Description' }];
     if (p === `${G}/pullrequests`) {
       if (method === 'POST') {
         if ([...state.prs.values()].some((x) => x.sourceRefName === body.sourceRefName && x.targetRefName === body.targetRefName && x.status === 'active')) return [409, { message: 'TF401179: An active pull request for the source and target branch already exists.' }];
@@ -250,7 +252,7 @@ export async function fakeAzure(prefix = '/tfs') {
       if (q.get('searchCriteria.sourceRefName')) list = list.filter((x) => x.sourceRefName === q.get('searchCriteria.sourceRefName'));
       const skip = Number(q.get('$skip') ?? 0);
       const top = Number(q.get('$top') ?? 101);
-      return [200, { value: list.slice(skip, skip + top), count: Math.min(top, list.length - skip) }];
+      return [200, { value: list.slice(skip, skip + top).map((x) => ({ ...x, description: x.description?.slice(0, 400) })), count: Math.min(top, list.length - skip) }];
     }
     m = /^\/coll\/Shop\/_apis\/git\/repositories\/app\/pullrequests\/(\d+)(\/.*)?$/.exec(p);
     if (!m) return null;

@@ -167,6 +167,16 @@ export function changedFiles(root, from, to) {
   return result.status === 0 ? result.stdout.split('\n').filter(Boolean) : [];
 }
 
+// Every file that differs from `base` in the working tree: committed or not, new, deleted, and both names of a moved one.
+// `specs` are git pathspecs.
+export function worktreeChanges(root, base, specs = []) {
+  const list = (args) => {
+    const result = git(root, [...args, '-z', '--', ...specs]);
+    return result.status === 0 ? result.stdout.split('\0').filter(Boolean) : [];
+  };
+  return [...new Set([...list(['diff', '--name-only', '--no-renames', base]), ...list(['ls-files', '--others', '--exclude-standard'])])];
+}
+
 const excludeSpecs = (excludes) => ['--', '.', ...excludes.map((p) => `:(exclude)${p}`)];
 
 function untracked(root, excludes) {

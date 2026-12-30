@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { PRUNE_DEFAULTS, applyPrune, autoPrune, compareVersions, defaultExec, formatPlan, freeGb, gather, planPrune, recordBuiltImages, waitForDisk } from '../lib/prune.mjs';
+import { PRUNE_DEFAULTS, applyPrune, autoPrune, mayPrune, compareVersions, defaultExec, formatPlan, freeGb, gather, planPrune, recordBuiltImages, waitForDisk } from '../lib/prune.mjs';
 
 const NOW = Date.now() + 60_000; // files the test writes are older than "now"
 const HOUR = 3_600_000;
@@ -247,6 +247,15 @@ test('free space is read with df; the run pauses while it is short and starts on
   assert.match(logs.at(-1), /25 GB free again; starting/);
   // Not set up by a run: no check at all.
   assert.equal(await waitForDisk('X', { env: {}, room: async () => assert.fail('no check') }), 0);
+});
+
+// A test file started as a plain script pruned the machine's real tool cache and engine installs: its `implement run`
+// ran in a repository of the temp folder, with nothing else to say it was a test's.
+test('a checkout in the temp folder never prunes the machine', () => {
+  assert.equal(mayPrune(path.join(os.homedir(), 'code/shop'), {}), true);
+  assert.equal(mayPrune(path.join(os.homedir(), 'code/shop'), { FACTORY_PRUNE: '0' }), false);
+  assert.equal(mayPrune(fs.mkdtempSync(path.join(os.tmpdir(), 'prune-')), {}), false);
+  assert.equal(mayPrune('/tmp', {}), false);
 });
 
 test('the automatic prune: skipped under FACTORY_PRUNE=0; prunes, then reports the room a run needs', async () => {

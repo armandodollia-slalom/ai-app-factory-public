@@ -56,6 +56,8 @@ const server = http.createServer((req, res) => {
     }
   });
 });
+// A test blocks its own thread for longer than Node's 5 s: a connection closed meanwhile would fail its next fetch.
+server.keepAliveTimeout = 0;
 server.listen(0, '127.0.0.1', () => parentPort.postMessage({ port: server.address().port }));
 
 // ------------------------------------------------------------------ Jira

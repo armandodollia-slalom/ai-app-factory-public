@@ -108,7 +108,7 @@ export function recordRoundFindings(config, { stage, story, step = null, round, 
 // critic's seat; `judge` the judge's pool entry; `rulings` the judge's own rulings, so a finding the judge never ruled
 // on, or one the harness upheld against its ruling, is never credited to the judge.
 // `outcomes: false` records the findings only (the shadow seat's, which nobody judges).
-// `check` names the check run: its finding ids start again in the next check of the ticket.
+// `check` names the check run: its rounds start again in the next check of the ticket.
 export function recordPrCheckRound(config, { story, round, check = null, findings, upheld, seatOf, judge, rulings = [], outcomes = true, feedback = false }) {
   const up = new Set((upheld ?? []).map((f) => String(f.id)));
   const ruled = new Map((rulings ?? []).filter((r) => r?.id && ['upheld', 'dismissed'].includes(r.ruling)).map((r) => [String(r.id), r.ruling]));

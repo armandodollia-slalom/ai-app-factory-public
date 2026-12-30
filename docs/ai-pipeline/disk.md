@@ -123,5 +123,6 @@ doubt, it keeps the item and says why in the run log; it never deletes something
   on. Both must be `true` or `false`, or the config does not load (whichever command reads it first).
 - `installRepos`: other repositories on this machine that use installs from `~/.ai-app-factory/versions`, so their pins
   are kept as well.
-- `FACTORY_PRUNE=0` in the environment skips the automatic prune (the factory's own test runner sets it);
+- `FACTORY_PRUNE=0` in the environment skips the automatic prune (the factory's own test runner sets it). A run in
+  a checkout under the system temp folder skips it too;
   `FACTORY_VERSIONS_DIR` points the install prune at another folder.

@@ -14,6 +14,8 @@
 
 **Merge safety:** the completion sets `lastMergeSourceCommit` to the assessed head, so Azure DevOps refuses the merge if the branch moved. autoComplete is cleared on a new head.
 
+**Long descriptions:** Azure Repos refuses a pull request description over 4,000 characters. The adapter sends a shortened one (the review and analysis tables go first; the summary, the evidence lines and the demo video stay) and keeps the full text in one comment on the pull request, which it edits in place. Every later step reads the full text back, so a section it adds joins the rest. If a person edits the shortened description, their text stands.
+
 ## Capabilities
 
 <!-- generated:capabilities-azure-devops -->

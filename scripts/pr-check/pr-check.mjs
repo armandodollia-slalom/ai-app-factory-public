@@ -65,6 +65,9 @@ const VALUE_FLAGS = new Set(['pr', 'story', 'stories', 'epic', 'lenses', 'base',
 const list = (v) => (typeof v === 'string' ? v.split(',').map((x) => x.trim()).filter(Boolean) : []);
 
 const resultDir = (config, id) => path.join(config.root, config.stateDir, 'pr-check', id);
+// What a ticket's next check needs of the earlier ones: how many there were (loop.mjs findingIds) and the last one's open
+// findings, which its first round looks for again. Beside the run folder, which a new check empties.
+const earlierChecksFile = (config, id) => `${resultDir(config, id)}-earlier.json`;
 
 function positiveInt(value, name) {
   const n = Number(value);
@@ -103,6 +106,10 @@ async function executeCheck(config, flags) {
     // A fix cut short leaves its changes behind; the resumed fix picks them up.
     if (fix && resume?.phase !== 'fix' && !isClean(config, ctx)) throw new Error('the working tree has uncommitted changes; commit or stash them, or pass --no-fix');
     ctx.runDir = path.join(ctx.workRoot, config.stateDir, 'pr-check', ctx.id);
+    const earlier = readJson(earlierChecksFile(config, ctx.id), { checks: 0, open: [] });
+    Object.assign(ctx, { check: earlier.checks + 1, openBefore: earlier.open });
+    // Counted before an agent runs: a check that dies gave ids too.
+    writeJson(earlierChecksFile(config, ctx.id), { ...earlier, checks: ctx.check });
     if (!resume) fs.rmSync(ctx.runDir, { recursive: true, force: true });
     if (manual) {
       const keep = { recoveries: saved?.recoveries ?? 0, retryAt: saved?.retryAt ?? null, loop: resume };
@@ -327,6 +334,7 @@ async function executeCheck(config, flags) {
       finishedAt: nowIso(),
     };
     writeJson(path.join(out, 'result.json'), summary);
+    writeJson(earlierChecksFile(config, ctx.id), { checks: ctx.check, open: summary.upheldFindings });
     if (manual) writeProgress(config, ctx.id, { pid: null, boot: null, recoveries: 0, retryAt: null, finishedAt: summary.finishedAt });
     if (ctx.workRoot !== config.root) fs.cpSync(ctx.runDir, path.join(out, 'run'), { recursive: true });
     return { ...summary, text: report };

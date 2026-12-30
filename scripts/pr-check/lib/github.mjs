@@ -24,7 +24,7 @@ export async function commentOnPullRequest(target, number, body) {
 // Video links in a PR body: direct files, and files a host serves as uploaded attachments.
 export function videoLinks(text, extensions) {
   const ext = extensions.map((e) => e.slice(1)).join('|');
-  const pattern = new RegExp(`https://[^\\s)"'<>\\]]+?\\.(?:${ext})(?=[\\s)"'<>\\]?#]|$)|${ATTACHMENT_PATTERNS.join('|')}`, 'gi');
+  const pattern = new RegExp(`https://[^\\s)"'<>\\]]+?\\.(?:${ext})(?:[?#&][^\\s)"'<>\\]]*[^\\s)"'<>\\].,;:!?]|(?=[\\s)"'<>\\]?#]|$))|${ATTACHMENT_PATTERNS.join('|')}`, 'gi');
   return [...new Set(text.match(pattern) ?? [])];
 }
 

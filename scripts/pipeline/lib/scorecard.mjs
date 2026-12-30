@@ -93,7 +93,7 @@ export function computeScorecard(config, { rounds = [], findings = [], usage = [
     }
   }
   // Findings and outcomes, by the round that raised them. Uniqueness counts the members that raised the same finding.
-  // A PR check's records name their check run (`check`): ids start again in each check of a ticket.
+  // A PR check's records name their check run (`check`): rounds start again in each check of a ticket.
   const key = (r) => `${r.story}|${r.stage}|${r.step ?? ''}|${r.check ?? ''}|${r.round}|${r.finding}`;
   const outcomes = new Map(findings.filter((r) => r.kind === 'outcome').map((r) => [key(r), r]));
   const raised = new Map();

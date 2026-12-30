@@ -10,7 +10,7 @@ import { formatBugs, logDecision, normalizeBugs } from '../../pipeline/lib/decis
 import { decisionsBlock, readDecisions } from '../../pipeline/lib/human-decisions.mjs';
 import { INSTALL_ROOT, repoOverlay } from '../../pipeline/lib/config.mjs';
 import { repoEnv } from '../../pipeline/lib/isolation.mjs';
-import { git, implChanges, mergeBase } from '../../pipeline/lib/git.mjs';
+import { git, implChanges, mergeBase, worktreeChanges } from '../../pipeline/lib/git.mjs';
 import { changedLines, lintable, lintChanged, linterName } from '../../pipeline/lib/lint.mjs';
 import { readEvidence, formatEvidence } from './evidence.mjs';
 import { NO_SLOT, defaultSlotDeps, harnessLoadsScenario, holdStorySlot, loadScenarioFolder, onLeasedSlot, withAgentSlot } from './slots.mjs';
@@ -454,10 +454,8 @@ export function supportFiles(config, testFiles, scenarioDir, base) {
   if (!base || !testFiles.length) return [];
   const dirs = [...new Set([...testFiles.map((f) => path.posix.dirname(f)).filter((d) => d !== '.'), scenarioDir])];
   if (!dirs.length) return [];
-  const list = (args) => git(config.root, args).stdout.split('\n').map((l) => l.trim()).filter(Boolean);
-  const changed = [...list(['diff', '--name-only', base, '--', ...dirs]), ...list(['ls-files', '--others', '--exclude-standard', '--', ...dirs])];
   const harness = [`${config.featureVerification.plansDir}/`, '.factory/metrics/', '.factory/state/'];
-  return [...new Set(changed)].filter((f) => !testFiles.includes(f) && !harness.some((h) => f.startsWith(h)) && !f.split('/').includes('graphify-out') && fs.existsSync(path.join(config.root, f)));
+  return worktreeChanges(config.root, base, dirs).filter((f) => !testFiles.includes(f) && !harness.some((h) => f.startsWith(h)) && !f.split('/').includes('graphify-out') && fs.existsSync(path.join(config.root, f)));
 }
 
 // Static analysis of the tests the automation wrote (opt-in, slot featureVerification): blocking findings the change

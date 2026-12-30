@@ -72,6 +72,10 @@ export default class VideoReporter implements Reporter {
     // Passing tests keep their video and keyframes only when asked to (E2E_KEEP_VIDEOS=1).
     const keep = failed || KEEP_VIDEOS;
     const videos = keep ? result.attachments.filter(a => a.name === 'video' && a.path && fs.existsSync(a.path)) : [];
+    // Playwright names them in the order their pages opened (video.webm, video-1.webm) and attaches each when it is saved:
+    // the main page's comes first, whatever tab the test opened.
+    const opened = (video: { path?: string }) => Number(/-(\d+)\.webm$/.exec(video.path ?? '')?.[1] ?? 0);
+    videos.sort((a, b) => opened(a) - opened(b));
     const keyframes = keep ? result.attachments.filter(a => a.name.startsWith('keyframe: ') && a.path && fs.existsSync(a.path)) : [];
     const entry: ManifestTest = {
       title: test.title,

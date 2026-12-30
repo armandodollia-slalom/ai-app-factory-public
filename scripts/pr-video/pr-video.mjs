@@ -15,7 +15,7 @@ import { hostFor } from '../pipeline/lib/hosts/index.mjs';
 import { API_MARKERS, expandOpenApiPorts, allEndpoints, apiSettings, apiSources, buildApiSummary, changeScope, changedEndpoints, changedProtos, changedFromOpenApi, loadExtractor, loadOpenApi, openApiFiles, recordedExchanges, renderApiSection } from './lib/api-summary.mjs';
 import { loadConfig as loadStackConfig, slotPorts } from '../stack/lib/ports.mjs';
 import { changedSpecs, embedSections, keyFolder, prFolder, publishFolder, readPrBody, renderSection, stageVideos, writePrSection } from './lib/pr-video.mjs';
-import { produceLocal } from './lib/local.mjs';
+import { produceLocal, runStack } from './lib/local.mjs';
 import { defaultSlotDeps } from '../feature-verification/lib/slots.mjs';
 import { defaultSettings, setting } from '../pipeline/lib/settings.mjs';
 
@@ -80,13 +80,6 @@ function storeKeyed(root, { branch, folder, file, text }) {
   }
 }
 
-// `factory teststack <args>` on a slot, synchronously (exit code).
-function spawnSyncStack(root, slot, args) {
-  const cli = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'teststack', 'teststack.mjs');
-  // The stack's own report goes to stderr: stdout carries only this command's result.
-  return spawnSync(process.execPath, [cli, '--root', root, '--slot', String(slot), ...args], { cwd: root, stdio: ['ignore', 2, 2], env: { ...process.env, TESTSTACK_SLOT: String(slot) } }).status ?? 1;
-}
-
 async function main() {
   const { positional, flags } = parseArgs(process.argv.slice(2), VALUE_FLAGS);
   const [command] = positional;
@@ -109,12 +102,12 @@ async function main() {
         if (!lease?.ok) lease = await defaultSlotDeps.lease(`video-${flags.key}`, root, Number(setting(config, 'prVideo.slotWaitSec')));
         if (!lease?.ok) throw new Error('no free test-stack slot for the demo video');
         process.env.TESTSTACK_SLOT = String(lease.slot);
-        return spawnSyncStack(dir, lease.slot, ['up']);
+        return runStack(config, dir, lease.slot, ['up']);
       },
-      stackHealthy: (dir = root) => (lease?.ok ? spawnSyncStack(dir, lease.slot, ['status']) === 0 : false),
+      stackHealthy: (dir = root) => (lease?.ok ? runStack(config, dir, lease.slot, ['status']) === 0 : false),
       stackDown: (dir = root, { release = false } = {}) => {
         if (!lease?.ok) return;
-        spawnSyncStack(dir, lease.slot, ['down']);
+        runStack(config, dir, lease.slot, ['down']);
         if (release) {
           defaultSlotDeps.release(lease.slot, root);
           lease = null;

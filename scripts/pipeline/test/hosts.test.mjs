@@ -8,11 +8,12 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { after, before, test } from 'node:test';
-import { detectHost, fileUrl, gitRemote, hostFor, hostSettings, HostAuthError, UnsupportedError } from '../lib/hosts/index.mjs';
+import { detectHost, fileUrl, gitRemote, hostFor, hostSettings, rawFileUrl, HostAuthError, UnsupportedError } from '../lib/hosts/index.mjs';
 import { retryDelayMs } from '../lib/hosts/http.mjs';
 import { botEnv, openPullRequest, prPublisher, pushWithToken, resetBot } from '../lib/bot.mjs';
 import { fakeAzure, fakeGitlab } from './hosts-fakes.mjs';
 import { createBitbucketHost } from '../lib/hosts/bitbucket.mjs';
+import { fitBody } from '../lib/hosts/refusal.mjs';
 import { defaultSettings } from '../lib/settings.mjs';
 
 // The merge method a host's merge() uses when its caller names none: the setting's default (council r3, F14).
@@ -381,6 +382,83 @@ test('azure-devops: every method against an Azure DevOps Server under /tfs', asy
   assert.deepEqual(await host.repo.branchProtection('main'), { enforced: true, branch: 'main', requiredChecks: ['factory/review-quorum'], requiredApprovals: 2, codeOwnerReview: true });
   await host.repo.ensureLabel('x');
   assert.ok(az.state.requests.every((r) => r.query['api-version']), 'every request names an api-version');
+});
+
+// Azure Repos refuses a pull request description over 4,000 characters.
+test('fitBody: keeps the summary, the evidence lines and the video; drops the longest-read sections first', () => {
+  const section = (id, n) => `<!-- ${id}:start -->\n## ${id}\n${'x'.repeat(n)}\n<!-- ${id}:end -->`;
+  const head = ['Implements X-1.', '', '- Architecture review: approved', `- Run details ${'d'.repeat(600)}`].join('\n');
+  const body = [head, section('council-review', 1500), section('static-analysis', 900), section('follow-ups', 700), section('pr-demo-video', 1400)].join('\n\n');
+  assert.equal(fitBody(body, body.length), body, 'one that fits is left alone');
+  const fitted = fitBody(body, 4000);
+  assert.ok(fitted.length <= 4000, String(fitted.length));
+  for (const kept of ['Implements X-1.', 'Architecture review: approved', 'pr-demo-video:start', 'follow-ups:start']) assert.ok(fitted.includes(kept), kept);
+  assert.ok(!fitted.includes('council-review'));
+  assert.match(fitted, /The full text is in a comment/);
+  const tight = fitBody(body, 1900);
+  assert.ok(tight.length <= 1900 && tight.includes('pr-demo-video:start') && !tight.includes('Run details'), 'the video is the last section to go');
+  assert.ok(fitBody('y'.repeat(9000), 4000).length <= 4000, 'text with no section is cut');
+  const decision = '<!-- pipeline-decision:start -->\n> **Needs a person\'s decision.**\n<!-- pipeline-decision:end -->';
+  const waiting = fitBody(`${decision}\n${body}`, 1900);
+  for (const kept of [decision, 'Implements X-1.', 'Architecture review: approved']) assert.ok(waiting.includes(kept), kept);
+});
+
+test('azure-devops: a description over the limit is shortened, its full text is one comment, and reading it back gives the full text', async () => {
+  const host = hostFor(azConfig(), { remote: '', sleep: noSleep });
+  const long = `Implements X-1.\n\n<!-- council-review:start -->\n## Council\n${'x'.repeat(5000)}\n<!-- council-review:end -->`;
+  const pr = await host.pr.open({ head: 'feature/long', base: 'main', title: 't', body: long });
+  const sent = () => az.state.prs.get(pr.number);
+  const full = () => sent().threads.flatMap((t) => t.comments).filter((c) => c.content.includes('factory:full-description'));
+  assert.match(sent().description, /^Implements X-1\.\n\n> \*\*Shortened/);
+  assert.equal(pr.body, long);
+  assert.equal((await host.pr.get(pr.number)).body, long);
+  assert.equal((await host.pr.get('feature/long')).body, long);
+  // A later step reads the description, adds a section and writes it back.
+  const more = `${long}\n\n## Follow-ups\n${'z'.repeat(100)}`;
+  await host.pr.update(pr.number, { body: more });
+  assert.match(sent().description, /zzz/);
+  assert.equal((await host.pr.get(pr.number)).body, more);
+  assert.equal(full().length, 1, 'the comment is edited in place');
+  // The review gate marks a section of the description and its own notice alike: neither replaces nor reads as the other.
+  const gated = `${more}\n\n<!-- review-gate:why -->\nA person rejected it.\n<!-- /review-gate:why -->`;
+  await host.pr.update(pr.number, { body: gated });
+  await host.pr.comment(pr.number, '<!-- review-gate:state {} -->\nnotice', { marker: 'review-gate:' });
+  await host.pr.update(pr.number, { body: gated });
+  assert.equal((await host.pr.get(pr.number)).body, gated);
+  assert.deepEqual((await host.pr.comments(pr.number)).map((c) => c.body), ['<!-- review-gate:state {} -->\nnotice']);
+  sent().description = `${sent().description}\n\nA person's line.`;
+  assert.equal((await host.pr.get(pr.number)).body, sent().description, 'a person edited the description: theirs stands');
+  // What was left out of it stays, whatever the next steps add to the person's text.
+  for (const n of [100, 4000]) {
+    await host.pr.update(pr.number, { body: `${(await host.pr.get(pr.number)).body}\n\n## Added\n${'w'.repeat(n)}` });
+    assert.ok(full().some((c) => c.content.includes('x'.repeat(5000))), `after ${n} more characters`);
+    assert.match((await host.pr.get(pr.number)).body, /A person's line\.[\s\S]*## Added\nw/);
+  }
+  const blankEnd = await host.pr.open({ head: 'feature/blank-end', base: 'main', title: 't', body: `${'y'.repeat(3999)}\n\n` });
+  assert.deepEqual([(await host.pr.get(blankEnd.number)).body.length, az.state.prs.get(blankEnd.number).threads.length], [3999, 0]);
+  // A body that ends in a newline reads back as it was written: a step that compares the two would write it on every run.
+  for (const body of ['short\n', `${long}\n`]) {
+    await host.pr.update(blankEnd.number, { body });
+    assert.equal((await host.pr.get(blankEnd.number)).body, body);
+  }
+  const short = await host.pr.open({ head: 'feature/short', base: 'main', title: 't', body: 'short' });
+  assert.deepEqual([(await host.pr.get(short.number)).body, (await host.pr.comments(short.number)).length], ['short', 0]);
+});
+
+test('azure-devops: a description whose full text could not be kept still gives the pull request', async (t) => {
+  const host = hostFor(azConfig(), { remote: '', sleep: noSleep });
+  t.mock.method(host.pr, 'comment', async () => { throw new Error('threads refused'); });
+  const warned = t.mock.method(console, 'warn', () => {});
+  const pr = await host.pr.open({ head: 'feature/no-threads', base: 'main', title: 't', body: 'y'.repeat(5000) });
+  assert.ok(pr.number > 0);
+  assert.match(String(warned.mock.calls[0]?.arguments[0]), /full description.*threads refused/);
+});
+
+test('rawFileUrl: a web link to a file, as the URL that serves the file', () => {
+  const azure = { type: 'azure-devops', url: 'https://dev.azure.com', repo: 'o/My Project/r' };
+  assert.equal(rawFileUrl(fileUrl(azure, 'pr-1/v 1.webm', 'pr-videos')), fileUrl(azure, 'pr-1/v 1.webm', 'pr-videos', { raw: true }));
+  assert.equal(rawFileUrl('https://github.com/o/r/blob/main/v.webm'), 'https://raw.githubusercontent.com/o/r/main/v.webm');
+  assert.equal(rawFileUrl('https://example.com/v.webm?x=1'), 'https://example.com/v.webm?x=1');
 });
 
 test('azure-devops: $top/$skip pagination, a 429 retried, and an auth failure', async () => {

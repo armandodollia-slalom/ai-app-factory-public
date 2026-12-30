@@ -10,9 +10,19 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { HostError, UnsupportedError } from './errors.mjs';
 import { createHttp } from './http.mjs';
+import { fitBody, isFitted } from './refusal.mjs';
 import { DEFAULT_URLS, defaultMergeMethod } from '../products.mjs';
 
 export const DEFAULT_URL = DEFAULT_URLS['azure-devops'];
+// Azure Repos refuses a longer pull request description. The full text of one is a comment, and `pr.get` answers with it,
+// so a step that adds to a description and writes it back loses nothing. It is no comment of the pull request's: it holds
+// every marker the description does, so a marker's lookup never sees it.
+const DESCRIPTION_LIMIT = 4000;
+const FULL_DESCRIPTION = '<!-- factory:full-description -->';
+const FULL_DESCRIPTION_HEADER = `${FULL_DESCRIPTION}\n**The full description.** Azure Repos allows ${DESCRIPTION_LIMIT} characters in the description itself.\n\n`;
+const isFullDescription = (c) => String(c.content ?? '').startsWith(FULL_DESCRIPTION);
+const plainLines = (text) => String(text).replace(/\r\n/g, '\n');
+const fitted = (body) => (body.length <= DESCRIPTION_LIMIT ? body : fitBody(plainLines(body).trim(), DESCRIPTION_LIMIT));
 const NO_ONE = '00000000-0000-0000-0000-000000000000';
 
 const STATUS = { active: 'open', completed: 'merged', abandoned: 'closed' };
@@ -76,6 +86,19 @@ export function createAzureDevopsHost(settings, deps = {}) {
   // Identities live on vssps.dev.azure.com for Services, on the server itself for Azure DevOps Server.
   const identityBase = /^https:\/\/dev\.azure\.com$/i.test(url) ? 'https://vssps.dev.azure.com' : url;
 
+  const keepFullDescription = async (pr, body) => {
+    if (plainLines(body).trim().length <= DESCRIPTION_LIMIT) return;
+    // Text built on a shortened description a person edited gets a comment of its own: the one before holds what was left out.
+    await host.pr.comment(pr, FULL_DESCRIPTION_HEADER + body, isFitted(body) ? {} : { marker: FULL_DESCRIPTION });
+  };
+  // A description a person edited since is what they made it, not the comment's text.
+  const withFullDescription = async (p) => {
+    if (!isFitted(p?.body)) return p;
+    const comment = textComments(await threads(p.number)).findLast(({ c }) => isFullDescription(c));
+    const full = comment && plainLines(comment.c.content).slice(FULL_DESCRIPTION_HEADER.length);
+    return full && fitted(full).trim() === plainLines(p.body).trim() ? { ...p, body: full } : p;
+  };
+
   const normalize = (p) =>
     p && {
       number: p.pullRequestId,
@@ -131,15 +154,19 @@ export function createAzureDevopsHost(settings, deps = {}) {
           const id = await identityId(r);
           if (id) ids.push({ id });
         }
-        const p = await api('POST', `${G()}/pullrequests`, { body: { sourceRefName: refName(head), targetRefName: refName(target), title, description: body, isDraft: Boolean(draft), ...(labels.length ? { labels: labels.map((name) => ({ name })) } : {}), ...(ids.length ? { reviewers: ids } : {}) } });
-        return normalize(p);
+        const p = await api('POST', `${G()}/pullrequests`, { body: { sourceRefName: refName(head), targetRefName: refName(target), title, description: fitted(body), isDraft: Boolean(draft), ...(labels.length ? { labels: labels.map((name) => ({ name })) } : {}), ...(ids.length ? { reviewers: ids } : {}) } });
+        // The pull request exists by now: without the comment it still has its summary.
+        await keepFullDescription(p.pullRequestId, body).catch((error) => console.warn(`Azure Repos: the full description of pull request ${p.pullRequestId} could not be kept in a comment (${error.message})`));
+        return { ...normalize(p), body };
       },
       async get(numberOrBranch) {
         if (/^[!#]?\d+$/.test(String(numberOrBranch)) || /pullrequest\/\d+/i.test(String(numberOrBranch))) {
           const r = await req('GET', PR(numberOrBranch), { allow: [404] });
-          return r.status === 404 ? null : normalize(r.json);
+          return r.status === 404 ? null : withFullDescription(normalize(r.json));
         }
-        return (await host.pr.list({ state: 'open', head: numberOrBranch }))[0] ?? (await host.pr.list({ state: 'all', head: numberOrBranch }))[0] ?? null;
+        const hit = (await host.pr.list({ state: 'open', head: numberOrBranch }))[0] ?? (await host.pr.list({ state: 'all', head: numberOrBranch }))[0];
+        // A listed pull request has its description cut to 400 characters.
+        return hit ? host.pr.get(hit.number) : null;
       },
       async list({ state = 'open', head, base, label, limit = 200 } = {}) {
         const status = { open: 'active', merged: 'completed', closed: 'all', all: 'all' }[state] ?? 'active';
@@ -154,7 +181,10 @@ export function createAzureDevopsHost(settings, deps = {}) {
       async update(pr, { title, body, labels, state, draft } = {}) {
         const data = {};
         if (title != null) data.title = title;
-        if (body != null) data.description = body;
+        if (body != null) {
+          await keepFullDescription(pr, body);
+          data.description = fitted(body);
+        }
         if (state === 'closed') data.status = 'abandoned';
         if (state === 'open') data.status = 'active';
         if (draft != null) data.isDraft = Boolean(draft);
@@ -172,7 +202,7 @@ export function createAzureDevopsHost(settings, deps = {}) {
         }
       },
       async comment(pr, body, { marker } = {}) {
-        const hit = marker ? textComments(await threads(pr)).filter(({ c }) => String(c.content ?? '').includes(marker)).at(-1) : null;
+        const hit = marker ? textComments(await threads(pr)).findLast(({ c }) => String(c.content ?? '').includes(marker) && isFullDescription(c) === (marker === FULL_DESCRIPTION)) : null;
         if (hit) {
           await api('PATCH', `${PR(pr)}/threads/${hit.thread.id}/comments/${hit.c.id}`, { body: { content: body } });
           return { id: `${hit.thread.id}/${hit.c.id}`, url: `${webBase}/pullrequest/${numOf(pr)}?discussionId=${hit.thread.id}` };
@@ -181,7 +211,7 @@ export function createAzureDevopsHost(settings, deps = {}) {
         return { id: `${t?.id}/${t?.comments?.[0]?.id ?? 1}`, url: `${webBase}/pullrequest/${numOf(pr)}?discussionId=${t?.id}` };
       },
       async comments(pr) {
-        return textComments((await threads(pr)).filter((t) => !t.threadContext)).map(({ thread, c }) => ({ id: `${thread.id}/${c.id}`, author: c.author?.uniqueName ?? c.author?.displayName ?? null, body: c.content ?? '', createdAt: c.publishedDate ?? null }));
+        return textComments((await threads(pr)).filter((t) => !t.threadContext)).filter(({ c }) => !isFullDescription(c)).map(({ thread, c }) => ({ id: `${thread.id}/${c.id}`, author: c.author?.uniqueName ?? c.author?.displayName ?? null, body: c.content ?? '', createdAt: c.publishedDate ?? null }));
       },
       // Votes carry no time or commit: a vote Azure still shows counts for the current head (the branch
       // policy "reset votes on new pushes" clears stale ones), so `commit` is the head.

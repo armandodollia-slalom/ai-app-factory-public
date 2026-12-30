@@ -32,7 +32,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { defaultSettings } from '../../pipeline/lib/settings.mjs';
-import { isInside } from '../../pipeline/lib/util.mjs';
+import { isInside, realPath as resolvedPath } from '../../pipeline/lib/util.mjs';
 
 // The defaults are in scripts/factory/config.json (`prune`).
 export const PRUNE_DEFAULTS = defaultSettings().prune;
@@ -773,7 +773,7 @@ export const keepLocal = (g, env = process.env) => g.settings.keepLocal === true
 // `prune.afterDelivery: true`, and not when the run keeps its local state (`--keep`, prune.keepLocal) or the automatic
 // prune is off (prune.enabled false, FACTORY_PRUNE=0). What is kept is logged with why. Returns { removed, kept, skipped }.
 export async function pruneRunLocal(root, remove, { label, log = console.log, context = pruneContext, env = process.env } = {}) {
-  if (env.FACTORY_PRUNE === '0' && context === pruneContext) return { skipped: 'FACTORY_PRUNE=0', removed: [], kept: [] };
+  if (!mayPrune(root, env) && context === pruneContext) return { skipped: 'the automatic prune is off here (FACTORY_PRUNE=0, or a checkout in the temp folder)', removed: [], kept: [] };
   let g;
   try {
     g = await context(root);
@@ -790,10 +790,14 @@ export async function pruneRunLocal(root, remove, { label, log = console.log, co
   return { ...r, skipped: null };
 }
 
+// Whether a run in this checkout may prune the machine. One in the temp folder is a test's or a throwaway copy, however it
+// was started: the machine's caches and installs are not its to remove.
+export const mayPrune = (root, env = process.env) => env.FACTORY_PRUNE !== '0' && ![os.tmpdir(), '/tmp'].some((dir) => isInside(resolvedPath(root), resolvedPath(dir)));
+
 // The automatic prune of `implement run` (at its start and its end): what may go goes, then the free space is read.
 // A failure to prune never stops a run; the free-space check does. Returns { pruned, freed, room } or { skipped }.
 export async function autoPrune(root, { when = 'start', log = console.log, context = pruneContext, env = process.env } = {}) {
-  if (env.FACTORY_PRUNE === '0' && context === pruneContext) return { skipped: true, room: { ok: true, freeGb: null } };
+  if (!mayPrune(root, env) && context === pruneContext) return { skipped: true, room: { ok: true, freeGb: null } };
   let g;
   try {
     g = await context(root);

@@ -5,11 +5,12 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { after, before, test } from 'node:test';
+import { after, before, beforeEach, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { seedTicket } from '../../pipeline/test/fixtures/tickets.mjs';
 import { videoLinks } from '../lib/github.mjs';
 import { scoreRound } from '../lib/loop.mjs';
+import { subtitlesUrl, videoExtension } from '../lib/video.mjs';
 import { trackedStreamFiles } from '../../pipeline/lib/state.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -52,6 +53,9 @@ test('scoreRound: unruled findings stand unless withdrawn, judge coverage gaps c
 test('videoLinks finds direct video links and GitHub attachments, once each', () => {
   const body = 'Demo: https://example.com/a/run.webm and ![x](https://github.com/user-attachments/assets/1234-abcd) again https://example.com/a/run.webm. Docs: https://example.com/readme.md';
   assert.deepEqual(videoLinks(body, ['.webm', '.mp4']), ['https://example.com/a/run.webm', 'https://github.com/user-attachments/assets/1234-abcd']);
+  const inQuery = 'https://dev.azure.com/o/P/_git/r?path=%2Fpr-1%2Fv.webm&version=GBpr-videos';
+  assert.deepEqual(videoLinks(`[video](${inQuery})`, ['.webm']), [inQuery], 'a host that names the file in the query');
+  assert.deepEqual(videoLinks(`See ${inQuery}. Then`, ['.webm']), [inQuery], 'at the end of a sentence');
 });
 
 const sh = (cmd, args) => {
@@ -110,6 +114,10 @@ before(() => {
   sh('git', ['add', '-A']);
   sh('git', ['commit', '-qm', 'DEMO-1: coupons']);
 });
+
+// A ticket's later checks mark their finding ids, so a check that stands for the first one forgets the others.
+const forgetChecks = () => fs.rmSync(path.join(repo, '.factory/state/pr-check'), { recursive: true, force: true });
+beforeEach(forgetChecks);
 
 after(() => {
   fs.rmSync(repo, { recursive: true, force: true });
@@ -239,6 +247,7 @@ test('a multi-ticket check (--epic, --stories) runs the design lens for every fr
   for (const key of ['DEMO-3', 'DEMO-4']) fs.appendFileSync(path.join(repo, '.factory/metrics/council-rounds.jsonl'), `${JSON.stringify({ ts: '2026-01-01T00:00:00.000Z', stage: 'architectureReview', story: key, round: 1, pass: true, members: [{ name: 'verifier', entry: 'sonnet', lens: 'all' }] })}\n`);
   const named = { ...missing, title: 'The order ignores the coupon', requirement: 'DEMO-4: the order total applies the coupon' };
   const journey = { ...missing, title: 'The coupon is lost between cart and order', requirement: 'the checkout journey' };
+  forgetChecks();
   const m = run(['--stories', 'DEMO-3,DEMO-4', '--lenses', 'design', '--no-fix', '--json'], {
     'pr-check-design': [{ result: { lens: 'design', score: 6, summary: 'two', coverage: [], findings: [named, journey] } }],
     'pr-check-defender': [{ result: { responses: [{ id: 'UI-1-1', position: 'concede', argument: 'true' }, { id: 'UI-1-2', position: 'concede', argument: 'true' }] } }],
@@ -494,13 +503,13 @@ test('Sol C7 reproduction: an unmet line whose finding is dismissed is not cover
     'pr-check-flow': [clean('flow')],
     'pr-check-style': [clean('style')],
     'pr-check-judge': [solJudge],
-    'pr-check-fixer': [{ result: { fixed: [], notFixed: ['acceptance-criterion-2', 'ACC-1-2'], summary: 'cannot without a decision' } }],
+    'pr-check-fixer': [{ result: { fixed: [], notFixed: ['acceptance-criterion-C1-1-2', 'ACC-1-2'], summary: 'cannot without a decision' } }],
   });
   const out = JSON.parse(r.stdout);
   assert.notEqual(r.status, 0, 'the check must not exit 0');
   assert.deepEqual([out.verdict, out.rounds], ['ESCALATED', 1]);
   assert.ok(out.score <= 8, `score ${out.score}`);
-  const ac2 = out.openFindings.find((f) => f.id === 'acceptance-criterion-2');
+  const ac2 = out.openFindings.find((f) => f.id === 'acceptance-criterion-C1-1-2');
   assert.ok(ac2, JSON.stringify(out.openFindings));
   assert.equal(ac2.severity, 'major');
   assert.match(ac2.title, /^Criterion not met: AC 2: an expired coupon is rejected with 400/);
@@ -538,6 +547,7 @@ test('no outcome path ends PASS or ACCEPTED with an open acceptance or Expected 
         if (m.args[0] === '--no-fix' && fixer !== 'cannot') continue;
         // The fixer either cannot meet the line (the check escalates), or meets it: the next round's critic rates
         // every line met and the judge awards 10 (only then may the check pass).
+        forgetChecks();
         const r = prCheck([...m.args, '--debate-turns', '0', '--max-rounds', '3', '--json'], {
           'pr-check-acceptance': fixer === 'cannot' ? [s.critic] : [s.critic, clean('acceptance')],
           'pr-check-flow': [clean('flow')],
@@ -1188,4 +1198,29 @@ test('a finding that is never fixed: the check stops at prCheck.maxCouncilRounds
   assert.deepEqual([byHand.verdict === 'PASS', byHand.rounds, calls()['pr-check-judge']], [false, 2, 2]);
   const setting = JSON.parse(prCheck(['--json'], script(limit)).stdout);
   assert.deepEqual([setting.verdict === 'PASS', setting.rounds, calls()['pr-check-judge']], [false, limit, limit]);
+});
+
+test('a ticket line and a judge\'s gap open in every round are the same findings: stuck after three rounds, never listed as resolved', () => {
+  const gap = (id) => ({ result: { score: 6, lensScores: { acceptance: 6 }, summary: 'open', rulings: [{ id, ruling: 'upheld', severity: 'major', title: 'The retry path is not covered', reason: 'nothing exercises it', fix: 'cover it' }] } });
+  const out = JSON.parse(prCheck(['--json', '--max-rounds', '5'], {
+    'pr-check-acceptance': [{ result: { lens: 'acceptance', score: 6, summary: 'AC 2', coverage: rowsAc2Unmet, findings: [] } }],
+    'pr-check-flow': [clean('flow')],
+    'pr-check-style': [clean('style')],
+    'pr-check-judge': [gap('flow-coverage-1'), gap('flow-coverage-C1-1-1')],
+    'pr-check-fixer': [{ writeImpl: 'src/Basket/Coupons.cs', result: { fixed: [], notFixed: [], summary: 'tried' } }],
+  }).stdout);
+  assert.deepEqual([out.verdict, out.rounds, out.resolvedFindings], ['ESCALATED', 3, []]);
+  assert.deepEqual(out.openFindings.map((f) => f.id).sort(), ['acceptance-criterion-C1-1-2', 'flow-coverage-C1-1-1']);
+  assert.match(fs.readFileSync(`${scriptFile}.prompts.log`, 'utf8'), /still open keeps its id: flow-coverage-C1-1-1 \(The retry path is not covered\)/);
+});
+
+test('videoExtension: the video\'s own, not one in a repository\'s name', () => {
+  assert.equal(videoExtension('https://h/o/P/_apis/git/repositories/Shop.Web/items?path=%2Fv.WEBM&versionDescriptor.version=b', ['.webm', '.mp4']), '.webm');
+  assert.equal(videoExtension('https://github.com/user-attachments/assets/1234', ['.webm', '.mp4']), '.mp4');
+});
+
+test('subtitlesUrl: the .vtt beside a video, whether the link names the file in its path or its query', () => {
+  assert.equal(subtitlesUrl('https://h/a/v.webm?raw=true'), 'https://h/a/v.vtt?raw=true');
+  assert.equal(subtitlesUrl('https://h/_git/r?path=%2Fv.webm&version=GBb'), 'https://h/_git/r?path=%2Fv.vtt&version=GBb');
+  assert.equal(subtitlesUrl('https://github.com/user-attachments/assets/1234'), null);
 });

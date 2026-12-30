@@ -254,6 +254,12 @@ export const ATTACHMENT_PATTERNS = ['https://github\\.com/user-attachments/asset
 // A host's web link to a file in a repository, as the URL that serves the file itself (GitHub's blob and raw pages
 // redirect; raw.githubusercontent.com serves the file and accepts the token). Other links are returned as they are.
 export function rawFileUrl(url) {
+  const azure = /^(https:\/\/[^?#]+)\/([^/?#]+)\/([^/?#]+)\/_git\/([^/?#]+)\?([^#]+)/.exec(url);
+  const query = new URLSearchParams(azure?.[5]);
+  if (query.get('path') && query.get('version')?.startsWith('GB')) {
+    const repo = azure.slice(2, 5).map(decodeURIComponent).join('/');
+    return fileUrl({ type: 'azure-devops', url: azure[1], repo }, query.get('path').replace(/^\//, ''), query.get('version').slice(2), { raw: true });
+  }
   const match = /^https:\/\/github\.com\/([^/]+)\/([^/]+)\/(?:blob|raw)\/([^?#]+)/.exec(url);
   return match ? `https://raw.githubusercontent.com/${match[1]}/${match[2]}/${match[3]}` : url;
 }

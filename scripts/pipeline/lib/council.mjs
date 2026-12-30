@@ -1588,7 +1588,7 @@ export function recordCouncilRound(config, { stage, story, step = null, check = 
     stage,
     story,
     ...(step ? { step } : {}),
-    // A PR check's run id: its rounds, findings and usage join on it (ids and round numbers start again in each check).
+    // A PR check's run id: its rounds, findings and usage join on it (round numbers start again in each check).
     ...(check ? { check } : {}),
     ...(stories?.length > 1 ? { stories } : {}),
     round,

@@ -27,6 +27,7 @@ import { apiEvidenceSettings, apiTestOfCase, backendBugs, cardValuesIn, cleanExc
 import { baseCheckout, bugPairSettings, namesCase, testOfCase, uiBugs, verifyBefore } from './bugpair.mjs';
 import { automaticScript, caseIdOf, headlineCases, planCases, recordedEvents, scriptSettings, scriptVideos, ticketFor } from './script.mjs';
 import { resolveTools } from './tools.mjs';
+import { stackChildEnv } from '../../teststack/lib/env.mjs';
 import { INSTALL_ROOT, defaultSettings, setting } from '../../pipeline/lib/settings.mjs';
 import { keysInText, scenarioName } from '../../pipeline/lib/tickets.mjs';
 import { harnessLoadsScenario, loadScenarioFolder } from '../../feature-verification/lib/slots.mjs';
@@ -55,6 +56,13 @@ export function ticketTitles(root, stateDir = '.factory/state') {
     if (m && m[1].trim() === key) out[key] = m[2].trim();
   }
   return out;
+}
+
+// `factory teststack <args>` on a slot, synchronously (exit code), with the environment every harness site gives the stack.
+export function runStack(config, root, slot, args) {
+  const cli = path.join(INSTALL_ROOT, 'scripts/teststack/teststack.mjs');
+  // The stack's own report goes to stderr: stdout carries only the calling command's result.
+  return spawnSync(process.execPath, [cli, '--root', root, '--slot', String(slot), ...args], { cwd: root, stdio: ['ignore', 2, 2], env: { ...stackChildEnv(config), TESTSTACK_SLOT: String(slot) } }).status ?? 1;
 }
 
 // The recording runs the repository's e2e specs: the isolated environment (config.isolation) plus the demo's variables.

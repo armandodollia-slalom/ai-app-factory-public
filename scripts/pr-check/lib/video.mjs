@@ -165,6 +165,10 @@ export function framesPerVideo(options, count) {
   return Math.max(options.minFramesPerVideo, Math.min(options.maxFrames, Math.floor(total / Math.max(1, count))));
 }
 
+// A video's link names the file at the end of its path, or of a query parameter. An attachment's names none.
+export const videoExtension = (url, extensions) => extensions.find((ext) => new RegExp(`\\${ext}(?=[?#&]|$)`, 'i').test(url)) ?? '.mp4';
+export const subtitlesUrl = (url) => (/\.(webm|mp4)(?=[?#&]|$)/i.test(url) ? url.replace(/\.(webm|mp4)(?=[?#&]|$)/i, '.vtt') : null);
+
 export async function extractVideoFrames(config, runDir, { sources, missing }, relativeTo = config.root) {
   const options = { ...config.prCheck.video, maxFrames: framesPerVideo(config.prCheck.video, sources.length) };
   const useFfmpeg = hasCmd('ffmpeg') && hasCmd('ffprobe');
@@ -176,14 +180,13 @@ export async function extractVideoFrames(config, runDir, { sources, missing }, r
     try {
       let file = source.file;
       if (source.url) {
-        const ext = path.extname(new URL(source.url).pathname).toLowerCase();
-        file = path.join(dir, `video${options.extensions.includes(ext) ? ext : '.mp4'}`);
+        file = path.join(dir, `video${videoExtension(source.url, options.extensions)}`);
         await download(source.url, file, config);
       }
       if (source.url) {
         // A rendered demo video's subtitles sit next to it: one frame per step instead of one per interval.
-        const vtt = source.url.replace(/\.(webm|mp4)(\?|$)/i, '.vtt$2');
-        if (vtt !== source.url) await download(vtt, file.replace(/\.(webm|mp4)$/i, '.vtt'), config).catch(() => {});
+        const vtt = subtitlesUrl(source.url);
+        if (vtt) await download(vtt, file.replace(/\.(webm|mp4)$/i, '.vtt'), config).catch(() => {});
       }
       const times = stepTimes(file, { maxFrames: options.maxFrames, framesPerStep: options.framesPerStep });
       const opts = times ? { ...options, times } : options;

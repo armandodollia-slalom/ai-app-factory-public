@@ -3,7 +3,7 @@
 import { gateStagedRecords } from '../../pipeline/lib/record-gate.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
-import { addWorktree, git, revExists } from '../../pipeline/lib/git.mjs';
+import { addWorktree, git, revExists, worktreeChanges } from '../../pipeline/lib/git.mjs';
 import { copyOverlay } from '../../pipeline/lib/overlay.mjs';
 import { gateStaged } from '../../pipeline/lib/analysis/commit-gate.mjs';
 import { repoSettings } from '../../pipeline/lib/config.mjs';
@@ -56,6 +56,9 @@ export function filesChanged(cwd, base, to = 'HEAD') {
   const r = git(cwd, ['diff', '--name-only', base, to]);
   return r.status === 0 ? r.stdout.split('\n').filter(Boolean) : [];
 }
+
+// What the work in a worktree changed since `base`, committed or not, without what harness commits leave out.
+export const changedInWorktree = (cwd, base) => worktreeChanges(cwd, base, ['.', ...HARNESS_EXCLUDES]);
 
 export function diffSince(cwd, base, maxChars = 150_000) {
   const stat = git(cwd, ['diff', '--stat', base, 'HEAD']).stdout;

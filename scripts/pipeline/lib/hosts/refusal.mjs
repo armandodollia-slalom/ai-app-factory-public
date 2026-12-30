@@ -57,7 +57,9 @@ export function refusedError(error) {
 // ---- The body, as blocks ----------------------------------------------------------------------------------------------
 // A body is: a head (text before the first block), then blocks. A block is a marked section (`<!-- name:start -->` ..
 // `<!-- name:end -->`), a heading section (a `## ` line up to the next `## ` line or marked section), or a `<sub>` note
-// line. Hidden one-line markers (a tracker's metadata block) belong to no block and are always kept.
+// line. Hidden one-line markers (a tracker's metadata block) belong to no block and are always kept. The decision a PR
+// waits for (pr-check/lib/decision-body.mjs) opens the body and is part of the head.
+const DECISION = 'pipeline-decision';
 const START = /^<!-- ([\w-]+):start -->\s*$/;
 const slug = (s) => String(s).toLowerCase().replace(/\(.*?\)/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 
@@ -79,6 +81,11 @@ export function bodyBlocks(body) {
     const m = START.exec(line);
     if (m) {
       const end = lines.indexOf(`<!-- ${m[1]}:end -->`, i + 1);
+      if (end > i && m[1] === DECISION && !blocks.length) {
+        head.push(...lines.slice(i, end + 1));
+        i = end;
+        continue;
+      }
       if (end > i) {
         const text = lines.slice(i, end + 1).join('\n');
         const h = /^##+ (.+)$/m.exec(text);
@@ -135,33 +142,45 @@ function headParts(head, keepLine) {
 }
 
 // The steps, each cumulative: [{ step, dropped: [ids], body, title }]. Step 0 is the full body. Then each block in the
-// fixed order (`first`, then any other block from the end of the body back, then `last`), then the head's run details,
-// then the shortest title (`minimalTitle`). Deterministic: the same body always gives the same steps.
+// fixed order (`first`, then any other block from the end of the body back, then `last`), then the head's run details
+// (unless `last` places them: `run-details`), then the shortest title (`minimalTitle`). Deterministic: the same body
+// always gives the same steps.
 export function reductionSteps(title, body, { first = PR_DROP_FIRST, last = PR_DROP_LAST, keepLine = PR_KEEP_LINE, minimalTitle = null } = {}) {
   const { head, blocks, kept } = bodyBlocks(body);
-  const byId = (id) => blocks.filter((b) => b.id === id);
+  const hp = headParts(head, keepLine);
+  const details = hp.details.trim() ? [{ id: 'run-details', name: 'Run details', text: hp.details.replace(/^\n+|\n+$/g, '') }] : [];
+  const byId = (id) => [...blocks, ...details].filter((b) => b.id === id);
   const order = [];
   for (const id of first) order.push(...byId(id));
   const lastBlocks = last.flatMap(byId);
   for (const b of [...blocks].reverse()) if (!order.includes(b) && !lastBlocks.includes(b)) order.push(b);
-  order.push(...lastBlocks);
-  const hp = headParts(head, keepLine);
-  const compose = (h, remaining) => [h.replace(/\n+$/, ''), ...remaining.map((b) => b.text), kept].filter((x) => x && x.trim()).join('\n\n');
+  order.push(...lastBlocks, ...details.filter((d) => !lastBlocks.includes(d)));
+  const compose = (dropped) => [(details.some((d) => dropped.includes(d)) ? hp.kept : head).replace(/\n+$/, ''), ...blocks.filter((b) => !dropped.includes(b)).map((b) => b.text), kept].filter((x) => x && x.trim()).join('\n\n');
   const steps = [{ step: 0, dropped: [], omitted: [], title, body: String(body ?? '') }];
   const dropped = [];
   for (const b of order) {
     dropped.push(b);
-    steps.push({ step: steps.length, dropped: dropped.map((x) => x.id), omitted: [...dropped], title, body: compose(head, blocks.filter((x) => !dropped.includes(x))) });
-  }
-  if (hp.details.trim()) {
-    const details = { id: 'run-details', name: 'Run details', text: hp.details.replace(/^\n+|\n+$/g, '') };
-    steps.push({ step: steps.length, dropped: [...dropped.map((x) => x.id), 'run-details'], omitted: [...dropped, details], title, body: compose(hp.kept, []) });
+    steps.push({ step: steps.length, dropped: dropped.map((x) => x.id), omitted: [...dropped], title, body: compose(dropped) });
   }
   if (minimalTitle && minimalTitle !== title) {
     const prev = steps.at(-1);
     steps.push({ ...prev, step: steps.length, dropped: [...prev.dropped, 'title'], title: minimalTitle });
   }
   return steps;
+}
+
+// A body for a host that limits its length: the same steps, in the order a reviewer misses the sections least, so the
+// summary, the evidence lines and the demo video stay longest. Text that is still too long is cut.
+const FIT_DROP_FIRST = ['council-review', 'static-analysis', 'notes', 'pr-api-summary'];
+const FIT_DROP_LAST = ['run-details', 'pr-check-side-effects', 'follow-ups', 'pr-demo-video'];
+const FITTED_NOTE = '> **Shortened** to the length this code host allows. The full text is in a comment on this pull request.';
+export const isFitted = (body) => String(body ?? '').includes(FITTED_NOTE);
+
+export function fitBody(body, limit) {
+  if (body.length <= limit) return body;
+  const room = limit - FITTED_NOTE.length - 2;
+  const bodies = reductionSteps('', body, { first: FIT_DROP_FIRST, last: FIT_DROP_LAST }).map((s) => s.body);
+  return `${bodies.find((b) => b.length <= room) ?? bodies.at(-1).slice(0, room)}\n\n${FITTED_NOTE}`;
 }
 
 // The note an accepted, reduced body carries: what was left out, why, and where the full text is.

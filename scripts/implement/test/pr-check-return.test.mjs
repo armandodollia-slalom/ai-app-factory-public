@@ -216,6 +216,24 @@ test('a test gap upheld by the PR check returns to test automation as a required
   assert.match(fs.readFileSync(`${path.join(ctx.root, 'agent.json')}.prompts.log`, 'utf8'), /=== test-automation-verifier #2[\s\S]*Required cases \(a later stage upheld these gaps\)[\s\S]*ACC-1-1/, 'the automation verifier saw the finding');
 });
 
+// The tests a return asked for are still uncommitted when the next PR check rules.
+test('a test gap upheld again after new tests were written spends the next return: it is not "nothing addressed"', { timeout: 1_800_000 }, () => {
+  const ctx = setup('test-gap-again');
+  const cases = [{ title: 'Valid coupon applies', type: 'happy' }, { title: 'Expired coupon rejected', type: 'sad' }];
+  const gap = { result: { lens: 'acceptance', score: 6, summary: 'untested branch', coverage: rows, findings: [{ id: 'ACC-1-1', severity: 'major', title: 'The expired-coupon 400 branch is not tested', detail: 'no test asserts the 400', evidence: 'src/Basket/Coupons.cs:1', requirement: rows[1].ref, fix: 'assert it' }] } };
+  const toTests = { result: { score: 6, lensScores: { acceptance: 6 }, summary: 'test gap', rulings: [{ id: 'ACC-1-1', ruling: 'upheld', severity: 'major', reason: 'untested', fix: 'assert the 400', resolves: 'tests' }] } };
+  const r = run(ctx, {
+    ...base,
+    implementer: [{ writeImpl: 'src/Basket/Coupons.cs', result: { status: 'done', reason: 'coupon applied' } }],
+    'test-planner': [{ writePlan: cases }, { writePlan: [...cases, { title: 'Covers ACC-1-1', type: 'sad' }] }],
+    'test-automation': [{ writeTests: [1, 2], result: { status: 'done' } }, { writeTests: [1, 2, 3], result: { status: 'done' } }, { writeTests: [1, 2, 3, 3], result: { status: 'done' } }],
+    'pr-check-acceptance': [gap, gap, clean('acceptance')],
+    'pr-check-judge': [toTests, toTests, pass],
+  });
+  assert.match(r.stdout, /DEMO-1 +done/, `${r.stdout}\n${r.stderr}\n${r.log.slice(-3000)}`);
+  assert.deepEqual(r.record.prCheckReturns.map((x) => x.findings.map((f) => f.id)), [['ACC-1-1'], ['ACC-1-1']]);
+});
+
 test('test automation cannot be approved while the required case is unmet: no PR on a verifier\'s 10/10', { timeout: 1_800_000 }, () => {
   const ctx = setup('test-gap-unmet');
   const gap = { result: { lens: 'acceptance', score: 6, summary: 'untested branch', coverage: rows, findings: [{ severity: 'major', title: 'The expired-coupon 400 branch is not tested', detail: 'no test exercises it', evidence: 'src/Basket/Coupons.cs:1', requirement: 'Rule: an expired coupon is rejected with 400', fix: 'add a test' }] } };

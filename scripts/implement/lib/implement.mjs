@@ -42,7 +42,7 @@ import { freeReroute, returnSettings, returnTask, routeFindings, unaddressed } f
 import { dedupeFollowUps, followUpLine } from './follow-ups.mjs';
 
 export { dedupeFollowUps };
-import { commitAll, commitEnv, commitRecords, filesChanged, formattingOnlyHunks, headSha, listSubtaskWorktrees, removeWorktree, stackedRef } from './gitops.mjs';
+import { changedInWorktree, commitAll, commitEnv, commitRecords, filesChanged, formattingOnlyHunks, headSha, listSubtaskWorktrees, removeWorktree, stackedRef } from './gitops.mjs';
 import { LSP_RECORD, formatDiagnostics, lspAdapter } from './lsp.mjs';
 import { LimitError, RESUME_NOTE, checkBudget, createContext, orchestrate, verifyLaterChange } from './orchestrate.mjs';
 import { applyResources, resourcesFromEnv, waitForMemory } from './resources.mjs';
@@ -1282,7 +1282,7 @@ async function implementStoryInner(config, opts, holder) {
         // cannot be resolved (a test gap to the implementer): re-routed once, without spending a return. Sent to the
         // right place and nothing of what resolves it changed: the story escalates with that reason now.
         const lastReturn = prCheckReturns.at(-1);
-        const stale = lastReturn?.head ? unaddressed(toReturn, prCheckReturns, { changed: filesChanged(worktree, lastReturn.head), settings: back, root: worktree }) : [];
+        const stale = lastReturn?.head ? unaddressed(toReturn, prCheckReturns, { changed: changedInWorktree(worktree, lastReturn.head), settings: back, root: worktree }) : [];
         const nothing = stale.filter((x) => x.kind === 'nothing-changed');
         if (nothing.length) {
           appendJsonl(metricsFile(wt, 'pr-check-returns.jsonl'), [{ ts: nowIso(), story: key, kind: 'nothing-addressed', findings: nothing.map((x) => ({ id: x.id, route: x.route, why: x.why })), ...runTags() }]);

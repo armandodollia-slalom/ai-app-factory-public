@@ -7,7 +7,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { after, before, test } from 'node:test';
+import { after, before, beforeEach, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { seedTicket } from '../../pipeline/test/fixtures/tickets.mjs';
 import { poolSettings } from '../../pipeline/test/fixtures/pool.mjs';
@@ -73,6 +73,9 @@ before(() => {
   sh('git', ['add', '-A']);
   sh('git', ['commit', '-qm', 'DEMO-1: coupons']);
 });
+
+// Each test starts with the ticket's first PR check: a later check marks its finding ids.
+beforeEach(() => fs.rmSync(path.join(repo, '.factory/state/pr-check'), { recursive: true, force: true }));
 
 after(() => {
   fs.rmSync(repo, { recursive: true, force: true });
@@ -360,3 +363,66 @@ test('a one-seat PR check: a critic\'s rejoinder runs on the picked entry and is
     fs.writeFileSync(seatsFile, kept);
   }
 });
+
+// A ticket's checks each count their rounds from 1. A new finding once got the id of one the last check upheld, and the
+// implement stage took it for that finding come back with nothing done.
+for (const council of [true, false]) {
+  test(`a ticket's checks never give two findings one id, and a finding raised again keeps its own (${council ? 'council' : 'one seat'})`, () => {
+    const seatsFile = path.join(repo, '.factory/state/council/seats/prCheck--DEMO-1.json');
+    const kept = fs.readFileSync(seatsFile, 'utf8');
+    if (!council) fs.writeFileSync(seatsFile, JSON.stringify({ members: [{ name: 'verifier', entry: 'opus', lens: 'all', blocking: true }] }));
+    const env = { ...process.env, FACTORY_METRICS_SHARD: '0', FACTORY_METRICS_SPOOL: '0', PIPELINE_AGENT_CMD: `"${process.execPath}" "${fakeAgent}"`, PIPELINE_FAKE_SCRIPT: scriptFile, PIPELINE_BASE_REF: 'main', TESTSTACK_STATE_HOME: leaseHome };
+    delete env.PIPELINE_CHILD;
+    delete env.PIPELINE_DISABLE;
+    const start = ({ findings = [], rulings = [], coverage = rowsMet }, agent = fakeAgent) => {
+      fs.writeFileSync(scriptFile, JSON.stringify({
+        'pr-check-acceptance': [{ result: { score: 6, summary: 's', coverage, findings } }],
+        ...Object.fromEntries(['pr-check-flow', 'pr-check-style', 'pr-check-clean-code', 'pr-check-flow@opus', 'pr-check-flow@sol', 'pr-check-style@slow'].map((a) => [a, [clean()]])),
+        'pr-check-defender': [{ result: { responses: [] } }],
+        'pr-check-judge': [{ result: { score: 6, lensScores: {}, summary: 's', rulings } }],
+      }));
+      for (const suffix of ['.calls.json', '.prompts.log']) fs.rmSync(scriptFile + suffix, { force: true });
+      return spawnSync(process.execPath, ['scripts/pr-check/pr-check.mjs', 'run', '--story', 'DEMO-1', '--no-fix', '--json'], { cwd: repo, encoding: 'utf8', env: { ...env, PIPELINE_AGENT_CMD: `"${process.execPath}" "${agent}"` }, timeout: 1_800_000 });
+    };
+    const check = (round) => {
+      const r = start(round);
+      assert.ok(r.stdout.includes('{'), r.stderr.slice(-1500));
+      return JSON.parse(r.stdout.slice(r.stdout.indexOf('{'))).openFindings;
+    };
+    const finding = (title, id = '') => ({ ...expired, id, title, detail: '', evidence: `src/Basket/Coupons.cs:1 ${title}`, requirement: '' });
+    const gap = (id, title) => ({ id, ruling: 'upheld', severity: 'major', title, reason: 'not covered', fix: 'cover it' });
+    // The harness names an unmet line by its row, and a critic lists the rows in any order.
+    const unmet = (n) => rowsMet.map((row, i) => (i === n ? { ...row, status: 'unmet' } : row));
+    try {
+      const first = check({ findings: [finding('The code is logged')], rulings: [gap('acceptance-coverage-1', 'The retry path is not covered')], coverage: unmet(0) });
+      assert.equal(first.length, 3, JSON.stringify(first));
+      // The CI wait's own finding was open too: CI answers for that one, not the next check's critics.
+      const earlierFile = path.join(repo, '.factory/state/pr-check/DEMO-1-earlier.json');
+      const earlier = JSON.parse(fs.readFileSync(earlierFile, 'utf8'));
+      fs.writeFileSync(earlierFile, JSON.stringify({ ...earlier, open: [...earlier.open, { ...finding('The build job failed'), id: 'CI-1', lens: 'flow' }] }));
+      // Killed while its critics run: it gave no result, but it was a check.
+      const killer = path.join(path.dirname(scriptFile), 'kill-check.mjs');
+      fs.writeFileSync(killer, `import { execFileSync } from 'node:child_process';
+const ps = (field, pid) => execFileSync('ps', ['-o', \`\${field}=\`, '-p', String(pid)], { encoding: 'utf8' }).trim();
+let pid = process.ppid;
+while (pid > 1 && !ps('command', pid).includes('pr-check.mjs run')) pid = Number(ps('ppid', pid));
+if (pid > 1) process.kill(pid, 'SIGKILL');
+`);
+      assert.equal(start({}, killer).signal, 'SIGKILL');
+      const second = check({ findings: [finding('The code is logged', first.find((f) => /logged/.test(f.title)).id), finding('A second coupon replaces the first')], rulings: [gap('acceptance-coverage-1', 'The empty basket is not covered')], coverage: unmet(1).reverse() });
+      assert.equal(second.length, 4, JSON.stringify(second));
+      const byId = new Map(first.map((f) => [f.id, f.title]));
+      for (const f of second) assert.equal(byId.get(f.id) ?? f.title, f.title, `${f.id} names two findings`);
+      assert.equal(new Set(second.map((f) => f.id)).size, 4, 'one id each');
+      assert.equal(second.filter((f) => byId.has(f.id)).length, 1, 'the finding raised again kept its id');
+      assert.equal(second.filter((f) => /-C3-/.test(f.id)).length, 3, 'the killed check counted');
+      const prompts = fs.readFileSync(`${scriptFile}.prompts.log`, 'utf8');
+      assert.match(prompts, /re-raise it with the same id[\s\S]*The code is logged/);
+      assert.doesNotMatch(prompts, /The build job failed/);
+      const [record] = fs.readFileSync(path.join(repo, '.factory/metrics/pr-checks.jsonl'), 'utf8').trim().split('\n').slice(-1).map((l) => JSON.parse(l));
+      assert.ok(record.upheld.every((f) => f.repeat === false), 'no fixer had these, so none of them survived one');
+    } finally {
+      fs.writeFileSync(seatsFile, kept);
+    }
+  });
+}
