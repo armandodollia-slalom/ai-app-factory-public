@@ -329,9 +329,8 @@ Every member is an agent run:
 
 - A non-blocking member that is not waited for still runs to the end and still costs its run.
 - In the pair loop, each member goes through the story's agent call: it takes a slot of `implement.maxConcurrentAgents`
-  (the machine-wide semaphore) and counts against `implement.maxAgentRunsPerStory`. A council of three in a pair costs
-  three runs per round; raise `maxAgentRunsPerStory` with the council size (for example by the number of members times
-  the pair rounds times the subtasks) or the story ends `limit-agent-runs`.
+  (the machine-wide semaphore). Against `implement.maxAgentRunsPerStory` a sitting counts as one run, however many
+  members it seats, and one that has started is never cut short by that limit; the run's metrics count every member.
 - The review, feature verification and PR check stages already run their agents outside the per-story budget; members
   there start in parallel like the PR check's critics do today.
 - Language servers: members read through the `lsp` MCP server's read-only tools, on the checkout's own daemon, as any

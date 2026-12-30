@@ -12,7 +12,7 @@
   "implement.maxConcurrentPairs": { "does": "The most verifier pairs of one ticket running at once.", "type": "integer", "min": 1, "env": "IMPLEMENT_MAX_PAIRS" },
   "implement.maxConcurrentAgents": { "does": "The most agents running at once on the machine.", "type": "integer", "min": 1, "env": "IMPLEMENT_MAX_AGENTS", "readBy": "scripts/implement/lib/orchestrate.mjs" },
   "implement.maxTakeovers": { "does": "How many times the orchestrator may take over a subtask its pair could not finish.", "type": "integer", "min": 0, "readBy": "scripts/implement/lib/orchestrate.mjs" },
-  "implement.maxAgentRunsPerStory": { "does": "The most agent runs one ticket may use.", "type": "integer", "min": 1, "readBy": "scripts/implement/lib/orchestrate.mjs" },
+  "implement.maxAgentRunsPerStory": { "does": "The most agent runs one ticket may use; a council sitting counts as one run, however many seats it has.", "type": "integer", "min": 1, "readBy": "scripts/implement/lib/orchestrate.mjs" },
   "implement.storyWallClockSec": { "does": "The longest one ticket's implementation may take.", "type": "integer", "min": 1, "unit": "seconds", "readBy": "scripts/implement/lib/orchestrate.mjs" },
   "implement.prepareCmd": { "does": "A shell command run in each new ticket and subtask worktree (a failure is logged, not fatal).", "type": "string", "nullable": true, "readBy": "scripts/implement/lib/implement.mjs" },
   "implement.checks": { "does": "Shell commands (`{ name, cmd }`) run in the worktree after every pair round; a failure fails the round.", "type": "list", "items": "object" },

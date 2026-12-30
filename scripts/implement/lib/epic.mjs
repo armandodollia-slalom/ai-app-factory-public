@@ -215,7 +215,7 @@ export async function runFoundation(env, note) {
   const specFile = path.join(worktree, wtConfig.stateDir, 'implement', `${epic.key}.foundation.md`);
   fs.mkdirSync(path.dirname(specFile), { recursive: true });
   writeText(specFile, `# ${epic.key}: epic foundation\n\n${note.foundation.goal}\n\n${noteMarkdown(note, { epic })}`);
-  const ctx = createContext({ config: wtConfig, key: epic.key, storyFile: specFile, branch, worktree, base: headSha(worktree), deps: { runAgent: deps.runAgent, lsp: deps.lsp, ...(deps.stack ? { stack: deps.stack } : {}), ...(deps.acquire ? { acquire: deps.acquire } : {}) }, log: env.rawLog });
+  const ctx = createContext({ config: wtConfig, key: epic.key, storyFile: specFile, branch, worktree, base: env.epicBase, deps: { runAgent: deps.runAgent, lsp: deps.lsp, ...(deps.stack ? { stack: deps.stack } : {}), ...(deps.acquire ? { acquire: deps.acquire } : {}) }, log: env.rawLog });
   ctx.decisionId = env.decisionId;
   const st = { id: 'foundation', goal: note.foundation.goal, acceptance: note.foundation.acceptance.length ? note.foundation.acceptance : [note.foundation.goal], owns: note.foundation.owns, dependsOn: [], verify: 'code' };
   const r = await runSelf(ctx, { mode: 'self', subtasks: [st] });

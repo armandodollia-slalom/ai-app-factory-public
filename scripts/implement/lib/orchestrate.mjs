@@ -19,7 +19,7 @@ import { logDecision } from '../../pipeline/lib/decisions.mjs';
 import { runTags } from '../../pipeline/lib/run-tags.mjs';
 import { addUsage } from '../../pipeline/lib/usage.mjs';
 import { PLAN_STAGE, SUBTASK_RUNS_FILE, VERIFY_STAGE, crossFindings, decisionRecord, planDecisionLog, roundRecord, subtaskRunRecord, verdictDecisionLog } from './decisions.mjs';
-import { HARNESS_EXCLUDES, commitAll, commitEnv, createSubtaskWorktree, diffSince, discardChanges, filesChanged, headSha, mergeInProgress, removeWorktree, unmergedFiles } from './gitops.mjs';
+import { HARNESS_EXCLUDES, commitAll, commitEnv, createSubtaskWorktree, diffSince, discardChanges, filesChanged, headSha, mergeInProgress, removeWorktree, unmergedFiles, workStart } from './gitops.mjs';
 import { disputeCounts, formatDisputes, openDisputes, parseImplementerReport, ruleDisputes, withIds } from './disputes.mjs';
 import { diagnosticFindings, formatDiagnostics, lspAdapter, signatureChanges } from './lsp.mjs';
 import { matchesAny } from './plan.mjs';
@@ -51,7 +51,7 @@ class AbortedError extends Error {}
 // What a resumed story's orchestrator is told (implement.mjs gives a later implementer run the same note).
 export const RESUME_NOTE = 'A previous run of this story was interrupted. Its work so far is on this branch (committed, or still uncommitted in the worktree). Review it and continue the implementation rather than starting over.';
 
-export function createContext({ config, key, storyFile, branch, worktree, base, epicNote = null, resume = false, deps = {}, onProgress = () => {}, log = defaultLog }) {
+export function createContext({ config, key, storyFile, branch, worktree, base, bases = [base], from = null, epicNote = null, resume = false, deps = {}, onProgress = () => {}, log = defaultLog }) {
   const s = config.implement;
   const started = Date.now();
   const ctx = {
@@ -73,14 +73,21 @@ export function createContext({ config, key, storyFile, branch, worktree, base, 
     deadline: started + ceiling(config, s.storyWallClockSec) * 1000,
     abort: new AbortController(),
     log: (m) => log(`${key}: ${m}`),
-    storyBaseSha: headSha(worktree),
+    // Where the story's own changes start: a run after a stopped one (resumed, or started again) has that one's commits on
+    // its branch, and its verifiers judge them too (measured from HEAD they were "no changes"). `from`: the head of a
+    // delivered story that runs again, which must change something since.
+    storyBaseSha: workStart(worktree, from, bases) ?? headSha(worktree),
     decisionId: null,
     plan: null,
+    // The runs spent of maxAgentRunsPerStory (spendRun), and the council sittings among them: a sitting is one run, however
+    // many seats it has (metrics.agentRuns counts every seat).
+    runsSpent: 0,
+    sittings: new Set(),
     subtasks: new Map(), // id -> { status, branch, worktree, rounds }
     integrationNotes: [],
     // Test gaps pair verifiers raised: required cases for feature verification (implement.mjs records them).
     requiredCases: [],
-    metrics: { agentRuns: 0, byRole: {}, pairRounds: 0, takeovers: 0, escalations: 0, limitHit: null, mode: null, lspCalls: 0, signatureChangesWithoutReferences: false, leaseWaitSec: 0, usage: null, followUps: [], analysisBounces: 0, analysisFixed: 0 },
+    metrics: { agentRuns: 0, byRole: {}, pairRounds: 0, takeovers: 0, escalations: 0, limitHit: null, lspCalls: 0, signatureChangesWithoutReferences: false, leaseWaitSec: 0, usage: null, followUps: [], analysisBounces: 0, analysisFixed: 0 },
   };
   ctx.deps = {
     runAgent: deps.runAgent ?? runAgentAsync,
@@ -96,7 +103,7 @@ export function createContext({ config, key, storyFile, branch, worktree, base, 
   ctx.progress = () =>
     onProgress({
       orchestration: {
-        mode: ctx.metrics.mode,
+        mode: ctx.plan?.mode ?? null,
         decisionId: ctx.decisionId,
         agentRuns: ctx.metrics.agentRuns,
         lspCalls: ctx.metrics.lspCalls,
@@ -114,13 +121,23 @@ const record = (ctx, file, rec) => appendJsonl(metricsFile(ctx.config, file), { 
 const mockupsOf = (ctx) => (ctx.mockups ??= storyMockups(ctx.config, ctx.storyFile));
 const mockupText = (ctx) => (hasMockups(mockupsOf(ctx)) ? formatMockups(mockupsOf(ctx)) : null);
 
-// Wall clock and agent-run budget for a story; throws LimitError when either is spent.
-export function checkBudget(ctx) {
+// The seconds a story has left; throws LimitError when none are.
+export function timeLeft(ctx) {
   if (ctx.abort.signal.aborted) throw new AbortedError('aborted');
-  if (ctx.metrics.agentRuns >= ctx.s.maxAgentRunsPerStory) throw limit(ctx, 'limit-agent-runs', `the story used all ${ctx.s.maxAgentRunsPerStory} agent runs (maxAgentRunsPerStory)`);
   const left = ctx.deadline - Date.now();
   if (left <= 0) throw limit(ctx, 'limit-wall-clock', `the story ran past its ${ceiling(ctx.config, ctx.s.storyWallClockSec)}s ceiling (storyWallClockSec × agent.supervisor.ceilingFactor)`);
   return Math.floor(left / 1000);
+}
+
+// Takes one run of the story's budget, at the moment it is asked for; throws LimitError when none is left. A council
+// sitting takes one when its first seat is asked for and none for the others: four verifiers a round spent a 20-run
+// budget on the way back from the first PR check, and a sitting is never cut short by the run limit.
+export function spendRun(ctx, { sitting = null } = {}) {
+  if (sitting !== null && ctx.sittings.has(sitting)) return;
+  timeLeft(ctx);
+  if (ctx.runsSpent >= ctx.s.maxAgentRunsPerStory) throw limit(ctx, 'limit-agent-runs', `the story used all ${ctx.s.maxAgentRunsPerStory} agent runs (maxAgentRunsPerStory)`);
+  ctx.runsSpent++;
+  if (sitting !== null) ctx.sittings.add(sitting);
 }
 
 function limit(ctx, outcome, message) {
@@ -133,11 +150,13 @@ const USAGE_STAGE = { orchestrator: 'implement', pairImplementer: 'implement-pai
 
 // Runs one agent under the story's budget and the machine-wide agent semaphore.
 export async function callAgent(ctx, { role, name, task, mode, entry = null, effort = null, cwd, timeoutSec, step = null, round = null, env = {}, member = null, seat = null, signal = null, intercom = null, cleanCode }) {
-  checkBudget(ctx);
+  // A sitting's follow-up questions (`<step>:<purpose>`) are part of it; the sole verifier of a council of one names its
+  // `seat` only.
+  spendRun(ctx, { sitting: member || seat ? `${String(step).split(':')[0]}|${round}` : null });
   const release = await ctx.deps.acquire(`${ctx.key}:${name}`);
   if (!release) throw limit(ctx, 'limit-wall-clock', 'no agent slot (maxConcurrentAgents) before the story deadline');
   try {
-    const left = checkBudget(ctx);
+    const left = timeLeft(ctx);
     ctx.metrics.agentRuns++;
     ctx.metrics.byRole[role] = (ctx.metrics.byRole[role] ?? 0) + 1;
     // Every run is on a models.pool entry: a council member's seat, a subtask's (the planner's pick), else the agent's
@@ -237,20 +256,22 @@ function appScenarios(config) {
   }
 }
 
+// The plan an interrupted run had accepted (its subtasks' work is on the branch), for the run that resumes it; null
+// without one.
+export function loadPlan(ctx) {
+  const saved = readJson(planFile(ctx), null);
+  if (!saved?.decisionId || !Array.isArray(saved.subtasks) || !saved.subtasks.length) return null;
+  const { decisionId, ...plan } = saved;
+  Object.assign(ctx, { decisionId, plan });
+  ctx.log(`${ctx.key}: resuming with plan ${decisionId.slice(0, 8)} of the interrupted run (${plan.mode})`);
+  return plan;
+}
+const planFile = (ctx) => path.join(ctx.worktree, ctx.config.stateDir, 'implement', `${ctx.key}.plan.json`);
 
 export async function planStory(ctx) {
-  // A resumed run keeps the plan the interrupted run had accepted (its subtasks' work is on the branch), so its
-  // pairs and verifiers run as planned; without one it plans as usual.
-  if (ctx.resume) {
-    const saved = readJson(path.join(ctx.worktree, ctx.config.stateDir, 'implement', `${ctx.key}.plan.json`), null);
-    if (saved?.decisionId && Array.isArray(saved.subtasks) && saved.subtasks.length) {
-      const { decisionId, ...plan } = saved;
-      ctx.decisionId = decisionId;
-      ctx.plan = plan;
-      ctx.log(`${ctx.key}: resuming with plan ${decisionId.slice(0, 8)} of the interrupted run (${plan.mode})`);
-      return { plan };
-    }
-  }
+  // A resumed run's pairs and verifiers run as the interrupted run planned; without a plan it plans as usual.
+  const kept = ctx.resume ? loadPlan(ctx) : null;
+  if (kept) return { plan: kept };
   // A ticket with mockups is a UI story even without an [FE] title.
   const uiStory = isUiStory(ctx.storyText, uiRules(ctx.config)) || hasMockups(mockupsOf(ctx));
   const limits = { ...limitsOf(ctx.s, ctx.config), hasMockups: hasMockups(mockupsOf(ctx)) };
@@ -291,7 +312,7 @@ export async function planStory(ctx) {
       }
       ctx.decisionId = decisionId;
       ctx.plan = v.plan;
-      writeJson(path.join(ctx.worktree, ctx.config.stateDir, 'implement', `${ctx.key}.plan.json`), { decisionId, ...v.plan });
+      writeJson(planFile(ctx), { decisionId, ...v.plan });
       return { plan: v.plan };
     }
     if (v.fatal?.length) return { fail: 'plan-rejected', reason: v.fatal[0], findings: v.errors };
@@ -548,6 +569,9 @@ export async function runPair(ctx, st, opts) {
   }
 }
 
+// The factory's own records (the metrics) on a branch are no change of the subtask: a pair approved a story on them alone.
+const isRecord = (config, file) => file.startsWith(`${config.metricsDir}/`);
+
 async function pairLoop(ctx, st, { worktree, branch, base, rec, others = [], implementer = 'pair-implementer', role = 'pairImplementer', startAtVerify = false }) {
   const max = pairRounds(ctx, st);
   const all = [];
@@ -629,7 +653,7 @@ async function pairLoop(ctx, st, { worktree, branch, base, rec, others = [], imp
     if (protectedRound.length) {
       verdict = { verdict: 'CHANGES_REQUESTED', findings: protectedRound.map(protectedTestFinding) };
       protectedRound = [];
-    } else if (!files.length) {
+    } else if (!files.some((f) => !isRecord(ctx.config, f))) {
       verdict = { verdict: 'CHANGES_REQUESTED', findings: [{ severity: 'blocking', category: 'scope', file: null, issue: 'no changes were committed for this subtask', fix: 'implement the subtask and commit it' }] };
     } else if (outside.length) {
       for (const f of outside) rec.outOfOwns.add(f);
@@ -982,7 +1006,6 @@ export async function orchestrate(ctx) {
     // owner's review of those rules, as the ticket would have before planning.
     const waiting = await ctx.deps.questionRound?.(plan.subtasks.flatMap((st) => st.owns ?? []));
     if (waiting) return failure('skipped', waiting.reason);
-    ctx.metrics.mode = plan.mode;
     ctx.log(`plan ${ctx.decisionId.slice(0, 8)}: ${plan.mode}${plan.mode === 'delegate' ? ` (${plan.subtasks.map((s) => `${s.id}:${s.model}/${s.verify}`).join(', ')})` : ''}`);
     ctx.progress();
     return plan.mode === 'self' ? await runSelf(ctx, plan) : await runDelegated(ctx, plan);
@@ -996,7 +1019,7 @@ export async function orchestrate(ctx) {
 export async function runSelf(ctx, plan) {
   const st = plan.subtasks[0];
   const rec = newRec(st);
-  const base = headSha(ctx.worktree);
+  const base = ctx.storyBaseSha;
   ctx.subtasks.set(st.id, { status: 'starting', branch: ctx.branch, worktree: ctx.worktree, rounds: 0 });
   try {
     const r = await runPair(ctx, st, { worktree: ctx.worktree, branch: ctx.branch, base, rec, implementer: IMPLEMENTER, role: 'orchestrator' });
@@ -1032,6 +1055,10 @@ export async function verifyLaterChange(ctx, { base, label, why }) {
     Object.assign(rec, { approved: r.status === 'approved', actual: numstat(ctx.worktree, base) });
     if (r.status === 'approved') return { ok: true };
     return failure(r.status === 'blocked' ? 'blocked' : 'pair-exhausted', r.status === 'blocked' ? r.reason : `the change (${label}) was not approved by its verifier after ${pairRounds(ctx, st)} rounds${noVerdictNote(rec)}`, r.findings);
+  } catch (error) {
+    // As in orchestrate: a spent budget ends the story at its limit, for a person; thrown on, it read as a crash to retry.
+    if (error instanceof LimitError) return failure(error.outcome, error.message);
+    throw error;
   } finally {
     rec.actual ??= numstat(ctx.worktree, base);
     writeSubtaskRun(ctx, rec);

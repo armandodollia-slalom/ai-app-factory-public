@@ -11,7 +11,7 @@ import { seedTicket } from '../../pipeline/test/fixtures/tickets.mjs';
 import { isResolvesQuestion, RESOLVES_ANSWER } from '../../pipeline/test/fixtures/resolves-question.mjs';
 import { loadConfig } from '../../pipeline/lib/config.mjs';
 import { readJsonl } from '../../pipeline/lib/util.mjs';
-import { createContext, orchestrate, runChecks, unitTestRuns } from '../lib/orchestrate.mjs';
+import { LimitError, callAgent, createContext, orchestrate, runChecks, unitTestRuns, verifyLaterChange } from '../lib/orchestrate.mjs';
 import { cleanCodeSeatAnswer } from '../../pipeline/test/fixtures/clean-code-seat.mjs';
 
 const sh = (cwd, ...args) => {
@@ -100,7 +100,9 @@ function context(env, config, agents, extra = {}) {
     branch: 'feat/demo-1-thing',
     worktree: env.repo,
     base: 'main',
-    deps: { runAgent: agents.runAgent, lsp: extra.lsp ?? fakeLsp(), stack: extra.stack, acquire: async () => () => {}, questionRound: extra.questionRound },
+    resume: extra.resume,
+    from: extra.from,
+    deps: { runAgent: agents.runAgent, lsp: extra.lsp ?? fakeLsp(), stack: extra.stack, acquire: extra.acquire ?? (async () => () => {}), questionRound: extra.questionRound },
     log: () => {},
   });
 }
@@ -252,6 +254,118 @@ test('the agent-run budget is a hard stop', async () => {
   assert.deepEqual([r.ok, r.outcome], [false, 'limit-agent-runs']);
   assert.equal(agents.calls.length, 4);
   assert.equal(ctx.metrics.limitHit, 'limit-agent-runs');
+});
+
+// A self-mode story whose first run stopped at its budget: the implementer's work is committed and no verifier sat. Then
+// `between` changes the repository, and the resumed run has nothing left to write.
+async function resumeStopped(between = () => {}, { resume = true } = {}) {
+  const env = makeRepo();
+  sh(env.repo, 'branch', 'main');
+  const selfPlan = async () => result({ mode: 'self', modeReason: 'small', subtasks: [{ ...sub('self', ['src/Catalog.API/**']), id: 'self' }] });
+  // The plan, the implementer and the seat selection's two runs.
+  const first = fakeAgents({ implementer: [selfPlan, writeIn('src/Catalog.API/Api.cs', 'x')], 'pair-verifier': [async () => assert.fail('the budget ends before a verifier')] });
+  assert.equal((await orchestrate(context(env, makeConfig(env.repo, { maxAgentRunsPerStory: 4 }), first))).outcome, 'limit-agent-runs');
+  assert.ok(sh(env.repo, 'ls-files').split('\n').includes('src/Catalog.API/Api.cs'), 'the stopped run committed its work');
+  between(env);
+  const isPlan = (o) => /"mode"/.test(o.task);
+  const again = fakeAgents({ implementer: [async (o) => (isPlan(o) ? selfPlan() : done())], 'pair-verifier': [async () => approve()] });
+  const ctx = context(env, makeConfig(env.repo), again, { resume });
+  const r = await orchestrate(ctx);
+  return { r, verifier: again.calls.filter((c) => c.name === 'pair-verifier') };
+}
+const planOf = (env) => path.join(env.repo, '.factory/state/implement/DEMO-1.plan.json');
+
+test('a resumed self-mode story is measured from where it started: work the interrupted run committed is judged, not missing', async () => {
+  const { r, verifier } = await resumeStopped();
+  assert.ok(r.ok, JSON.stringify(r));
+  assert.equal(verifier.length, 1, 'one round');
+  assert.match(verifier[0].task, /src\/Catalog\.API\/Api\.cs/);
+});
+
+test('what landed on the base before a run was resumed is not judged as the story\'s', async () => {
+  const { r, verifier } = await resumeStopped(({ repo }) => {
+    sh(repo, 'checkout', '-q', 'main');
+    write(repo, 'src/Other/Ticket.cs', '// another ticket\n');
+    sh(repo, 'add', '-A');
+    sh(repo, 'commit', '-qm', 'another ticket');
+    sh(repo, 'checkout', '-q', 'feat/demo-1-thing');
+    sh(repo, 'merge', '-q', '--no-edit', 'main');
+  });
+  assert.ok(r.ok, JSON.stringify(r));
+  assert.match(verifier[0].task, /src\/Catalog\.API\/Api\.cs/);
+  assert.doesNotMatch(verifier[0].task, /src\/Other\/Ticket\.cs/);
+});
+
+test('a story resumed without its plan, or started again after a limit, has the stopped run\'s work judged too', async () => {
+  for (const [between, extra] of [[(env) => fs.rmSync(planOf(env)), { resume: true }], [() => {}, { resume: false }]]) {
+    const { r, verifier } = await resumeStopped(between, extra);
+    assert.ok(r.ok, JSON.stringify(r));
+    assert.equal(verifier.length, 1, 'one round');
+    assert.match(verifier[0].task, /src\/Catalog\.API\/Api\.cs/);
+  }
+});
+
+test('a delivered story that runs again must change something since its delivery: an implementer that does nothing is never approved on the old work', async () => {
+  const env = makeRepo();
+  sh(env.repo, 'branch', 'main');
+  write(env.repo, 'src/Catalog.API/Api.cs', 'delivered');
+  sh(env.repo, 'add', '-A');
+  sh(env.repo, 'commit', '-qm', 'delivered');
+  const delivered = sh(env.repo, 'rev-parse', 'HEAD');
+  const again = async (implementer) => {
+    const agents = fakeAgents({ implementer: [async () => result({ mode: 'self', modeReason: 'small', subtasks: [{ ...sub('self', ['src/Catalog.API/**']), id: 'self' }] }), implementer], 'pair-verifier': [async () => approve()] });
+    const r = await orchestrate(context(env, makeConfig(env.repo), agents, { from: delivered }));
+    return [r.outcome ?? 'ok', agents.calls.filter((c) => c.name === 'pair-verifier').length];
+  };
+  assert.deepEqual(await again(async () => done()), ['pair-exhausted', 0]);
+  assert.deepEqual(await again(writeIn('src/Catalog.API/Api.cs', 'fixed')), ['ok', 1]);
+});
+
+test('the factory\'s own records on the branch are no change of the story: no verifier is asked to approve them', async () => {
+  const env = makeRepo();
+  const agents = fakeAgents({ implementer: [async () => result({ mode: 'self', modeReason: 'small', subtasks: [{ ...sub('self', ['**']), id: 'self' }] }), writeIn('.factory/metrics/decisions.jsonl', '{}\n')], 'pair-verifier': [async () => approve()] });
+  const r = await orchestrate(context(env, makeConfig(env.repo), agents));
+  assert.equal(r.outcome, 'pair-exhausted');
+  assert.equal(agents.calls.filter((c) => c.name === 'pair-verifier').length, 0);
+});
+
+test('a council sitting takes its run when its first seat is asked for: a run asked for while the seat waits for a slot cannot cut it short', async () => {
+  const env = makeRepo();
+  const agents = fakeAgents({ 'pair-verifier': [async () => approve()], 'pair-implementer': [async () => done()] });
+  let slot;
+  const ctx = context(env, makeConfig(env.repo, { maxAgentRunsPerStory: 1 }), agents, { acquire: () => new Promise((resolve) => (slot = () => resolve(() => {}))) });
+  const seat = (name) => callAgent(ctx, { role: 'verifier', name: 'pair-verifier', task: 'judge', mode: 'read', entry: ctx.config.models.pool[0].name, cwd: env.repo, timeoutSec: 60, step: 'api', round: 1, member: name });
+  const first = seat('opus');
+  await assert.rejects(callAgent(ctx, { role: 'pairImplementer', name: 'pair-implementer', task: 'build', mode: 'implement', cwd: env.repo, timeoutSec: 60 }), LimitError);
+  slot();
+  await first;
+  const second = seat('sol');
+  slot();
+  await second;
+  assert.deepEqual([ctx.runsSpent, ctx.metrics.agentRuns], [1, 2]);
+});
+
+test('a council of one and the clean-code seat beside it are one sitting', async () => {
+  const env = makeRepo();
+  const agents = fakeAgents({ implementer: [async () => result({ mode: 'self', modeReason: 'small', subtasks: [{ ...sub('self', ['src/Catalog.API/**']), id: 'self' }] }), writeIn('src/Catalog.API/Api.cs', 'x')], 'pair-verifier': [async () => approve()] });
+  const ctx = context(env, makeConfig(env.repo), agents);
+  assert.ok((await orchestrate(ctx)).ok);
+  // The plan, the seat selection's two runs, the implementer, and one sitting of two seats.
+  assert.deepEqual([ctx.runsSpent, ctx.metrics.agentRuns], [5, 6]);
+});
+
+test('a spent budget while a later change is verified ends the story at its limit, never as a crash', async () => {
+  const env = makeRepo();
+  const agents = fakeAgents({ 'pair-verifier': [async () => approve()] });
+  const ctx = context(env, makeConfig(env.repo, { maxAgentRunsPerStory: 1 }), agents);
+  ctx.plan = { subtasks: [] };
+  ctx.runsSpent = 1;
+  const before = sh(env.repo, 'rev-parse', 'HEAD');
+  write(env.repo, 'src/Catalog.API/Api.cs', 'fixed');
+  sh(env.repo, 'add', '-A');
+  sh(env.repo, 'commit', '-qm', 'fix');
+  const r = await verifyLaterChange(ctx, { base: before, label: 'pr-check-return-1-1', why: 'fix' });
+  assert.deepEqual([r.ok, r.outcome], [false, 'limit-agent-runs']);
 });
 
 test('a plan that breaks the rules is sent back once, then the story fails; too many subtasks fails at once', async () => {

@@ -90,7 +90,7 @@ const base = {
   'pr-check-defender': [{ result: { responses: [] } }],
 };
 
-function setup(name, { maxReturns = 2 } = {}) {
+function setup(name, { maxReturns = 2, maxRetries = 1 } = {}) {
   const root = path.join(tmp, name);
   const repo = path.join(root, 'shop');
   const origin = path.join(root, 'origin.git');
@@ -109,7 +109,7 @@ function setup(name, { maxReturns = 2 } = {}) {
   editJson(path.join(repo, 'scripts/feature-verification/config.json'), (j) => (j.featureVerification.precheck.runTests = false));
   editJson(path.join(repo, 'scripts/pipeline/config.json'), (j) => (j.implExclude = ['.factory', 'graphify-out', 'e2e']));
   editJson(path.join(repo, 'scripts/implement/config.json'), (j) => {
-    Object.assign(j.implement, { pollSec: { featureVerification: 0.2 }, maxParallel: 1, ci: { ...j.implement.ci, parity: { enabled: false } }, worker: { maxRetries: 1, retryDelaySec: 0 } });
+    Object.assign(j.implement, { pollSec: { featureVerification: 0.2 }, maxParallel: 1, ci: { ...j.implement.ci, parity: { enabled: false } }, worker: { maxRetries, retryDelaySec: 0 } });
   });
   editJson(path.join(repo, 'scripts/pr-check/config.json'), (j) => {
     Object.assign(j.prCheck.hook, { enabled: true, pollSec: 0.2 });
@@ -146,7 +146,7 @@ function run(ctx, script, extraEnv = {}) {
   const body = fs.existsSync(path.join(ctx.root, 'pr-body.md')) ? fs.readFileSync(path.join(ctx.root, 'pr-body.md'), 'utf8') : null;
   const logs = path.join(ctx.repo, '.factory/state/logs');
   const log = fs.readdirSync(logs).filter((f) => f.startsWith('implement-DEMO-1')).map((f) => fs.readFileSync(path.join(logs, f), 'utf8')).join('\n');
-  return { ...r, calls, record, body, log };
+  return { ...r, calls, record, body, log, worktree: record.worktree };
 }
 
 test('a production finding returns to implementation, passes the stack again, and the PR check passes: no question, no lone fixer', { timeout: 1_800_000 }, () => {
@@ -184,10 +184,115 @@ test('a run that dies in the middle of a return resumes it and finishes', { time
   assert.match(r.stdout, /DEMO-1 +done/, `${r.stdout}\n${r.stderr}`);
   assert.match(r.log, /resuming return 1 from the PR check \(ACC-1-1\)/);
   assert.equal(r.record.prCheckReturns.length, 1);
+  assert.deepEqual(pairsOf(r).at(-1), ['pr-check-return-1', ['APPROVED']], 'the code before the return was approved; its own change still gets its verifiers');
   assert.match(r.body, /Sent back to implementation by the PR check: 1 time\(s\)/);
   assert.equal(r.record.attempts.length, 1, 'the attempt that died is kept');
   assert.equal(r.record.attempts[0].outcome, 'error');
   assert.equal(r.record.totals.attempts, 2);
+});
+
+const pairsOf = (r) => fs.readFileSync(path.join(r.worktree, '.factory/metrics/subtask-runs.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)).map((p) => [p.subtaskId.replace(/-\d+$/, ''), p.rounds.map((x) => x.verdict)]);
+const returned = { 'pr-check-acceptance': [invented, clean('acceptance')], 'pr-check-judge': [upheld, pass] };
+const nothingLeft = { result: { status: 'done', reason: 'the limit is removed already' } };
+
+// The retry asked for work that was already committed, read "no changes were committed" three times and gave the ticket up.
+test('a run that dies once a return\'s change is committed goes on with the return: its verifiers judge that change, and nothing that landed on the base meanwhile', { timeout: 1_800_000 }, () => {
+  const ctx = setup('resume-committed', { maxRetries: 0 });
+  const script = { ...base, ...returned, implementer: [...base.implementer, nothingLeft], 'pair-verifier': [{ result: { verdict: 'APPROVED', summary: 'ok', score: 10, findings: [] } }] };
+  assert.doesNotMatch(run(ctx, script, { PIPELINE_TEST_DIE_AT: 'pr-check-return-committed' }).stdout, /DEMO-1 +done/);
+  write(ctx.repo, 'src/Other/Ticket.cs', '// another ticket\n');
+  sh(ctx.repo, 'git', ['add', 'src/Other']);
+  sh(ctx.repo, 'git', ['commit', '-qm', 'another ticket']);
+  const r = run(ctx, script);
+  assert.match(r.stdout, /DEMO-1 +done/, `${r.stdout}\n${r.stderr}\n${r.log.slice(-3000)}`);
+  assert.match(r.log, /merged main into the reused worktree/);
+  assert.match(r.log, /resuming return 1 from the PR check \(ACC-1-1\)/);
+  assert.deepEqual(pairsOf(r), [['self', ['APPROVED']], ['pr-check-return-1', ['APPROVED']]], 'the story once, then the return\'s own change');
+  const judged = fs.readFileSync(path.join(ctx.root, 'agent.json.prompts.log'), 'utf8').split('\n=== ').filter((p) => p.startsWith('pair-verifier')).at(-1);
+  assert.ok(judged, 'the return\'s verifier was asked');
+  assert.match(judged, /src\/Basket\/Coupons\.cs/);
+  assert.match(judged, /Every acceptance criterion of the ticket/, 'the verifier has the plan\'s criteria');
+  assert.doesNotMatch(judged, /src\/Other\/Ticket\.cs/);
+});
+
+test('a return an earlier version recorded, with no word on what was judged, is judged whole', { timeout: 1_800_000 }, () => {
+  const ctx = setup('resume-old-record', { maxRetries: 0 });
+  const script = { ...base, ...returned, implementer: [...base.implementer, nothingLeft] };
+  run(ctx, script, { PIPELINE_TEST_DIE_AT: 'pr-check-return-committed' });
+  editJson(path.join(ctx.repo, '.factory/state/implement/DEMO-1.json'), (j) => {
+    assert.equal(j.unverified.kind, 'pr-check-return');
+    delete j.unverified;
+  });
+  const r = run(ctx, script);
+  assert.match(r.stdout, /DEMO-1 +done/, `${r.stdout}\n${r.stderr}\n${r.log.slice(-3000)}`);
+  assert.deepEqual(pairsOf(r), [['self', ['APPROVED']], ['pr-check-return-1', ['APPROVED']]]);
+});
+
+test('a change whose run failed before its verifiers sat is judged after the next run, which had nothing left to change', { timeout: 1_800_000 }, () => {
+  const [first, fix] = base.implementer;
+  const r = run(setup('bounced'), { ...base, ...returned, implementer: [first, { ...fix, result: null, exit: 1 }, nothingLeft] });
+  assert.match(r.stdout, /DEMO-1 +done/, `${r.stdout}\n${r.stderr}\n${r.log.slice(-3000)}`);
+  assert.deepEqual(pairsOf(r), [['self', ['APPROVED']], ['pr-check-return-1', ['APPROVED']]]);
+});
+
+const limitTo = (ctx, n) => {
+  editJson(path.join(ctx.repo, 'scripts/implement/config.json'), (j) => (j.implement.maxAgentRunsPerStory = n));
+  sh(ctx.repo, 'git', ['commit', '-qam', `limit ${n}`]);
+};
+const productBug = { result: { status: 'product-bug', summary: 'accepted', bugs: [{ case: 'TC-DEMO-1-02', expected: '400', actual: '200', location: 'src/Basket/Coupons.cs:1', reason: 'an expired coupon is accepted' }] } };
+// Runs `script` until the story spent `limit` runs, then again with room to finish.
+const stoppedAt = (name, limit, script) => {
+  const ctx = setup(name, { maxRetries: 0 });
+  limitTo(ctx, limit);
+  const first = run(ctx, script);
+  assert.match(first.stdout, /DEMO-1 +limit-agent-runs/, `${first.stdout}\n${first.stderr}\n${first.log.slice(-3000)}`);
+  limitTo(ctx, 30);
+  return { first, r: run(ctx, script) };
+};
+
+test('a story stopped at its run limit before a bug fix: the fix of the resumed run gets its verifiers and counts against the budget', { timeout: 1_800_000 }, () => {
+  // The plan, the seat selection's two runs, the implementer and a sitting; the test then finds a bug.
+  const { first, r } = stoppedAt('limit-bug', 5, { ...base, 'test-automation': [productBug, { writeTests: [1, 2], result: { status: 'done' } }], 'pr-check-acceptance': [clean('acceptance')], 'pr-check-judge': [pass] });
+  assert.equal(first.calls.implementer, 1);
+  assert.match(r.stdout, /DEMO-1 +done/, `${r.stdout}\n${r.stderr}\n${r.log.slice(-3000)}`);
+  assert.match(r.log, /resuming after the approved review/);
+  assert.deepEqual(pairsOf(r), [['self', ['APPROVED']], ['bug-fix', ['APPROVED']]]);
+  assert.equal(r.record.agentRuns, 3, 'the fix and its two verifiers');
+});
+
+test('a bug fix stopped inside a return for tests is judged when the run goes on, and the ticket is delivered', { timeout: 1_800_000 }, () => {
+  const cases = [{ title: 'Valid coupon applies', type: 'happy' }, { title: 'Expired coupon rejected', type: 'sad' }];
+  const gap = { result: { lens: 'acceptance', score: 6, summary: 'untested branch', coverage: rows, findings: [{ severity: 'major', title: 'The expired-coupon 400 branch is not tested', detail: 'no test asserts the 400', evidence: 'src/Basket/Coupons.cs:1', requirement: rows[1].ref, fix: 'assert it' }] } };
+  const toTests = { result: { score: 6, lensScores: { acceptance: 6 }, summary: 'test gap', rulings: [{ id: 'ACC-1-1', ruling: 'upheld', severity: 'major', reason: 'untested', fix: 'assert the 400', resolves: 'tests' }] } };
+  // As above, and the fix the new test asks for: nothing is left for its verifiers.
+  const { r } = stoppedAt('limit-test-return', 6, {
+    ...base,
+    implementer: [...base.implementer, nothingLeft],
+    'test-planner': [{ writePlan: cases }, { writePlan: [...cases, { title: 'Covers ACC-1-1', type: 'sad' }] }],
+    'test-automation': [{ writeTests: [1, 2], result: { status: 'done' } }, productBug, { writeTests: [1, 2, 3], result: { status: 'done' } }],
+    'pr-check-acceptance': [gap, clean('acceptance')],
+    'pr-check-judge': [toTests, pass],
+  });
+  assert.match(r.stdout, /DEMO-1 +done/, `${r.stdout}\n${r.stderr}\n${r.log.slice(-3000)}`);
+  assert.deepEqual(pairsOf(r), [['self', ['APPROVED']], ['bug-fix', []], ['bug-fix', ['APPROVED']]], 'the run that stopped asked no verifier');
+});
+
+test('a delegated story stopped at its run limit goes on where it stopped: merged subtasks are kept, and what no verifier saw is judged', { timeout: 1_800_000 }, () => {
+  const ctx = setup('limit-delegated', { maxRetries: 0 });
+  const subtask = (id) => ({ id, goal: `build ${id}`, acceptance: [`${id} works`], owns: [`src/${id}/**`], dependsOn: [], model: 'sonnet', verify: 'code', modelReason: 'normal', verifyReason: 'code', expectedFiles: 1, expectedLoc: 5, confidence: 0.9, alternatives: [] });
+  const plan = { result: { mode: 'delegate', modeReason: 'two parts', splitReason: 'per part', features: { services: [], estimatedSize: 'small' }, subtasks: [subtask('one'), subtask('two')] } };
+  const script = { ...base, 'pr-check-acceptance': [clean('acceptance')], 'pr-check-judge': [pass], implementer: [plan, base.implementer[0], nothingLeft], 'pair-implementer': [{ writeFiles: { 'src/one/A.cs': '// one\n' }, result: { status: 'done' } }, { writeFiles: { 'src/two/B.cs': '// two\n' }, result: { status: 'done' } }] };
+  // One pair at a time, so each implementer step writes its own subtask's file.
+  editJson(path.join(ctx.repo, 'scripts/implement/config.json'), (j) => (j.implement.maxConcurrentPairs = 1));
+  // The plan, the seat selection's two runs, two pairs of two and the integration run: nothing is left for its verifiers.
+  limitTo(ctx, 8);
+  const first = run(ctx, script);
+  assert.match(first.stdout, /DEMO-1 +limit-agent-runs/, `${first.stdout}\n${first.stderr}\n${first.log.slice(-3000)}`);
+  limitTo(ctx, 30);
+  const r = run(ctx, script);
+  assert.match(r.stdout, /DEMO-1 +done/, `${r.stdout}\n${r.stderr}\n${r.log.slice(-3000)}`);
+  assert.match(r.log, /subtask\(s\) .*one.* already merged into the story branch; not run again/);
+  assert.deepEqual(pairsOf(r), [['one', ['APPROVED']], ['two', ['APPROVED']], ['integration', []], ['story', ['APPROVED']]]);
 });
 
 // Dogfood C23 (SURP-1): a PR-check finding that asks for tests went to the implementer twice and the ticket ran out of

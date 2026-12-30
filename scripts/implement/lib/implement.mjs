@@ -41,13 +41,13 @@ import { councilFor, councilRecords, councilReviewSection, fixDeclarationText, f
 import { freeReroute, returnSettings, returnTask, routeFindings, unaddressed } from './pr-check-return.mjs';
 import { followUpsSection, prCheckFollowUps, refreshLeftToPeople } from './follow-ups.mjs';
 
-import { changedInWorktree, commitAll, commitEnv, commitRecords, filesChanged, formattingOnlyHunks, headSha, listSubtaskWorktrees, removeWorktree, stackedRef } from './gitops.mjs';
+import { changedInWorktree, commitAll, commitEnv, commitRecords, filesChanged, formattingOnlyHunks, headSha, listSubtaskWorktrees, removeWorktree, stackedRef, workStart } from './gitops.mjs';
 import { LSP_RECORD, formatDiagnostics, lspAdapter } from './lsp.mjs';
-import { LimitError, RESUME_NOTE, checkBudget, createContext, orchestrate, verifyLaterChange } from './orchestrate.mjs';
+import { LimitError, RESUME_NOTE, createContext, loadPlan, orchestrate, spendRun, timeLeft, verifyLaterChange } from './orchestrate.mjs';
 import { applyResources, resourcesFromEnv, waitForMemory } from './resources.mjs';
 import { newFeedbackLog } from './feedback.mjs';
 import { readOutage } from '../../pipeline/lib/outage.mjs';
-import { epicNoteBlock, integrationTask } from './tasks.mjs';
+import { integrationTask } from './tasks.mjs';
 import { isBugTicket } from './epic-plan.mjs';
 import { reviewGateAssess, reviewGatePublish } from './post-publish.mjs';
 import { severityAtLeast } from '../../pipeline/lib/severity.mjs';
@@ -80,9 +80,12 @@ const PIPELINE_CLI = path.join(INSTALL_ROOT, 'scripts/pipeline/pipeline.mjs');
 const FV_CLI = path.join(INSTALL_ROOT, 'scripts/feature-verification/feature-verification.mjs');
 const PR_CHECK_CLI = path.join(INSTALL_ROOT, 'scripts/pr-check/pr-check.mjs');
 const FV_TERMINAL = new Set(['verified', 'product-bug', 'escalated', 'blocked-on-plan', 'crashed', 'interrupted']);
-// Outcomes from a run that died rather than finished: the next run resumes them, and the batch retries
-// them itself a few times.
-const INTERRUPTED = new Set(['error', 'fv-crashed', 'fv-not-started', 'fv-timed-out']);
+// A run that spent its budget: the next run goes on from its plan and merged subtasks, also once a person resolved its
+// questions (started again, a subtask whose work was on the branch already read "no changes were committed").
+const LIMITS = new Set(['limit-agent-runs', 'limit-wall-clock']);
+// Outcomes from a run that died, or was stopped at a limit, rather than finished: the next run resumes them, and the batch
+// retries some of them itself (RETRYABLE).
+const INTERRUPTED = new Set(['error', 'fv-crashed', 'fv-not-started', 'fv-timed-out', ...LIMITS]);
 const RETRYABLE = new Set(['error', 'fv-not-started']);
 // A finished delivery whose PR could not open yet (the host refused its text, pre-open gate assessment failed, or the
 // open failed after CI proved the head): implementation, review and feature verification are done and the head is
@@ -251,9 +254,9 @@ export function plan(config, inputs, { base = config.baseRef, force = false, pla
     }
     // A human answered the escalation questions of its last run (the issue is labeled
     // escalation-resolved): the ticket runs again, fresh, as with --force for its earlier run's outcome
-    // (also a standing fv/review escalation, which otherwise waits for a human).
+    // (also a standing fv/review escalation, which otherwise waits for a human), except one stopped at a limit.
     s.resolved = Boolean(s.labels?.includes(resolvedLabel(config)));
-    const retry = force || s.resolved || s.reopened;
+    const retry = force || s.reopened || (s.resolved && !LIMITS.has(loadRun(config, s.key)?.outcome));
     // A later run continues where an interrupted one stopped: finished stories are kept, stories that
     // died part-way resume in their worktree.
     const prev = retry || s.skip ? null : loadRun(config, s.key);
@@ -440,7 +443,7 @@ export function startWorker(config, story, { pr, script }) {
   } else {
     const prior = story.reopenedPr ? loadRun(config, story.key) ?? {} : null;
     const reopenState = story.reopenedPr
-      ? { pr: story.reopenedPr, reopenedPr: story.reopenedPr, ...(prior?.pr === story.reopenedPr ? { holds: prior.holds ?? [], readyAt: prior.readyAt ?? null, openedAt: prior.openedAt ?? null } : {}) }
+      ? { pr: story.reopenedPr, reopenedPr: story.reopenedPr, ...(prior?.pr === story.reopenedPr ? { holds: prior.holds ?? [], readyAt: prior.readyAt ?? null, openedAt: prior.openedAt ?? null, deliveredHead: prior.deliveredHead ?? null } : {}) }
       : {};
     // The manifest of what earlier attempts created stays (a worktree they made is still theirs to remove after delivery),
     // and so do the PRs earlier runs opened (the review gate reads a person's close of any of them); this run's unknown
@@ -544,7 +547,7 @@ export function prepareWorktree(config, { key, file, base: base0, branch, worktr
     const dst = path.join(path.dirname(path.dirname(target)), parent);
     if (!fs.existsSync(dst)) fs.cpSync(epicDir, dst, { recursive: true });
   }
-  return { config: wtConfig, story: target, created };
+  return { config: wtConfig, story: target, created, bases: [base, ...merge] };
 }
 
 function pipeline(worktree, base, args, input = '') {
@@ -555,7 +558,7 @@ function pipeline(worktree, base, args, input = '') {
   return run(process.execPath, [PIPELINE_CLI, ...args], { cwd: worktree, input, env });
 }
 
-function implementerTask({ key, storyFile, branch, worktree, base, feedback, epicNote = null, decisions = null }) {
+function implementerTask({ key, storyFile, branch, worktree, base, feedback, decisions = null }) {
   const lines = [
     `Implement story ${key}: ${path.relative(worktree, storyFile)}`,
     '',
@@ -569,7 +572,6 @@ function implementerTask({ key, storyFile, branch, worktree, base, feedback, epi
     'AGENT_RESULT: {"status": "done" | "blocked" | "partial", "reason": "<one sentence>", "disputes": [{"finding": "<finding id>", "kind": "nit" | "out-of-scope", "reason": "<the acceptance criterion, owns or mockup that shows why>"}], "followUps": [{"title": "<real problem a user could already hit before this change>", "reason": "<why it matters>"}]}',
   ];
   lines.push(...decisionsBlock(decisions, 'implement'));
-  if (epicNote) lines.push('', epicNoteBlock(epicNote));
   if (feedback) lines.push('', 'Address this feedback, then finish again:', '', feedback);
   return lines.join('\n');
 }
@@ -822,6 +824,15 @@ async function storyAnalysisFix(wt, { key, worktree, base, branch, round, bounce
   return blockingTool.length && round <= bounces ? fixTaskText({ ...storyReport, findings: blockingTool }, { bounce: round, bounces }) : null;
 }
 
+// What a change made after the pair rounds is for, as its verifiers are told (verifyLaterChange).
+const LATER_CHANGES = {
+  story: 'Implement the story (a run that stopped committed part of it)',
+  integration: 'Integrate the merged subtasks',
+  'bug-fix': 'Fix the implementation bugs the automated tests found',
+  'review-fix': 'Fix the architecture review findings',
+  'pr-check-return': 'Fix the production findings the PR check upheld',
+};
+
 async function implementStoryInner(config, opts, holder) {
   const { key, base, branch, worktree, pr } = opts;
   const settings = config.implement;
@@ -837,7 +848,7 @@ async function implementStoryInner(config, opts, holder) {
   const extraMetrics = () =>
     ctx
       ? {
-          mode: ctx.metrics.mode,
+          mode: ctx.plan?.mode ?? null,
           decisionId: ctx.decisionId,
           subtasks: ctx.plan?.subtasks.length ?? 0,
           agentRuns: ctx.metrics.agentRuns,
@@ -1032,24 +1043,22 @@ async function implementStoryInner(config, opts, holder) {
     if (opts.resume) feedback = RESUME_NOTE;
   }
 
-  // A resumed story does not plan again: subtask worktrees, stack slots and language servers of the
-  // interrupted run are cleaned up (approved subtasks were already merged into the story branch), and
-  // the orchestrator continues the story itself from what is on the branch, like a single implementer.
-  // A resumed story keeps its orchestration: it continues with the interrupted run's plan, pairs and verifiers
+  // A resumed story does not plan again: subtask worktrees, stack slots and language servers of the interrupted run are
+  // cleaned up (approved subtasks were already merged into the story branch), and it continues from what is on the branch
+  // with the interrupted run's plan, pairs and verifiers
   // (dogfood C2: a crash-resumed story ran a lone implementer, so it had no verifier pair and no pair record, and the
   // review gate's confidence for it fell to 42).
   // The implement stage's orchestrator always leads: it implements the ticket itself or plans subtasks for pairs.
-  const orchestrated = true;
   if (opts.resume) await cleanupSubtasks(wt, key);
   let prCheckReturnsSoFar = [];
   const prCheckReturnsCount = () => prCheckReturnsSoFar.length;
   const recordOutcome = (outcome, reason) => {
     const m = extraMetrics();
-    appendJsonl(metricsFile(wt, 'implement-runs.jsonl'), [{ ts: nowIso(), story: key, outcome, implementer_runs: metrics.implementerRuns, review_blocks: metrics.reviewBlocks, bug_fix_cycles: metrics.bugFixCycles, minutes: Math.round((Date.now() - started) / 600) / 100, prompt_version: metrics.promptVersion, ...(ctx ? { mode: m.mode, decision_id: m.decisionId, subtasks: m.subtasks, agent_runs: m.agentRuns, pair_rounds: m.pairRounds, takeovers: m.takeovers, escalations: m.escalations, limit_hit: m.limitHit, analysis_bounces: m.analysisBounces ?? 0, analysis_fixed: m.analysisFixed ?? 0, pr_check_returns: prCheckReturnsCount(), lsp_calls: m.lspCalls, signature_changes_without_references: m.signatureChangesWithoutReferences } : {}), ...usageFields(addUsage(ctx?.metrics.usage ?? null, storyUsage)), ...(resourcesFromEnv() ? { resources: resourcesFromEnv() } : {}), disputes: feedbackLog.counts(), follow_ups: allFollowUps(), ...runTags() }]);
-    if (ctx) appendJsonl(metricsFile(wt, OUTCOMES_FILE), [{ ...storyOutcomeRecord({ ts: nowIso(), key, decisionId: ctx.decisionId, mode: ctx.metrics.mode, outcome, reason, wallClockSec: Math.round((Date.now() - started) / 1000), agentRuns: ctx.metrics.agentRuns, reviewBlocks: metrics.reviewBlocks, bugFixCycles: metrics.bugFixCycles, limitHit: ctx.metrics.limitHit, branch, lspCalls: ctx.metrics.lspCalls, signatureChangesWithoutReferences: ctx.metrics.signatureChangesWithoutReferences, usage: addUsage(ctx.metrics.usage, storyUsage), followUps: ctx.metrics.followUps }), ...runTags() }]);
+    appendJsonl(metricsFile(wt, 'implement-runs.jsonl'), [{ ts: nowIso(), story: key, outcome, implementer_runs: metrics.implementerRuns, review_blocks: metrics.reviewBlocks, bug_fix_cycles: metrics.bugFixCycles, minutes: Math.round((Date.now() - started) / 600) / 100, prompt_version: metrics.promptVersion, mode: m.mode, decision_id: m.decisionId, subtasks: m.subtasks, agent_runs: m.agentRuns, pair_rounds: m.pairRounds, takeovers: m.takeovers, escalations: m.escalations, limit_hit: m.limitHit, analysis_bounces: m.analysisBounces ?? 0, analysis_fixed: m.analysisFixed ?? 0, pr_check_returns: prCheckReturnsCount(), lsp_calls: m.lspCalls, signature_changes_without_references: m.signatureChangesWithoutReferences, ...usageFields(addUsage(ctx.metrics.usage, storyUsage)), ...(resourcesFromEnv() ? { resources: resourcesFromEnv() } : {}), disputes: feedbackLog.counts(), follow_ups: allFollowUps(), ...runTags() }]);
+    appendJsonl(metricsFile(wt, OUTCOMES_FILE), [{ ...storyOutcomeRecord({ ts: nowIso(), key, decisionId: ctx.decisionId, mode: ctx.plan?.mode ?? null, outcome, reason, wallClockSec: Math.round((Date.now() - started) / 1000), agentRuns: ctx.metrics.agentRuns, reviewBlocks: metrics.reviewBlocks, bugFixCycles: metrics.bugFixCycles, limitHit: ctx.metrics.limitHit, branch, lspCalls: ctx.metrics.lspCalls, signatureChangesWithoutReferences: ctx.metrics.signatureChangesWithoutReferences, usage: addUsage(ctx.metrics.usage, storyUsage), followUps: ctx.metrics.followUps }), ...runTags() }]);
   };
   const recordEscaped = (source, findings, files) => {
-    if (!ctx?.plan) return;
+    if (!ctx.plan) return;
     const recs = attributeEscaped({ ts: nowIso(), key, decisionId: ctx.decisionId, subtasks: ctx.plan.subtasks, source, findings, files });
     if (recs.length) appendJsonl(metricsFile(wt, OUTCOMES_FILE), recs.map((r) => ({ ...r, ...runTags() })));
   };
@@ -1059,14 +1068,12 @@ async function implementStoryInner(config, opts, holder) {
     commitAll(worktree, `${key}: Record implement metrics`, [wt.metricsDir]);
     return { ...finish(outcome, reason, extra), finalSha: headSha(worktree) };
   };
-  // A stop of the orchestrated run (recorded and committed), or the plain run's finish.
-  const end = (outcome, reason, extra = {}) => (ctx ? stop(outcome, reason, extra) : finish(outcome, reason, extra));
 
   // Test gaps the pair verifiers handed off (the first pairs and every later-change pair): required cases for the test
   // plan and test automation, handed over once each, before feature verification runs next.
   let requiredFlushed = 0;
   const flushRequiredCases = () => {
-    const fresh = ctx?.requiredCases?.slice(requiredFlushed) ?? [];
+    const fresh = ctx.requiredCases.slice(requiredFlushed);
     if (!fresh.length) return;
     requiredFlushed = ctx.requiredCases.length;
     const file = path.join(worktree, setting(wt, 'stateDir'), 'implement', `${key}-pair-required.json`);
@@ -1075,21 +1082,44 @@ async function implementStoryInner(config, opts, holder) {
     const r = run(process.execPath, [FV_CLI, 'require', key, `--file=${file}`, '--no-start'], { cwd: worktree, env: { ...process.env, PIPELINE_ROOT: worktree } });
     log(`${key}: ${fresh.length} test gap(s) from the pair verifiers handed to feature verification as required case(s)${r.status === 0 ? '' : ` (fv require exited ${r.status})`}`);
   };
-  let skipNextRun = false;
-  let integration = null;
-  if (orchestrated && !skipImplementer) {
-    const questionRound = rulesOn(config) ? async (owns) => (await import('../../story/lib/question-round.mjs')).questionRound(config, { key, file: opts.file, owns }) : null;
-    ctx = createContext({ config: wt, key, storyFile: prep.story, branch, worktree, base, epicNote, resume: Boolean(opts.resume), deps: { questionRound }, onProgress: (patch) => saveRun(config, key, patch) });
-    holder.ctx = ctx;
-    await ctx.deps.lsp.start(worktree, { key });
-    const o = await orchestrate(ctx);
-    if (!o.ok) return stop(o.outcome, o.reason, { findings: o.findings });
-    // Self mode: the verifier already approved the orchestrator's own work, so the review comes next.
-    skipNextRun = o.mode === 'self';
-    flushRequiredCases();
-    // route: pairHandoff (the notes are the findings pairHandoff sent to integration)
-    if (o.mode === 'delegate') integration = integrationTask({ key, storyFile: prep.story, branch, worktree, base, plan: o.plan, notes: o.integrationNotes, decisions: ctx.decisions });
-  }
+  const runRecord = readJson(path.join(runsDir(config), `${key}.json`), {}) ?? {};
+  const resumedReturn = opts.resume && runRecord.phase === 'pr-check-return' && Array.isArray(runRecord.prCheckReturns) ? runRecord.prCheckReturns.at(-1) ?? null : null;
+  // The implementer's change that no verifier pair has judged yet: the commit it starts from and what it is for (a key of
+  // LATER_CHANGES). It starts at a run, or at what a stopped run may have committed, and stays while the change goes back to
+  // the implementer before its verifiers sit (a failed run, a compiler error, a formatting-only hunk).
+  // It is kept in the run record, so a resumed run knows it too.
+  let unverified = opts.resume ? runRecord.unverified ?? null : null;
+  const setUnverified = (change) => {
+    unverified = change;
+    saveRun(config, key, { unverified });
+  };
+  const questionRound = rulesOn(config) ? async (owns) => (await import('../../story/lib/question-round.mjs')).questionRound(config, { key, file: opts.file, owns }) : null;
+  // A delivered ticket that runs again with no record of its delivered head (another machine delivered it): the PR's branch
+  // on the remote, never commits a failed attempt left only here.
+  const pushed = `refs/remotes/origin/${branch}`;
+  const deliveredHead = runRecord.deliveredHead ?? (opts.reopenedPr && !opts.resume ? headSha(worktree, revExists(worktree, pushed) ? pushed : 'HEAD') : null);
+  if (deliveredHead && !runRecord.deliveredHead) saveRun(config, key, { deliveredHead });
+  // Also with the code already approved: a later change (a bug fix, a return from the PR check) needs its verifiers and
+  // counts against the budget.
+  ctx = createContext({ config: wt, key, storyFile: prep.story, branch, worktree, base, bases: prep.bases, from: deliveredHead, epicNote, resume: Boolean(opts.resume), deps: { questionRound }, onProgress: (patch) => saveRun(config, key, patch) });
+  holder.ctx = ctx;
+  await ctx.deps.lsp.start(worktree, { key });
+  // A run that stopped after its code was approved, or inside a return from the PR check, goes on from there: the plan is
+  // only read, for the acceptance and the owner of each file.
+  const implemented = skipImplementer || Boolean(resumedReturn);
+  if (implemented) loadPlan(ctx);
+  const earlierWork = codeChangedSince(worktree, ctx.storyBaseSha);
+  const o = implemented ? { ok: true, mode: 'implemented' } : await orchestrate(ctx);
+  if (!o.ok) return stop(o.outcome, o.reason, { findings: o.findings });
+  // Self mode: the verifier already approved the orchestrator's own work, so the review comes next.
+  let skipNextRun = o.mode === 'self';
+  flushRequiredCases();
+  // route: pairHandoff (the notes are the findings pairHandoff sent to integration)
+  // The verifiers judged the whole story (self), or its subtasks: an earlier run's other commits (a stop after the subtasks
+  // merged) are judged with the integration.
+  if (o.mode === 'self') setUnverified(null);
+  if (o.mode === 'delegate') setUnverified(earlierWork ? { from: ctx.storyBaseSha, kind: 'story' } : null);
+  let integration = o.mode === 'delegate' ? integrationTask({ key, storyFile: prep.story, branch, worktree, base, plan: o.plan, notes: o.integrationNotes, decisions: ctx.decisions }) : null;
 
   let fv = null;
   let fixingBugs = false;
@@ -1104,20 +1134,19 @@ async function implementStoryInner(config, opts, holder) {
     const said = [reported?.reason, ...(reported?.disputes ?? []).map((d) => `${d.finding}: ${d.kind}: ${d.reason}`)].filter(Boolean);
     const why = `${message}${said.length ? ` The implementer's last run said: ${said.join('; ')}` : ''}`;
     const findings = [...blocking, ...said.map((x) => `implementer: ${x}`)];
-    return end('unresolved', why, { findings });
+    return stop('unresolved', why, { findings });
   };
   let lintRounds = 0;
   let analysisRounds = 0;
   // Returns to implementation from the PR check (pr-check-return.mjs): each round's upheld production findings go back
   // through the implementation stack. A resumed run continues a return it was in the middle of.
   const back = returnSettings(wt);
-  const runRecord = readJson(path.join(runsDir(config), `${key}.json`), {}) ?? {};
   const prCheckReturns = opts.resume && Array.isArray(runRecord.prCheckReturns) ? [...runRecord.prCheckReturns] : [];
   prCheckReturnsSoFar = prCheckReturns;
   let fixingPrCheck = false;
   let checkedPrc = null;
-  if (opts.resume && runRecord.phase === 'pr-check-return' && prCheckReturns.length) {
-    const last = prCheckReturns.at(-1);
+  if (resumedReturn) {
+    const last = resumedReturn;
     log(`${key}: resuming return ${prCheckReturns.length} from the PR check (${last.findings.map((f) => f.id).join(', ')})`);
     // Records written before the tests route have no `route`: they went to the implementer.
     const codeItems = last.findings.filter((f) => (f.route ?? 'implementation') === 'implementation');
@@ -1127,11 +1156,13 @@ async function implementStoryInner(config, opts, holder) {
       skipNextRun = false;
       integration = null;
       fixingPrCheck = true;
+      // A record from before 0.2.125 does not say what no verifier judged: the whole return.
+      if (runRecord.unverified === undefined) setUnverified({ from: last.head ?? null, kind: 'pr-check-return' });
       // route: routeFindings (pr-check-return.mjs: codeItems are the implementation part)
       feedback = returnTask({ key, findings: codeItems, n: prCheckReturns.length, max: back.maxReturns, round: last.round }) + declarePrCheckFixes(wt, worktree, key, codeItems);
-    } else {
-      // A test return: its required cases are in feature verification's state; the tests and the PR check run again.
-      skipImplementer = true;
+    } else if (skipImplementer) {
+      // A test return: its required cases are in feature verification's state; the tests and the PR check run again. With code
+      // that is not approved (a bug fix its new test asked for), the implementer and the review come first.
       const pc = loadState(wt, key).prCheck;
       if (!['waiting', 'running'].includes(pc.status)) run(process.execPath, [PR_CHECK_CLI, 'recheck', key], { cwd: worktree, env: fixEnv(worktree, base, key), timeoutSec: 120 });
     }
@@ -1145,28 +1176,26 @@ async function implementStoryInner(config, opts, holder) {
       if (skipNextRun) {
         skipNextRun = false;
       } else {
-        if (metrics.implementerRuns >= settings.maxOrchestratorRuns) return end('unresolved', `still not approved after ${metrics.implementerRuns} implementer runs`);
+        if (metrics.implementerRuns >= settings.maxOrchestratorRuns) return stop('unresolved', `still not approved after ${metrics.implementerRuns} implementer runs`);
         let left = settings.timeoutsSec.orchestratorFix;
-        let release = null;
-        if (ctx) {
-          try {
-            left = Math.min(left, checkBudget(ctx));
-          } catch (error) {
-            if (error instanceof LimitError) return stop(error.outcome, error.message);
-            throw error;
-          }
-          release = await ctx.deps.acquire(`${key}:implementer`);
-          ctx.metrics.agentRuns++;
-          ctx.metrics.byRole.orchestrator = (ctx.metrics.byRole.orchestrator ?? 0) + 1;
+        try {
+          spendRun(ctx);
+          left = Math.min(left, timeLeft(ctx));
+        } catch (error) {
+          if (error instanceof LimitError) return stop(error.outcome, error.message);
+          throw error;
         }
+        const release = await ctx.deps.acquire(`${key}:implementer`);
+        ctx.metrics.agentRuns++;
+        ctx.metrics.byRole.orchestrator = (ctx.metrics.byRole.orchestrator ?? 0) + 1;
         metrics.implementerRuns++;
         const before = headSha(worktree);
-        const wasIntegration = Boolean(integration);
-        const task = integration ?? implementerTask({ key, storyFile: prep.story, branch, worktree, base, feedback, epicNote: ctx ? null : epicNote, decisions: readDecisions(prep.story) });
+        if (!unverified) setUnverified({ from: before, kind: fixingPrCheck ? 'pr-check-return' : fixingBugs ? 'bug-fix' : integration ? 'integration' : 'review-fix' });
+        const task = integration ?? implementerTask({ key, storyFile: prep.story, branch, worktree, base, feedback, decisions: readDecisions(prep.story) });
         integration = null;
         let res;
         try {
-          res = runAgent(wt, { name: IMPLEMENTER, task, mode: 'implement', noSubagents: Boolean(ctx), timeoutSec: left, usage: { stage: 'implement', story: key, round: metrics.implementerRuns } });
+          res = runAgent(wt, { name: IMPLEMENTER, task, mode: 'implement', noSubagents: true, timeoutSec: left, usage: { stage: 'implement', story: key, round: metrics.implementerRuns } });
         } finally {
           release?.();
         }
@@ -1187,23 +1216,20 @@ async function implementStoryInner(config, opts, holder) {
         // Disputes of the findings it was given go to the next review round (or are recorded, for feature verification
         // bugs); follow-ups are collected for the run record.
         feedbackLog.afterRun(wt, key, reported, { round: metrics.implementerRuns });
-        const wasFixingBugs = fixingBugs;
         if (fixingBugs) {
           recordEscaped('fv', (fv?.bugs ?? []).map((b) => (typeof b === 'string' ? { issue: b } : b)), filesChanged(worktree, before));
           fixingBugs = false;
         }
-        if (reported?.status === 'blocked') return end('blocked', reported.reason ?? 'the implementer reported the story blocked');
+        if (reported?.status === 'blocked') return stop('blocked', reported.reason ?? 'the implementer reported the story blocked');
         if (!res.ok && !reported) {
           feedback = `The previous run ${res.timedOut ? 'timed out' : `failed (exit ${res.status})`} before finishing. Continue the implementation.`;
           continue;
         }
-        if (ctx) {
-          // Language server errors in the story's changed files go straight back to the orchestrator.
-          const diag = await ctx.deps.lsp.diagnostics(worktree, filesChanged(worktree, ctx.storyBaseSha));
-          if (diag.errors.length) {
-            feedback = `The language server reports errors in files this story changed. Fix them, then finish again:\n\n${formatDiagnostics({ ...diag, warnings: [] })}`;
-            continue;
-          }
+        // Language server errors in the story's changed files go straight back to the orchestrator.
+        const diag = await ctx.deps.lsp.diagnostics(worktree, filesChanged(worktree, ctx.storyBaseSha));
+        if (diag.errors.length) {
+          feedback = `The language server reports errors in files this story changed. Fix them, then finish again:\n\n${formatDiagnostics({ ...diag, warnings: [] })}`;
+          continue;
         }
         // Diff hygiene, checked by the harness after every implementer run (council C2: a feature verification bug-fix
         // run, which no pair verifier sees, reformatted untouched lines of a file and they shipped): hunks this run made
@@ -1216,13 +1242,17 @@ async function implementStoryInner(config, opts, holder) {
         }
         // Orchestrated stories: this run changed code after the pair rounds (a review fix, a bug-fix cycle); the verifier
         // pair checks the change before the review sees it.
-        if (ctx && codeChangedSince(worktree, before)) {
-          const wasPrCheck = fixingPrCheck;
+        const { from, kind } = unverified;
+        const since = workStart(worktree, from, prep.bases) ?? before;
+        if (codeChangedSince(worktree, since)) {
+          // Test seam: a worker that dies once the return's change is committed and before its verifiers sit.
+          if (process.env.PIPELINE_TEST_DIE_AT === 'pr-check-return-committed' && kind === 'pr-check-return' && !opts.resume) process.exit(137);
           fixingPrCheck = false;
-          const v = await verifyLaterChange(ctx, { base: before, label: `${wasPrCheck ? `pr-check-return-${prCheckReturns.length}` : wasFixingBugs ? 'bug-fix' : wasIntegration ? 'integration' : 'review-fix'}-${metrics.implementerRuns}`, why: wasPrCheck ? 'Fix the production findings the PR check upheld' : wasFixingBugs ? 'Fix the implementation bugs the automated tests found' : wasIntegration ? 'Integrate the merged subtasks' : 'Fix the architecture review findings' });
+          const v = await verifyLaterChange(ctx, { base: since, label: `${kind}${kind === 'pr-check-return' ? `-${prCheckReturns.length}` : ''}-${metrics.implementerRuns}`, why: LATER_CHANGES[kind] });
           if (!v.ok) return stop(v.outcome, v.reason, { findings: v.findings });
           flushRequiredCases();
         }
+        setUnverified(null);
         // CI's lint (`factory lint --base`) on the lines this story changed, implementation and tests (dogfood C4: CI
         // found whitespace errors in an implementation line nothing had linted).
         const lintErrors = changedLineLint(worktree, base);
@@ -1242,9 +1272,9 @@ async function implementStoryInner(config, opts, holder) {
       // The proof stage (GEN-25): the proven rules whose area the story touches are rebuilt and must pass first.
       // The gate decides whether the rules apply (the base's settings and rules, select.mjs) and lists the changes itself.
       const unproved = await (await import('../../rules/lib/gate.mjs')).ticketGate(wt, { story: key, base });
-      if (unproved) return end(unproved.outcome, unproved.reason);
+      if (unproved) return stop(unproved.outcome, unproved.reason);
       const done = pipeline(worktree, base, ['done', key]);
-      if (/\(0 implementation file/.test(done.stdout)) return end('no-changes', reported?.reason ?? (ctx ? 'no implementation files changed' : 'the implementer changed no implementation files'));
+      if (/\(0 implementation file/.test(done.stdout)) return stop('no-changes', reported?.reason ?? 'no implementation files changed');
       const stopHook = pipeline(worktree, base, ['hook', 'stop'], '{}');
       let output;
       try {
@@ -1261,7 +1291,7 @@ async function implementStoryInner(config, opts, holder) {
         continue;
       }
       const review = loadState(wt, key).review;
-      if (review.lastVerdict === 'ESCALATED') return end('review-escalated', review.lastReason ?? 'the review did not converge');
+      if (review.lastVerdict === 'ESCALATED') return stop('review-escalated', review.lastReason ?? 'the review did not converge');
       if (review.lastVerdict !== 'APPROVED') return unresolved(output?.systemMessage ?? `review verdict ${review.lastVerdict ?? 'none'}`, reported);
       approved = true;
     }
@@ -1367,7 +1397,7 @@ async function implementStoryInner(config, opts, holder) {
   if (pr && outcome === 'done' && !prsDisabled()) {
     const baseBranch = base.replace(/^origin\//, '');
     const title = `${key}: ${fs.readFileSync(prep.story, 'utf8').match(/^#\s+(.+)$/m)?.[1]?.replace(new RegExp(`^${key}[:\\s-]*`), '') ?? key}`;
-    const orch = ctx ? `\n- Orchestration: ${ctx.metrics.mode}${ctx.plan?.mode === 'delegate' ? ` (${ctx.plan.subtasks.length} subtasks, ${ctx.metrics.pairRounds} pair rounds, ${ctx.metrics.takeovers} takeover(s))` : ''}, ${ctx.metrics.agentRuns} agent runs` : '';
+    const orch = `\n- Orchestration: ${ctx.plan?.mode ?? 'unknown'}${ctx.plan?.mode === 'delegate' ? ` (${ctx.plan.subtasks.length} subtasks, ${ctx.metrics.pairRounds} pair rounds, ${ctx.metrics.takeovers} takeover(s))` : ''}, ${ctx.metrics.agentRuns} agent runs`;
     const ticketMeta = readJson(path.join(path.dirname(prep.story), 'meta.json'), {}) ?? {};
     const issueUrl = ticketMeta.issue?.url;
     // The PR check the Stop hook started runs in the background (report only): wait for it, so its verdict and
@@ -1383,7 +1413,7 @@ async function implementStoryInner(config, opts, holder) {
     const parity = settings.ci.parity.enabled === false ? null : parityGate({ cwd: worktree, base, targetArgs: ['--story', key], seedFile: path.join(worktree, setting(wt, 'stateDir'), 'pr-check', `${key}-ci-parity.json`), prCheckCli: PR_CHECK_CLI, env: fixEnv(worktree, base, key), budget: ciFixBudget(settings, { load: () => loadRun(config, key), save: (s) => saveRun(config, key, s) }), log: (m) => log(`${key}: ${m}`) });
     result.finalSha = headSha(worktree);
     const questions = prc?.questions ?? [];
-    let body = `${heldBlock(prcIncomplete)}${ownerDecisionBlock(questions)}${prHeadLine(key, issueUrl)}\n\n- Architecture review: approved\n- Test plan and automated tests: verified\n- ${ctx ? '' : `Implementer runs: ${metrics.implementerRuns}, `}Review rounds blocked: ${metrics.reviewBlocks}, feature verification bug-fix cycles: ${metrics.bugFixCycles}${orch}\n${prCheckSection(prc)}${prCheckReturnsSection(prCheckReturns)}${runConditionsSection(runConditions(wt, [key]), ctx?.deps.lsp.unavailable?.(worktree) ?? [])}${paritySection(parity?.results)}${rulesPrSection(wt, key)}${fullProjectsSection(fullProjectRuns(wt, [key]))}${followUpsSection([...withoutResolved(result.followUps ?? [], [prc]), ...prCheckFollowUps([prc])])}${sideEffectsBlock(prc?.sideEffects)}\nThe demo video of the changed e2e specs (and, for backend changes, an API summary of the endpoints) is added below by the local demo-video step before the PR opens.`;
+    let body = `${heldBlock(prcIncomplete)}${ownerDecisionBlock(questions)}${prHeadLine(key, issueUrl)}\n\n- Architecture review: approved\n- Test plan and automated tests: verified\n- Review rounds blocked: ${metrics.reviewBlocks}, feature verification bug-fix cycles: ${metrics.bugFixCycles}${orch}\n${prCheckSection(prc)}${prCheckReturnsSection(prCheckReturns)}${runConditionsSection(runConditions(wt, [key]), ctx.deps.lsp.unavailable?.(worktree) ?? [])}${paritySection(parity?.results)}${rulesPrSection(wt, key)}${fullProjectsSection(fullProjectRuns(wt, [key]))}${followUpsSection([...withoutResolved(result.followUps ?? [], [prc]), ...prCheckFollowUps([prc])])}${sideEffectsBlock(prc?.sideEffects)}\nThe demo video of the changed e2e specs (and, for backend changes, an API summary of the endpoints) is added below by the local demo-video step before the PR opens.`;
     // The council's results, when a stage seated one (council.mjs); nothing without a council.
     const councilSection = councilReviewSection(councilRecords(wt, [key]));
     if (councilSection) body = withCouncilReview(body, councilSection);

@@ -182,9 +182,9 @@ function setup(name, scenario, { type = 'story', state = {} } = {}) {
   return { root, repo, bin, stateFile };
 }
 
-function implement(ctx, { args = ['implement', 'run', 'DEMO-1', '--pr'], extraEnv = {} } = {}) {
+function implement(ctx, { args = ['implement', 'run', 'DEMO-1', '--pr'], extraEnv = {}, script = SCRIPT } = {}) {
   const scriptFile = path.join(ctx.root, 'agent.json');
-  fs.writeFileSync(scriptFile, JSON.stringify(SCRIPT));
+  fs.writeFileSync(scriptFile, JSON.stringify(script));
   const env = { ...process.env, PATH: `${ctx.bin}${path.delimiter}${process.env.PATH}`, PIPELINE_AGENT_CMD: `"${process.execPath}" "${fakeAgent}"`, PIPELINE_FAKE_SCRIPT: scriptFile, PIPELINE_BASE_REF: 'main', PIPELINE_CEILING_FACTOR: '600', PIPELINE_SUPERVISOR_POLL_MS: '200', ...extraEnv };
   for (const k of ['PIPELINE_CHILD', 'PIPELINE_DISABLE', 'PIPELINE_ROOT', 'PIPELINE_BOARD']) delete env[k];
   const r = spawnSync(process.execPath, ['scripts/pipeline/pipeline.mjs', ...args], { cwd: ctx.repo, encoding: 'utf8', env, timeout: 1_800_000 });
@@ -264,6 +264,32 @@ test('a check only the PR runs fails after the open: the PR goes back to draft, 
   assert.deepEqual(agentRunsAfterReady(r.usage, { key: 'DEMO-1', readyAt: r.record.readyAt, holds: r.record.holds }), []);
   assert.ok(agentRunsAfterReady(r.usage, { key: 'DEMO-1', readyAt: r.record.readyAt, holds: [] }).length > 0, 'without the hold the fixer would be an agent after ready');
   assert.deepEqual([r.record.readyAudit.ok, r.record.readyAudit.after], [true, 0], 'the run record says no agent ran after ready');
+});
+
+// The worker's command line took the PR's URL for a stray word: nothing was held, and a run that changed nothing delivered.
+test('a delivered ticket that runs again with its PR open: the PR is held before any agent, and a run that changes nothing is not delivered', { timeout: 3_600_000 }, () => {
+  const ctx = setup('runs-again', 'green');
+  assert.match(implement(ctx).stdout, /DEMO-1 +done/);
+  // As on a machine that did not deliver it: the record names the PR only.
+  const runAgain = () => {
+    editJson(path.join(ctx.repo, '.factory/state/implement/DEMO-1.json'), (j) => {
+      assert.ok(j.deliveredHead);
+      delete j.deliveredHead;
+      j.outcome = 'review-failed';
+    });
+    return implement(ctx, { args: ['implement', 'run', 'DEMO-1', '--pr', '--force'], script: { ...SCRIPT, implementer: [{ result: { status: 'done', reason: 'nothing to change' } }] } });
+  };
+  const r = runAgain();
+  assert.match(r.stdout, /DEMO-1 +pair-exhausted/, `${r.stdout}\n${r.stderr}\n${r.implLog.slice(-3000)}`);
+  assert.deepEqual(r.state.events.map((e) => e.what), ['opened-ready', 'draft']);
+  assert.equal(r.record.reopenedPr, 'https://github.com/acme/shop/pull/1');
+  // What a failed attempt committed and never pushed was not delivered: it is this run's change, and its verifiers judge it.
+  const wt = path.join(ctx.root, 'shop-worktrees', 'demo-1');
+  write(wt, 'src/Basket/Coupons.cs', '// a failed attempt\n');
+  sh(wt, 'git', ['commit', '-qam', 'a failed attempt']);
+  const last = runAgain();
+  assert.match(last.stdout, /DEMO-1 +done/, `${last.stdout}\n${last.stderr}\n${last.implLog.slice(-3000)}`);
+  assert.deepEqual(last.state.events.map((e) => e.what), ['opened-ready', 'draft', 'ready']);
 });
 
 test('CI never turns green on the branch: no PR at all, the branch is pushed, the run is not delivered', { timeout: 3_600_000 }, () => {

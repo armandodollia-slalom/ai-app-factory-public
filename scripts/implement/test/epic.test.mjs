@@ -22,6 +22,8 @@ import { groupRow, labelDecisions } from '../lib/decisions.mjs';
 import { failedResults } from '../lib/board-events.mjs';
 import { planTask } from '../lib/tasks.mjs';
 import { prCheckHold } from '../lib/implement.mjs';
+import { cleanCodeSeatAnswer } from '../../pipeline/test/fixtures/clean-code-seat.mjs';
+import { RESOLVES_ANSWER, isResolvesQuestion } from '../../pipeline/test/fixtures/resolves-question.mjs';
 
 // Hermetic: no test here reaches the code host. A `gh` first on PATH records any call and fails it; every host read the
 // epic route makes goes through its injected deliveryIo (the red-branch remedy's open-PR lookup made a real `gh pr list`).
@@ -1166,6 +1168,37 @@ test('feature epic, prs grouped: the orchestrator groups the stories; a journey 
   assert.deepEqual(unitState(env, 'orders').deps, ['browse']);
   assert.ok(!f.order.some((o) => o[0] === 'assess'));
   assert.ok(f.order.filter((o) => o[0] === 'open').length === 2);
+});
+
+test('a foundation whose first run stopped is judged from where it started: what that run committed is not "no changes"', async () => {
+  const env = makeRepo();
+  const note = { ...featureNote, foundation: { goal: 'shared money type', acceptance: ['Money exists'], owns: ['src/Shared/**'], reason: 'both need it' } };
+  const run = async (foundation, verdict) => {
+    const judged = [];
+    const agent = async (config, opts) => {
+      if (isResolvesQuestion(opts.task)) return { ok: true, status: 0, output: RESOLVES_ANSWER, version: 'v1' };
+      const seat = cleanCodeSeatAnswer(opts, {});
+      if (seat) return seat;
+      let out = note;
+      if (opts.name === 'pair-verifier') {
+        judged.push(opts.task);
+        out = verdict;
+      } else if (/shared money type/.test(opts.task)) {
+        foundation(opts);
+        out = { status: 'done', reason: 'ok' };
+      }
+      return { ok: true, status: 0, output: result(out), version: 'v1' };
+    };
+    const f = fakeDeps(note, { ...fakeWorker(), runAgent: agent });
+    const r = await epicRun(env, f);
+    return { r, judged, state: loadEpicRun(env.config, 'epic-shop').foundation };
+  };
+  const first = await run((o) => write(o.cwd, 'src/Shared/Money.cs', '// money\n'), { score: 3, verdict: 'CHANGES_REQUESTED', summary: 'no', findings: [{ severity: 'blocking', resolves: 'code', category: 'correctness', file: 'src/Shared/Money.cs', line: 1, issue: 'no currency', fix: 'add it' }] });
+  assert.equal(first.state.status, 'failed', JSON.stringify(first.r));
+  const second = await run(() => {}, { score: 10, verdict: 'APPROVED', summary: 'ok', findings: [] });
+  assert.equal(second.state.status, 'approved', JSON.stringify(second.state));
+  assert.equal(second.judged.length, 1);
+  assert.match(second.judged[0], /src\/Shared\/Money\.cs/);
 });
 
 test('feature epic, prs grouped: a group over the cap, or a foundation, is rejected; a grouping rejected twice falls back to one PR per story', async () => {

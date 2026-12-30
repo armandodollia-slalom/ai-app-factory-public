@@ -821,7 +821,7 @@ the allowed values, and a name not listed here.
 | `implement.maxConcurrentPairs` | The most verifier pairs of one ticket running at once. | whole number | whole number of 1 or more | `2` | `IMPLEMENT_MAX_PAIRS` |
 | `implement.maxConcurrentAgents` | The most agents running at once on the machine. | whole number | whole number of 1 or more | `6` | `IMPLEMENT_MAX_AGENTS` |
 | `implement.maxTakeovers` | How many times the orchestrator may take over a subtask its pair could not finish. | whole number | whole number of 0 or more | `1` | none |
-| `implement.maxAgentRunsPerStory` | The most agent runs one ticket may use. | whole number | whole number of 1 or more | `20` | none |
+| `implement.maxAgentRunsPerStory` | The most agent runs one ticket may use; a council sitting counts as one run, however many seats it has. | whole number | whole number of 1 or more | `20` | none |
 | `implement.storyWallClockSec` | The longest one ticket's implementation may take. | whole number | whole number of 1 or more seconds | `10800` | none |
 | `implement.prepareCmd` | A shell command run in each new ticket and subtask worktree (a failure is logged, not fatal). | text | text, or `null` | `null` | none |
 | `implement.checks` | Shell commands (`{ name, cmd }`) run in the worktree after every pair round; a failure fails the round. | list | list of object | `[]` | none |

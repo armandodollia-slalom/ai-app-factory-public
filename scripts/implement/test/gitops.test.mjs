@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { commitAll } from '../lib/gitops.mjs';
+import { commitAll, workStart } from '../lib/gitops.mjs';
 import { scopeViolations } from '../lib/plan.mjs';
 
 const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8' });
@@ -40,6 +40,33 @@ test('commitAll never commits a graphify-out folder, at the root or below it', (
 
 test('a graphify-out folder below the root is never an out-of-scope edit', () => {
   assert.deepEqual(scopeViolations(['src/Api/graphify-out/graph.json', 'graphify-out/x.json', 'src/Web/Page.razor'], ['src/Api/**']), ['src/Web/Page.razor']);
+});
+
+// A resumed run merges what landed on its base and on the other branches it is stacked on.
+test('workStart: a branch\'s own work since a commit leaves out what was merged in since; an unknown commit means the whole branch', () => {
+  const dir = repo();
+  const commit = (branch, file) => {
+    git(dir, 'checkout', '-q', branch);
+    write(dir, file);
+    git(dir, 'add', '.');
+    git(dir, 'commit', '-q', '-m', file);
+    return git(dir, 'rev-parse', 'HEAD').trim();
+  };
+  const own = (from) => git(dir, 'diff', '--name-only', workStart(dir, from, ['main', 'blocker']), 'HEAD').trim().split('\n');
+  git(dir, 'branch', 'blocker');
+  git(dir, 'checkout', '-q', '-b', 'story');
+  const start = commit('story', 'before.txt');
+  assert.equal(workStart(dir, start, ['main', 'blocker']), start, 'nothing merged since: the commit itself');
+  commit('story', 'own.txt');
+  commit('main', 'base.txt');
+  commit('blocker', 'blocker.txt');
+  git(dir, 'checkout', '-q', 'story');
+  git(dir, 'merge', '-q', '--no-edit', 'main');
+  git(dir, 'merge', '-q', '--no-edit', 'blocker');
+  assert.deepEqual(own(start), ['own.txt']);
+  assert.deepEqual(own(null), ['before.txt', 'own.txt']);
+  assert.deepEqual(own('f'.repeat(40)), ['before.txt', 'own.txt']);
+  assert.equal(workStart(dir, null, ['no-such-branch']), null);
 });
 
 // Dogfood BUG-10: the retro ran before the PR merged and saw none of the story's feature verification,

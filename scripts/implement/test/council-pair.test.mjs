@@ -129,9 +129,25 @@ test('a three-member council on claude, codex and copilot verifies a pair: paral
   assert.match(second.task, /\[raised by opus, sol\]/);
   // 6 member runs, plus the follow-up question for `resolves` to the two members whose round-1 finding lacked it.
   // The clean-code seat's two runs count too.
-  assert.equal(ctx.metrics.byRole.verifier, 10, 'every member is an agent run of the story (maxAgentRunsPerStory), the resolves question too');
+  assert.equal(ctx.metrics.byRole.verifier, 10, 'every member is an agent run of the story in its metrics, the resolves question too');
   const rounds = readJsonl(path.join(env.repo, '.factory/metrics/council-rounds.jsonl'));
   assert.deepEqual(rounds.map((x) => [x.stage, x.step, x.round, x.pass, x.members.map((m) => m.score).join(',')]), [['pairVerify', 'api', 1, false, '6,5,9,10'], ['pairVerify', 'api', 2, true, '9,10,9,10']]);
+});
+
+test('a council sitting counts once against the run budget, however many seats it has, and is never split by it', async () => {
+  const env = makeRepo();
+  const council = { members: MEMBERS, stages: { pairVerify: {} } };
+  const agents = fakeAgents({
+    implementer: [async () => plan([sub('api', ['src/Catalog.API/**'])])],
+    'pair-implementer': [writeIn('src/Catalog.API/Api.cs', 'v1'), writeIn('src/Catalog.API/Api.cs', 'v2')],
+    ...Object.fromEntries(MEMBERS.map((m, i) => [`pair-verifier@${m.name}`, [async () => (i ? verdict(9) : verdict(6, [bug])), async () => verdict(9)]])),
+  });
+  // The plan, the seat selection's two runs, two implementer runs and two sittings.
+  const ctx = context(env, makeConfig(env.repo, council, { maxAgentRunsPerStory: 7 }), agents);
+  const r = await orchestrate(ctx);
+  assert.ok(r.ok, JSON.stringify(r));
+  assert.ok(ctx.metrics.agentRuns > 7, `every seat is still counted in the metrics (${ctx.metrics.agentRuns})`);
+  assert.equal(ctx.runsSpent, 7);
 });
 
 test('implement.maxCouncilRounds limits the pair for any council size, and at the limit the pair escalates exactly as before', async () => {
@@ -299,6 +315,7 @@ test('a pair council does not block, in a later round, the change an earlier rou
   assert.match(agents.calls.filter((c) => c.name === 'pair-implementer')[1].task, /### Say which lines answer which finding[\s\S]*pairVerify--DEMO-1--api\.json[\s\S]*`api-r1-1`/);
   const rounds = readJsonl(path.join(env.repo, '.factory/metrics/council-rounds.jsonl'));
   assert.deepEqual(rounds.map((x) => [x.kind ?? 'round', x.round, x.pass ?? null, x.earlierRound ?? x.covered ?? 0]), [['round', 1, false, 0], ['adjudication', 2, null, 1], ['round', 2, true, 1]]);
+  assert.equal(ctx.runsSpent, 7, 'the adjudication is part of the second round\'s sitting: the plan, the seat selection\'s two runs, two implementer runs, two sittings');
   const adj = agents.calls.filter((c) => /^# Council adjudication/.test(c.task));
   assert.deepEqual(adj.map((c) => [c.member, c.mode]), [['opus', 'read'], ['sol', 'read'], ['clean-code', 'read']]);
 });

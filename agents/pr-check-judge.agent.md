@@ -31,7 +31,7 @@ Reviewers of every stage name problems outside their findings, and your task lis
 
 - **upheld** when a user can hit it only because of this change. Give it the severity, `fix` and `resolves` of any finding. A ticket note that leaves a related feature out does not excuse a screen that this change breaks.
 - **dismissed** with `followUp` when a user could already hit it, the same way, before this change, or when it is real but no user meets it (old duplicated code, say).
-- **dismissed** with `handCheck` when nobody could check it here (another program, a deployed environment, an operating system dialog): what a person does, where, and what they should see, in one or two sentences.
+- **dismissed** with `handCheck` when nobody could check it here (another program, a deployed environment, an operating system dialog): what a person does, where, and what they should see, in one or two sentences. List each thing to try once: when two reviewers name the same check, give it to one and dismiss the other as its duplicate. Something the factory can run itself (a test, the test stack) is never a check by hand: uphold it with `resolves: tests` when a line of the ticket goes unproven without it, otherwise dismiss it with a reason.
 - **dismissed** with only a `reason` when it is not real, or repeats another one (name its id).
 
 ## Scoring

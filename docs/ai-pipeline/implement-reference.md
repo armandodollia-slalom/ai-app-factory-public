@@ -27,7 +27,7 @@
 | `maxConcurrentAgents` | 6 | Agent runs wait for a slot (machine-wide, across stories) |
 | `maxCouncilRounds` | 3 | The pair escalates to the orchestrator (the pair's council passes at `councilPassScore`, 9.5) |
 | `maxTakeovers` | 1 | A second takeover is refused; the subtask fails |
-| `maxAgentRunsPerStory` | 20 | Story ends `limit-agent-runs` (every harness-run agent counts, including the orchestrator's integration and fix runs; review and feature verification agents are their stages' own) |
+| `maxAgentRunsPerStory` | 20 | Story ends `limit-agent-runs` (every harness-run agent counts, a council sitting as one, including the orchestrator's integration and fix runs; review and feature verification agents are their stages' own) |
 | `storyWallClockSec` | 10800 | The usual budget; the story ends `limit-wall-clock` only at `agent.supervisor.ceilingFactor` (10) times it; agent limits are clipped to the time left |
 | `timeoutsSec.planner`, `orchestrator`, `pairImplementer`, `pairVerifier`, `pairUiVerifier`, `checks` | 1800, 3600, 1800, 600, 1200, 1800 | Per run: an agent is stopped when it makes no progress for `agent.supervisor.idleSec` (1800) or at `ceilingFactor` times its limit ([Slow agents](implement.md#slow-agents-never-change-an-outcome)) |
 

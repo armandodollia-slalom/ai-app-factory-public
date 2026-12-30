@@ -37,6 +37,9 @@ test('escalation-resolved is permission to re-run: no resume of the old run, as 
   assert.equal(by['BUG-1'].resume, false, 'the earlier run record is ignored, like --force');
   assert.equal(by['BUG-2'].resolved, false);
   assert.equal(by['BUG-2'].resume, true);
+  // A run stopped at its budget goes on from its plan and merged subtasks: a person's answer does not start it over.
+  fs.writeFileSync(path.join(runs, 'BUG-1.json'), JSON.stringify({ key: 'BUG-1', worktree: dir, status: 'finished', outcome: 'limit-agent-runs' }));
+  assert.equal(plan(config, [path.join(dir, 'BUG-1')])[0].resume, true);
   fs.rmSync(dir, { recursive: true, force: true });
 });
 

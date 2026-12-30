@@ -3,7 +3,7 @@
 import { gateStagedRecords } from '../../pipeline/lib/record-gate.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
-import { addWorktree, git, revExists, worktreeChanges } from '../../pipeline/lib/git.mjs';
+import { addWorktree, forkPoint, git, revExists, worktreeChanges } from '../../pipeline/lib/git.mjs';
 import { copyOverlay } from '../../pipeline/lib/overlay.mjs';
 import { gateStaged } from '../../pipeline/lib/analysis/commit-gate.mjs';
 import { repoSettings } from '../../pipeline/lib/config.mjs';
@@ -50,11 +50,30 @@ export function commitRecords(cwd, message = 'Pipeline records') {
   return commitAll(cwd, message, [dir]);
 }
 
-export const headSha = (cwd) => git(cwd, ['rev-parse', 'HEAD']).stdout.trim();
+export const headSha = (cwd, rev = 'HEAD') => git(cwd, ['rev-parse', rev]).stdout.trim();
 
 export function filesChanged(cwd, base, to = 'HEAD') {
   const r = git(cwd, ['diff', '--name-only', base, to]);
   return r.status === 0 ? r.stdout.split('\n').filter(Boolean) : [];
+}
+
+// The commit to compare a branch's own work since `from` with. A resumed run takes what landed meanwhile on its base and
+// on the other branches it is stacked on (`bases`, the base first), so that is `from` with the same merges made: nothing
+// another ticket changed shows as this branch's. The base's fork point instead of `from` (the whole branch is compared)
+// when `from` is unknown, is no commit of the branch any more, or does not merge cleanly; null without either.
+export function workStart(cwd, from, bases) {
+  const contains = (commit, other) => git(cwd, ['merge-base', '--is-ancestor', other, commit]).status === 0;
+  const withMerged = (start, forks) => forks.reduce((at, fork) => {
+    if (!at || contains(at, fork)) return at;
+    const tree = git(cwd, ['merge-tree', '--write-tree', at, fork]);
+    if (tree.status !== 0) return null;
+    const commit = git(cwd, ['commit-tree', tree.stdout.split('\n')[0].trim(), '-p', at, '-p', fork, '-m', 'The work before, with what was merged since'], { env: commitEnv });
+    return commit.status === 0 ? commit.stdout.trim() : null;
+  }, start);
+  const [fork, ...others] = bases.map((b) => (b ? forkPoint(cwd, b) : null));
+  const merged = others.filter(Boolean);
+  const known = from && contains('HEAD', from);
+  return (known && withMerged(from, [fork, ...merged].filter(Boolean))) || (fork && withMerged(fork, merged)) || fork;
 }
 
 // What the work in a worktree changed since `base`, committed or not, without what harness commits leave out.

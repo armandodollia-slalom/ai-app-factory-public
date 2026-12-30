@@ -248,7 +248,7 @@ function resumeInBackground(config, key, { keep = false } = {}) {
 
 async function main() {
   const [command, ...rest] = process.argv.slice(2);
-  const { positional, flags } = parseArgs(rest, new Set(['parallel', 'base', 'since', 'file', 'branch', 'worktree', 'result', 'merge', 'story', 'epic', 'prs', 'epic-note', 'epic-branch']));
+  const { positional, flags } = parseArgs(rest, new Set(['parallel', 'base', 'since', 'file', 'branch', 'worktree', 'result', 'merge', 'story', 'epic', 'prs', 'epic-note', 'epic-branch', 'reopened-pr']));
   if (!command || command === 'help' || flags.help) {
     console.log(USAGE);
     return 0;

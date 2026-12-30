@@ -6,7 +6,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { blockersOf, collectStories, orderStories, worktreeFor } from '../lib/batch.mjs';
 import { implChanges } from '../../pipeline/lib/git.mjs';
-import { approvedOnDisk, loadRun, plan, recordUnrun, skippedOutcome } from '../lib/implement.mjs';
+import { approvedOnDisk, loadRun, plan, recordUnrun, saveRun, skippedOutcome, startWorker } from '../lib/implement.mjs';
 
 function storiesDir(stories) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'implement-unit-'));
@@ -48,7 +48,7 @@ test('stories run after their in-batch blockers, stack on the blocker that alrea
 });
 
 test('a later run resumes the stories an interrupted run left part-way, in their worktree', () => {
-  const dir = storiesDir({ 'B-1-a.md': '# B-1 A\n', 'B-2-b.md': '# B-2 B\n', 'B-3-c.md': '# B-3 C\n' });
+  const dir = storiesDir({ 'B-1-a.md': '# B-1 A\n', 'B-2-b.md': '# B-2 B\n', 'B-3-c.md': '# B-3 C\n', 'B-4-d.md': '# B-4 D\n' });
   const config = { baseRef: 'origin/main', root: dir, stateDir: '.factory/state', implement: { branchPrefix: 'feat/', worktreeDir: '../{repo}-wt' } };
   const runs = path.join(dir, '.factory/state', 'implement');
   fs.mkdirSync(runs, { recursive: true });
@@ -56,8 +56,9 @@ test('a later run resumes the stories an interrupted run left part-way, in their
   record('B-1', { status: 'running' });
   record('B-2', { status: 'finished', outcome: 'fv-crashed' });
   record('B-3', { status: 'finished', outcome: 'review-failed' });
+  record('B-4', { status: 'finished', outcome: 'limit-agent-runs' });
   const by = Object.fromEntries(plan(config, [dir]).map((s) => [s.key, s]));
-  assert.deepEqual([by['B-1'].resume, by['B-2'].resume, by['B-3'].resume], [true, true, false]);
+  assert.deepEqual([by['B-1'].resume, by['B-2'].resume, by['B-3'].resume, by['B-4'].resume], [true, true, false, true]);
   assert.equal(plan(config, [dir], { force: true })[0].resume, false, '--force starts over');
   // A record that never got its worktree resumes in the story's own worktree path.
   const wt = worktreeFor(config, { key: 'B-1' });
@@ -65,6 +66,22 @@ test('a later run resumes the stories an interrupted run left part-way, in their
   fs.writeFileSync(path.join(runs, 'B-1.json'), JSON.stringify({ key: 'B-1', status: 'finished', outcome: 'error' }));
   assert.equal(plan(config, [dir])[0].resume, true);
   fs.rmSync(wt, { recursive: true, force: true });
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('a reopened ticket\'s run knows the head it delivered, also after an attempt that failed; a fresh start of another ticket knows none', async () => {
+  const dir = storiesDir({ 'worker.mjs': '' });
+  const config = { root: dir, stateDir: '.factory/state' };
+  const pr = 'https://github.com/acme/shop/pull/1';
+  const start = async (key, reopenedPr) => {
+    await startWorker(config, { key, file: 'x', base: 'main', branch: 'b', worktree: dir, reopenedPr }, { script: path.join(dir, 'worker.mjs') });
+    return loadRun(config, key).deliveredHead;
+  };
+  for (const key of ['B-1', 'B-2']) saveRun(config, key, { status: 'finished', outcome: 'done', pr, deliveredHead: 'abc1234' });
+  assert.equal(await start('B-1', pr), 'abc1234');
+  assert.equal(loadRun(config, 'B-1').outcome, 'error', 'the worker ended without a result');
+  assert.equal(await start('B-1', pr), 'abc1234');
+  assert.equal(await start('B-2'), undefined);
   fs.rmSync(dir, { recursive: true, force: true });
 });
 

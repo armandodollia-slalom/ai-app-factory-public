@@ -198,9 +198,13 @@ session say so; `factory resume` restarts the batch in the background and `imple
 
 - **Tickets that finished** `done` stay done (their branch on the remote counts once the local one is removed after
   delivery, see [disk.md](disk.md#after-a-delivery)), and dependents still stack on them (`--force` redoes them).
-- **Tickets in progress**, or that ended `error`, `fv-crashed`, `fv-not-started` or `fv-timed-out`, resume in their
-  worktree. If the review had already approved the code, the run goes straight to the tests. An orchestrated
-  ticket does not plan again: the orchestrator continues from what is on the branch.
+- **Tickets in progress**, or that ended `error`, `fv-crashed`, `fv-not-started`, `fv-timed-out`, `limit-agent-runs` or
+  `limit-wall-clock`, resume in their worktree. If the review had already approved the code, the run goes straight to the
+  tests. An orchestrated ticket does not plan again: the orchestrator continues from what is on the branch.
+- **What the stopped run committed is judged too.** Verifiers compare a ticket with the commit its branch forked at (a
+  return from the PR check with the commit it was sent back at), without what was merged from the base or from the
+  tickets it is stacked on. That holds for a run started again as well, and for a change whose run failed before its
+  verifiers sat.
 - **Tickets with a standing escalation** (`fv-escalated`, `fv-blocked-on-plan`, `review-escalated`) keep that
   outcome until the escalation note is gone, a person resolves it ([escalations](escalations.md#questions-and-the-resolve-checkbox)),
   or `--force` runs them.
