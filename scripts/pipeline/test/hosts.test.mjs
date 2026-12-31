@@ -373,11 +373,15 @@ test('azure-devops: every method against an Azure DevOps Server under /tfs', asy
   assert.equal(await host.repo.defaultBranch(), 'main');
   assert.equal(await host.repo.file('README.md', 'main'), '# app\n');
   assert.equal(await host.repo.file('missing.md'), null);
+  const scope = [{ repositoryId: 'R1', refName: 'refs/heads/main', matchKind: 'Exact' }];
   az.state.policies = [
-    { isEnabled: true, isBlocking: true, type: { displayName: 'Minimum number of reviewers' }, settings: { minimumApproverCount: 2 } },
-    { isEnabled: true, isBlocking: true, type: { displayName: 'Status' }, settings: { statusGenre: 'factory', statusName: 'review-quorum' } },
-    { isEnabled: true, isBlocking: true, type: { displayName: 'Required reviewers' }, settings: {} },
-    { isEnabled: false, isBlocking: true, type: { displayName: 'Build' }, settings: { displayName: 'ci' } },
+    { isEnabled: true, isBlocking: true, type: { displayName: 'Minimum number of reviewers' }, settings: { scope, minimumApproverCount: 2 } },
+    { isEnabled: true, isBlocking: true, type: { displayName: 'Status' }, settings: { scope, statusGenre: 'factory', statusName: 'review-quorum' } },
+    { isEnabled: true, isBlocking: true, type: { displayName: 'Required reviewers' }, settings: { scope } },
+    { isEnabled: false, isBlocking: true, type: { displayName: 'Build' }, settings: { scope, displayName: 'ci' } },
+    // Of the same project: another repository's, and another branch's.
+    { isEnabled: true, isBlocking: true, type: { displayName: 'Build' }, settings: { scope: [{ repositoryId: 'R2', refName: 'refs/heads/main', matchKind: 'Exact' }], buildDefinitionId: 20 } },
+    { isEnabled: true, isBlocking: true, type: { displayName: 'Build' }, settings: { scope: [{ repositoryId: 'R1', refName: 'refs/heads/releases', matchKind: 'Prefix' }], buildDefinitionId: 30 } },
   ];
   assert.deepEqual(await host.repo.branchProtection('main'), { enforced: true, branch: 'main', requiredChecks: ['factory/review-quorum'], requiredApprovals: 2, codeOwnerReview: true });
   await host.repo.ensureLabel('x');
@@ -417,6 +421,14 @@ test('azure-devops: a Status policy that waits again after a push, or is rejecte
   }
 });
 
+test('azure-devops: the files of a pull request are all of them, past the 100 a page holds', async () => {
+  const host = hostFor(azConfig(), { remote: '', sleep: noSleep });
+  const { number } = await host.pr.open({ head: 'feat/big', title: 'Big' });
+  Object.assign(az.state.prs.get(number), { iterations: [{ id: 1 }], changes: Array.from({ length: 2101 }, (_, i) => ({ item: { path: `/src/${i}.js` }, changeType: 'edit' })) });
+  const files = await host.pr.files(number);
+  assert.deepEqual([files.length, new Set(files.map((f) => f.path)).size], [2101, 2101]);
+});
+
 // Azure Repos runs no build validation on a draft by itself, so a draft's checks never turned green.
 test('azure-devops: startChecks queues each build that has not started on the head, once, and says which it could not', async () => {
   const host = hostFor(azConfig(), { remote: '', sleep: noSleep });
@@ -439,6 +451,74 @@ test('azure-devops: startChecks queues each build that has not started on the he
   assert.deepEqual((await host.pr.checks(number)).filter((c) => /^red/.test(c.name)).map((c) => [c.name, c.status]), [['red-before', 'pending'], ['red', 'completed']], 'a red build of an earlier head is not this head\'s');
   assert.deepEqual(await host.pr.startChecks(number), { started: ['new', 'expired', 'old-head', 'red-before'], refused: ['refused'] });
   assert.deepEqual(await host.pr.startChecks(number), { started: [], refused: ['refused'] }, 'a started build is not queued again');
+});
+
+// A repository that asks for every comment to be resolved blocks the merge on a bot's open one.
+test('azure-devops: reviewThreads gives each thread with its people, and resolveThread replies once, then resolves', async () => {
+  const host = hostFor(azConfig(), { remote: '', sleep: noSleep });
+  const { number } = await host.pr.open({ head: 'feat/threads', title: 'Threads' });
+  const text = (content, uniqueName) => ({ content, commentType: 'text', author: { displayName: uniqueName.split('@')[0], uniqueName } });
+  const pr = az.state.prs.get(number);
+  pr.threads.push(
+    { id: 61, status: 'active', threadContext: { filePath: '/src/a.spec.ts', rightFileStart: { line: 496, offset: 7 } }, comments: [text('Prefer x', 'svc-scan@acme.test'), { content: 'joined', commentType: 'system', author: { uniqueName: 'bob@acme.test' } }, { ...text('oops', 'bob@acme.test'), isDeleted: true }] },
+    { id: 62, status: 'pending', threadContext: { filePath: '/src/b.ts' }, comments: [text('Add tests', 'svc-scan@acme.test'), text('why?', 'bob@acme.test')] },
+    { id: 63, status: 'closed', threadContext: null, comments: [text('done', 'svc-scan@acme.test')] },
+    { id: 64, threadContext: null, comments: [{ content: 'Policy status has been updated', commentType: 'system', author: { uniqueName: 'bob@acme.test' } }] },
+  );
+  assert.equal(host.capabilities.resolveThreads, true);
+  assert.deepEqual(await host.pr.reviewThreads(number), [
+    { id: '61', path: 'src/a.spec.ts', line: 496, open: true, comments: [{ author: 'svc-scan@acme.test', body: 'Prefer x' }] },
+    { id: '62', path: 'src/b.ts', line: null, open: true, comments: [{ author: 'svc-scan@acme.test', body: 'Add tests' }, { author: 'bob@acme.test', body: 'why?' }] },
+    { id: '63', path: null, line: null, open: false, comments: [{ author: 'svc-scan@acme.test', body: 'done' }] },
+  ], 'a system note and a deleted comment are nobody\'s answer, and a thread of only those is none');
+  await host.pr.resolveThread(number, '61', { reply: 'Fixed in abc1234.' });
+  const [t] = (await host.pr.reviewThreads(number)).filter((x) => x.id === '61');
+  assert.deepEqual([t.open, t.comments.at(-1).body, pr.threads[0].status], [false, 'Fixed in abc1234.', 'fixed']);
+  await host.pr.resolveThread(number, '62', {});
+  assert.deepEqual([pr.threads[1].status, pr.threads[1].comments.length], ['fixed', 2], 'no reply: only resolved');
+  // The server took the reply and the answer was lost: sending it again would answer twice.
+  pr.threads[0].status = 'active';
+  az.state.gatewayTimeouts = 1;
+  await assert.rejects(host.pr.resolveThread(number, '61', { reply: 'Again.' }), /HTTP 504/);
+  assert.equal(pr.threads[0].comments.filter((c) => c.content === 'Again.').length, 1);
+});
+
+test('azure-devops: a reply whose answer never came is not sent again', async () => {
+  const sent = [];
+  const fetch = async (url, { method }) => {
+    sent.push(method);
+    throw new Error('socket hang up');
+  };
+  const host = hostFor(azConfig(), { remote: '', sleep: noSleep, fetch });
+  await assert.rejects(host.pr.resolveThread(5, '61', { reply: 'Changed.' }), /socket hang up/);
+  assert.deepEqual(sent, ['POST']);
+});
+
+test('github: reviewThreads reads every page with the logins as the API names them; resolveThread replies and resolves in one call', async () => {
+  const calls = [];
+  const node = (id, isResolved, authors, line = 3) => ({ id, isResolved, path: 'a.js', line, originalLine: 9, comments: { nodes: authors.map(([login, type]) => ({ body: `by ${login}`, author: login && { login, __typename: type } })) } });
+  const page = (nodes) => ({ data: { repository: { pullRequest: { reviewThreads: { nodes } } } } });
+  const gh = (args) => {
+    calls.push(args);
+    return { status: 0, stderr: '', stdout: /mutation/.test(args.join(' ')) ? '{"data":{}}' : JSON.stringify([page([node('T1', false, [['scanner', 'Bot'], ['alice', 'User']])]), page([node('T2', true, [[null]], null)])]) };
+  };
+  const host = hostFor({ host: { type: 'github', repo: 'acme/shop' } }, { gh, remote: '' });
+  assert.equal(host.capabilities.resolveThreads, true);
+  assert.deepEqual(await host.pr.reviewThreads('https://github.com/acme/shop/pull/5'), [
+    { id: 'T1', path: 'a.js', line: 3, open: true, comments: [{ author: 'scanner[bot]', body: 'by scanner' }, { author: 'alice', body: 'by alice' }] },
+    { id: 'T2', path: 'a.js', line: 9, open: false, comments: [{ author: null, body: 'by null' }] },
+  ]);
+  assert.ok(calls[0].includes('--paginate') && calls[0].includes('number=5') && calls[0].includes('owner=acme'), calls[0].join(' '));
+  await host.pr.resolveThread(5, 'T1', { reply: 'Fixed in abc1234.' });
+  assert.equal(calls.length, 2);
+  assert.match(calls[1].join(' '), /addPullRequestReviewThreadReply.*resolveReviewThread/s);
+  assert.ok(calls[1].includes('id=T1') && calls[1].includes('body=Fixed in abc1234.'));
+  await host.pr.resolveThread(5, 'T1', {});
+  assert.doesNotMatch(calls[2].join(' '), /addPullRequestReviewThreadReply/);
+});
+
+test('a host that cannot resolve a review thread says so', () => {
+  for (const type of ['gitlab', 'bitbucket']) assert.equal(hostFor({ host: { type, repo: 'acme/shop' } }, { remote: '' }).capabilities.resolveThreads, false, type);
 });
 
 // Azure Repos refuses a pull request description over 4,000 characters.
@@ -646,11 +726,15 @@ test('review-gate enforce on Azure DevOps: a blocking Status policy for factory/
   const server = await fakeAzure('/tfs2');
   try {
     const host = hostFor({ host: { type: 'azure-devops', url: server.url, repo: 'coll/Shop/app', token: '${HOSTS_TEST_AZ}' } }, { remote: '', sleep: noSleep });
+    // Another repository of the project has the policy already: it is not this one's.
+    const other = { id: 1, isEnabled: true, isBlocking: true, type: { id: 'cbdc66da-9728-4af8-aada-9a5a32e4a226' }, settings: { statusName: 'review-quorum', statusGenre: 'factory', scope: [{ repositoryId: 'R2', refName: 'refs/heads/main', matchKind: 'exact' }] } };
+    server.state.policies.push(structuredClone(other));
     const dry = await host.repo.enforceReviewGate({ codeOwners: true, dryRun: true });
     assert.equal(dry.action, 'would-create');
-    assert.equal(server.state.policies.length, 0, 'a dry run changes nothing');
+    assert.equal(server.state.policies.length, 1, 'a dry run changes nothing');
     const done = await host.repo.enforceReviewGate({ codeOwners: true });
     assert.equal(done.action, 'created');
+    assert.deepEqual(server.state.policies.shift(), other, 'the other repository\'s policy is as it was');
     const [policy] = server.state.policies;
     assert.deepEqual([policy.isBlocking, policy.isEnabled, policy.settings.statusGenre, policy.settings.statusName, policy.settings.scope[0].refName], [true, true, 'factory', 'review-quorum', 'refs/heads/main']);
     assert.match(done.manual.join('\n'), /Required reviewers policy on main/);

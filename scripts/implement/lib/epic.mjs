@@ -72,6 +72,9 @@ export const epicShape = (config, epicKey, tickets, prs = null) => loadEpicRun(c
 
 export const listEpicRuns = (config) => (fs.existsSync(epicsDir(config)) ? fs.readdirSync(epicsDir(config)).filter((f) => f.endsWith('.json') && !f.endsWith('.note.json')).map((f) => readJson(path.join(epicsDir(config), f), null)).filter((s) => s?.epic) : []);
 
+// Whether a run of the epic ended inside a unit's delivery: there is work left though every ticket is done.
+export const unitDied = (config, epicKey) => Object.values(loadEpicRun(config, epicKey)?.units ?? {}).some((u) => u.status === 'running' && Boolean(u.delivery?.phase));
+
 export const epicBranchFor = (config, epicKey) => `${setting(config, 'implement.epic.branchPrefix')}${epicSlug(epicKey)}`;
 export const epicWorktreeFor = (config, epicKey) => worktreeFor(config, { key: `epic-${epicSlug(epicKey)}` });
 export const groupBranchFor = (config, epicKey, id, { feature = false } = {}) => (feature ? `${setting(config, 'implement.branchPrefix')}${epicSlug(epicKey)}--${id}` : `${setting(config, 'implement.epic.bugfixPrefix')}${epicSlug(epicKey)}/${id}`);
@@ -779,7 +782,9 @@ async function deliverUnit(env, unit, units, epicWt) {
   // Any delivery that already pushed (a PR or not) reads the remote's head of the branch first; unreadable stops.
   let remoteMoved = false;
   if (openPr || (env.pr && !prsDisabled() && (prior.delivery?.pr || prior.delivery?.phase))) {
-    const taken = (deps.remoteHead ?? takeRemoteHead)(unit.worktree, unit.branch);
+    const d = prior.delivery ?? {};
+    const inWait = ['ci-wait', 'draft-back'].includes(d.phase);
+    const taken = (deps.remoteHead ?? takeRemoteHead)(unit.worktree, unit.branch, { unfinished: inWait && !only ? d.deliveredHead : null });
     if (taken.stop) {
       const reason = `not continued on ${unit.branch}: ${taken.stop}; nothing ran`;
       log(reason);
@@ -790,8 +795,7 @@ async function deliverUnit(env, unit, units, epicWt) {
     // them, with its PR held first (the open-PR route below).
     // A checkout an earlier resume already brought forward is at the remote's head too: the head is also compared with
     // the commit the run itself last pushed or proved.
-    const d = prior.delivery ?? {};
-    const ours = (['ci-wait', 'draft-back'].includes(d.phase) ? d.deliveredHead : d.phase === 'branch-ci' ? d.pushedHead : d.provenHead) ?? null;
+    const ours = (inWait ? d.deliveredHead : d.phase === 'branch-ci' ? d.pushedHead : d.provenHead) ?? null;
     remoteMoved = Boolean(taken.moved || (ours && taken.head && taken.head !== ours));
     if (remoteMoved) log(`${taken.head.slice(0, 7)} pushed to ${unit.branch} meanwhile is taken; the unit's stages run again on it`);
     // A PR the earlier run opened but did not record is found first, so it is held before the stages run again.

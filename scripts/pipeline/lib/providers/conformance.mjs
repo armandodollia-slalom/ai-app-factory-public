@@ -73,6 +73,7 @@ export async function conformance(kind, adapter, { write = false, log = () => {}
     await step('pr.comments', [ctx.pr], { expect: arr, need: has, quiet: true });
     await step('pr.reviews', [ctx.pr], { expect: (v) => (Array.isArray(v) && v.every(SHAPES.review)) || 'not a list of reviews', need: has, quiet: true });
     await step('pr.reviewComments', [ctx.pr], { expect: arr, need: has, quiet: true });
+    await step('pr.reviewThreads', [ctx.pr], { expect: (v) => (Array.isArray(v) && v.every((t) => t.id && typeof t.open === 'boolean' && Array.isArray(t.comments))) || 'threads without id, open or comments', need: has, quiet: true });
     await step('pr.commits', [ctx.pr], { expect: (v) => (Array.isArray(v) && v.every((c) => c.sha)) || 'commits without sha', need: has, quiet: true });
     await step('pr.files', [ctx.pr], { expect: (v) => (Array.isArray(v) && v.every((f) => f.path)) || 'files without path', need: has, quiet: true });
     await step('pr.diff', [ctx.pr], { expect: (v) => typeof v === 'string' || 'not text', need: has, quiet: true });
@@ -103,7 +104,7 @@ export async function conformance(kind, adapter, { write = false, log = () => {}
       await step('pr.close', [n, { comment: 'factory adapter check done; closing.' }], { need: open, quiet: true });
       if (pushed) git.deleteBranch(branch);
     }
-    for (const op of ['pr.merge', 'pr.cancelAutoMerge', 'pr.uploadAttachment', 'issues.create', 'repo.enforceReviewGate']) if (!results.some((r) => r.op === op)) record(op, 'skipped', op === 'pr.merge' ? 'never merged by a check (the review gate exercises it)' : 'not exercised by a check (it changes the repository)');
+    for (const op of ['pr.merge', 'pr.cancelAutoMerge', 'pr.uploadAttachment', 'pr.resolveThread', 'issues.create', 'repo.enforceReviewGate']) if (!results.some((r) => r.op === op)) record(op, 'skipped', op === 'pr.merge' ? 'never merged by a check (the review gate exercises it)' : 'not exercised by a check (it changes the repository)');
   }
 
   if (kind === 'tracker') {

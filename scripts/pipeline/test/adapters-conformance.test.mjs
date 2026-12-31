@@ -128,6 +128,22 @@ test('CI systems: GitLab CI, Azure Pipelines, Jenkins, CircleCI and Bitbucket Pi
   assert.deepEqual(ciFor(cases[3][1], { remote: '', host: fakeHost }).expected({ head: SHA }).map((w) => w.name), ['build']);
 });
 
+// The first Azure delivery's wait never ended: the policies came from the whole project, and no build was matched to the head.
+test('Azure Pipelines: a head owes the policies of its own repository and target branch, and its builds are the ones queued for it', async () => {
+  const az = await fake('azure', `Basic ${Buffer.from(':az-good').toString('base64')}`);
+  process.env.FACTORY_TEST_AZ = 'az-good';
+  const ci = ciFor({ root: tmpRoot(), host: { type: 'azure-devops', url: az.url, repo: 'o/p/app', token: '${FACTORY_TEST_AZ}' }, ci: { provider: 'azure-pipelines' } }, { remote: '' });
+  // A policy only for some paths is on no other pull request: owed once it runs, like one a person queues.
+  assert.deepEqual(ci.expected({ base: 'main' }).map((w) => [w.id, w.required]), [['def-9', true], ['def-10', false], ['def-11', false]]);
+  assert.deepEqual(ci.expected({ base: 'releases/1.2' }).map((w) => w.id), ['def-30'], 'a policy for a prefix of branches');
+  const ids = (q) => ci.runs({ head: SHA, pr: 1, ...q }).map((r) => [r.id, r.sha]);
+  assert.deepEqual(ids(), [[41, SHA]], 'not the build of the head before it');
+  // The other ways a build names the head, and one that names none.
+  const build = (id, fields) => ({ id, status: 'completed', result: 'succeeded', reason: 'manual', definition: { id: 9 }, sourceBranch: 'refs/heads/feat/x', sourceVersion: 'd'.repeat(40), ...fields });
+  await az.seed({ azBuilds: [build(50, { sourceVersion: SHA }), build(51, { triggerInfo: { 'pr.sourceSha': SHA } }), build(52, { parameters: 'not JSON' }), build(53, { parameters: 'null' })] });
+  assert.deepEqual(ids({ pr: null, branch: 'feat/x' }), [[50, SHA], [51, SHA]]);
+});
+
 test('the custom adapter: the worked example script passes the tracker suite; an unknown operation is unsupported, a slow one times out', async () => {
   const root = tmpRoot();
   const store = path.join(root, 'store.json');

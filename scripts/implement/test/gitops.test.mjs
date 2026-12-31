@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { commitAll, workStart } from '../lib/gitops.mjs';
+import { commitAll, removeUnpushed, workStart } from '../lib/gitops.mjs';
 import { scopeViolations } from '../lib/plan.mjs';
 
 const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8' });
@@ -186,4 +186,38 @@ test('the PR\'s derived classes read the repository\'s configured policy folder'
   assert.equal(derivedClassesSection(dir, 'main', { runner, python, env: {} }), '## New projects and their classes');
   assert.equal(derivedClassesSection(dir, 'main', { runner, python, env: { ARCH_POLICY_DIR: 'other' } }), '## New projects and their classes');
   assert.deepEqual(seen, ['arch/policy', 'other']);
+});
+
+// A fixing round that ended early: what it left goes to a ref, never to the next commit; the run's records stay.
+test('removeUnpushed takes off half an edit too, keeps it in its ref, and leaves the records alone', () => {
+  const dir = repo();
+  write(dir, '.factory/metrics/usage.jsonl', '1\n');
+  git(dir, 'add', '.');
+  git(dir, 'commit', '-qm', 'records');
+  const start = git(dir, 'rev-parse', 'HEAD').trim();
+  const refs = () => git(dir, 'for-each-ref', '--format=%(refname)', 'refs/factory').trim();
+  write(dir, '.factory/metrics/usage.jsonl', '1\n2\n');
+  removeUnpushed(dir, 'feat/x', start);
+  assert.equal(refs(), '', 'records alone are no unfinished work');
+  write(dir, 'README.md', 'half\n');
+  write(dir, 'new.md', 'new\n');
+  git(dir, 'add', 'new.md');
+  removeUnpushed(dir, 'feat/x', start);
+  assert.equal(git(dir, 'status', '--porcelain').trim(), 'M .factory/metrics/usage.jsonl');
+  assert.deepEqual(['README.md', 'new.md'].map((f) => git(dir, 'show', `${refs()}:${f}`)), ['half\n', 'new\n']);
+});
+
+test('removeUnpushed leaves a checkout in the middle of a merge as it is', () => {
+  const dir = repo();
+  const start = git(dir, 'rev-parse', 'HEAD').trim();
+  git(dir, 'checkout', '-qb', 'other');
+  write(dir, 'README.md', 'theirs\n');
+  git(dir, 'commit', '-qam', 'theirs');
+  git(dir, 'checkout', '-q', 'main');
+  write(dir, 'README.md', 'ours\n');
+  git(dir, 'commit', '-qam', 'ours');
+  const head = git(dir, 'rev-parse', 'HEAD').trim();
+  assert.throws(() => execFileSync('git', ['merge', '-q', 'other'], { cwd: dir, stdio: 'ignore' }));
+  removeUnpushed(dir, 'feat/x', start);
+  assert.deepEqual([git(dir, 'rev-parse', 'HEAD').trim(), git(dir, 'status', '--porcelain').trim(), git(dir, 'for-each-ref', 'refs/factory')], [head, 'UU README.md', '']);
 });

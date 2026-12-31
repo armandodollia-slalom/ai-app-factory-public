@@ -19,7 +19,7 @@ import { DECISIONS_FILE, OUTCOMES_FILE, PR_CHECKS_FILE, SUBTASK_RUNS_FILE, forma
 import { listSubtaskWorktrees, removeWorktree } from './lib/gitops.mjs';
 import { board, boardEvent, claimStories, failedResults, skipRefused, syncBoard } from './lib/board-events.mjs';
 import { autoPrune } from '../factory/lib/prune.mjs';
-import { epicBranchFor, epicShape, epicToJoin, formatEpicStatus, listEpicRuns, loadEpicRun, runEpic, saveEpicRun } from './lib/epic.mjs';
+import { epicBranchFor, epicShape, epicToJoin, formatEpicStatus, listEpicRuns, loadEpicRun, runEpic, saveEpicRun, unitDied } from './lib/epic.mjs';
 import { EPIC_PRS } from './lib/epic-plan.mjs';
 import { applyEnv, backgroundResumeArgs, batchFile, cleanDeliveredBatch, markHistoryUnknown, describePlan, recoverDeadRun, formatSummary, implementStory, loadRun, plan, recordUnrun, runBatch, runsDir, saveRun, startResolvedReruns } from './lib/implement.mjs';
 import { parallelFor } from './lib/resources.mjs';
@@ -67,6 +67,10 @@ const USAGE = `Usage: node scripts/implement/implement.mjs <command> [options]
         skips the epic plan: each ticket gets its own branch and PR, and --prs is ignored. --plan forces the
         plan on. A single ticket of an epic with an epic run in progress joins that epic's branch unless
         --standalone.
+  run <KEY...> --comments [--dry-run]
+        implements nothing: sends tickets already delivered in a PR of their own back to the wait after its
+        open. Once CI is green, the open comments of the accounts in implement.ci.commentAccounts get one
+        fixing round, and the PR is ready again.
   resume [KEY] [--parallel N] [--pr] [--keep] [--background] [--stopped]
                                  continue the last run that did not finish: stories it finished are
                                  kept, interrupted ones resume in their worktree, the rest run.
@@ -122,7 +126,7 @@ function deliveryLine(config, epic, shape) {
   return shape.planned ? ['bug groups', 'Bug epic: the orchestrator groups the tickets into PRs.'] : ['bug groups (one per ticket)', 'Bug epic: one PR per ticket, in Blocked-by order.'];
 }
 
-async function runStories(config, inputs, { base, force = false, takeover = false, parallel, pr = false, keep = false, dryRun = false, extraSources = [], epicRun = null, delivery = 'story', resumeStopped = false }) {
+async function runStories(config, inputs, { base, force = false, takeover = false, parallel, pr = false, keep = false, dryRun = false, extraSources = [], epicRun = null, delivery = 'story', resumeStopped = false, comments = false }) {
   // --keep: what a delivered run made on this machine stays (for debugging); every process of the run reads it.
   if (keep) process.env.FACTORY_KEEP_LOCAL = '1';
   // Every record this run writes (usage, decisions, outcomes) says how it was delivered.
@@ -132,8 +136,9 @@ async function runStories(config, inputs, { base, force = false, takeover = fals
   // featureVerification.slots.enabled (FV_USE_SLOTS 0 or 1 overrides it) decides for every agent of the run: the stack
   // guard and teststack read it from FV_USE_SLOTS.
   exportSlots(config);
-  const stories = plan(config, inputs, { base, force, resumeStopped, checkPrState: !dryRun });
-  if (!dryRun) {
+  const stories = plan(config, inputs, { base, force, resumeStopped, checkPrState: !dryRun, comments });
+  // Sent back for its PR's comments, a ticket keeps its card and whatever a person decided on it.
+  if (!dryRun && !comments) {
     // The board: closed stories to Done and epics in step, then this machine claims the cards it runs.
     const synced = syncBoard(config.root);
     // A forced run, or one that claims cards the board could not sync first, may miss a person's rejection recorded only
@@ -154,7 +159,7 @@ async function runStories(config, inputs, { base, force = false, takeover = fals
     console.log(stories.map((s, i) => `${String(i + 1).padStart(2)}. ${s.key.padEnd(10)} ${s.skip ? `skip: ${s.skip}` : `${s.branch} <- ${groups ? 'its group branch' : "the epic's branch"}`}${s.blockedBy.length ? `  (blocked by ${s.blockedBy.join(', ')})` : ''}`).join('\n'));
   } else console.log(describePlan(stories));
   if (dryRun) return 0;
-  if (stories.every((s) => s.skip)) {
+  if (stories.every((s) => s.skip) && !(epicRun && unitDied(config, epicRun.epic.key))) {
     // An epic none of whose tickets can run because they wait for a person is waiting, said out loud and saved, never a
     // silent success (council C8 proof: the epic run printed the skip and exited 0 with no epic outcome).
     const waiting = epicRun && !epicRun.only ? stories.filter((s) => /^waiting for a person/.test(s.skip ?? '')).map((s) => s.key) : [];
@@ -266,6 +271,15 @@ async function main() {
 
   switch (command) {
     case 'run': {
+      const comments = Boolean(flags.comments);
+      if (comments && !setting(config, 'implement.ci.commentAccounts').length) {
+        console.error('implement.ci.commentAccounts names no account, so there are no comments to work on.');
+        return 2;
+      }
+      if (comments && (flags.epic || flags.force || flags.takeover)) {
+        console.error('--comments takes delivered ticket keys, without --epic, --force or --takeover.');
+        return 2;
+      }
       // One run per checkout: a second one would overwrite the batch record the first needs to resume, and treat the
       // first one's stories as interrupted (dogfood C15).
       if (!flags['dry-run']) {
@@ -329,7 +343,7 @@ async function main() {
       }
       // A single ticket (or a few) of an epic whose epic run is in progress joins that epic's branch
       // (or its PR group's branch) instead of getting a branch and PR of its own, unless --standalone.
-      if (!epicRun && planned && given.length === positional.length) {
+      if (!epicRun && !comments && planned && given.length === positional.length) {
         // A reopened bug fix of a delivered bug epic joins its PR group again while that PR is open.
         const reopen = given.some((t) => isReopened(config, t));
         const join = epicToJoin(config, given, { standalone: Boolean(flags.standalone), reopen, prOpen: (url) => prIsOpen(config, url) === true });
@@ -341,7 +355,7 @@ async function main() {
       }
       if (!flags['dry-run'] && config.baseRef.startsWith('origin/') && git(config.root, ['fetch', '-q', 'origin']).status !== 0) log('git fetch origin failed; using the local refs.');
       const parallel = parallelFor(config, flags.parallel, { dryRun: Boolean(flags['dry-run']) });
-      return runStories(config, positional, { base: flags.base ?? config.baseRef, force: Boolean(flags.force), takeover: Boolean(flags.takeover), parallel, pr: Boolean(flags.pr), keep: Boolean(flags.keep), dryRun: Boolean(flags['dry-run']), extraSources: epicDir ? [epicDir] : [], epicRun, delivery: epicRun ? 'epic' : delivery });
+      return runStories(config, positional, { base: flags.base ?? config.baseRef, force: Boolean(flags.force), takeover: Boolean(flags.takeover), parallel, comments, pr: comments || Boolean(flags.pr), keep: Boolean(flags.keep), dryRun: Boolean(flags['dry-run']), extraSources: epicDir ? [epicDir] : [], epicRun, delivery: epicRun ? 'epic' : delivery });
     }
 
     case 'resume': {

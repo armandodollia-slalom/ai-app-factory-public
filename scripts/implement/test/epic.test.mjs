@@ -796,6 +796,26 @@ test('epic resume after the open: a run that stopped while waiting on the PR con
   assert.ok(f2.order.some((o) => o[0] === 'pr-ci' && o[1].endsWith('/101')));
 });
 
+test('epic resume after a death between a fixing round\'s commit and its push: the commit comes off and the group goes on at its wait', async () => {
+  const env = makeRepo({ bugs: true });
+  const stop = ({ kind }) => {
+    if (kind === 'pr') throw new Error('the run was stopped');
+  };
+  await assert.rejects(epicRun(env, fakeDeps(twoGroups(), { startWorker: fakeWorker().startWorker, ci: stop })), /the run was stopped/);
+  const { worktree, branch, delivery } = unitState(env, 'cart');
+  git(env.tmp, 'init', '-q', '--bare', 'origin.git');
+  git(env.repo, 'remote', 'add', 'origin', path.join(env.tmp, 'origin.git'));
+  git(worktree, 'push', '-q', 'origin', `${delivery.deliveredHead}:refs/heads/${branch}`);
+  write(worktree, 'src/fix.cs', '// half a round\n');
+  git(worktree, 'add', '-A');
+  git(worktree, 'commit', '-qm', 'fix');
+  const worker = fakeWorker();
+  await epicRun(env, fakeDeps(twoGroups(), { startWorker: worker.startWorker, remoteHead: undefined }));
+  assert.deepEqual([unitState(env, 'cart').outcome, git(worktree, 'rev-parse', 'HEAD')], ['done', delivery.deliveredHead], unitState(env, 'cart').reason);
+  assert.ok(!worker.calls.some((c) => ['BUG-1', 'BUG-2'].includes(c.key)));
+  assert.match(git(worktree, 'log', '--format=%s', '--glob=refs/factory/*'), /^fix$/m);
+});
+
 test('epic resume before the record: a PR opened right before the stop is found on the host, adopted with its rating published, never opened twice', async () => {
   const env = makeRepo({ bugs: true });
   const f1 = fakeDeps(twoGroups(), { startWorker: fakeWorker().startWorker });

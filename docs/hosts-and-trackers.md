@@ -59,7 +59,7 @@ Nothing below has been run against a real GitLab, Azure DevOps or Jira; every re
 - API versions: labels, PR statuses, attachments and policy evaluations use `-preview.1`; `connectionData` uses `-preview`. The default `7.1` may be too new for Azure DevOps Server 2020/2022: set `host.apiVersion`.
 - Identities are looked up on `vssps.dev.azure.com` (Services) or the server itself, with `searchFilter=General`.
 - Auto-merge sets auto-complete to the caller's identity from `connectionData` and cancels it with the empty GUID.
-- `branchProtection` filters policy configurations by `repositoryId` and `refName` and matches the policy display names ("Minimum number of reviewers", "Status", "Build", "Required reviewers").
+- `branchProtection` reads the policies that apply to a branch from `/git/policy/configurations` (`/policy/configurations` answers for the whole project, whatever repository it is asked about) and matches the policy display names ("Minimum number of reviewers", "Status", "Build", "Required reviewers").
 - `setStatus` posts a commit status, and also a PR status when it is given the pull request (branch policies read PR statuses).
 - `factory review-gate enforce` creates a Status policy (type id `cbdc66da-9728-4af8-aada-9a5a32e4a226`) with `statusGenre: factory`, `statusName: review-quorum`, `invalidateOnSourceUpdate`, scoped to the default branch; the settings shape is from the policy documentation and checked only against the fake.
 - The generated pipelines: `System.PullRequest.TargetBranch` and `Build.SourceBranch` as the base, whether `[skip ci]` is honoured, the loop guard that reads the merge commit's second parent, and the 7.1 REST call for PR labels.

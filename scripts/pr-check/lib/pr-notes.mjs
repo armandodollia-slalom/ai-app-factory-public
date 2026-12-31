@@ -3,12 +3,13 @@
 // follow-up, and the check escalated over its own stale description; the fixer may not edit the story file).
 // The harness writes a "Changed by the PR check" section, drops the Follow-ups it resolved, and posts the same
 // note on each ticket's issue.
+import { oneLine } from '../../implement/lib/bot-comments.mjs';
 import { sameProblem } from '../../implement/lib/follow-ups.mjs';
 import { VIDEO_SECTION_START, escapeRe } from '../../pipeline/lib/util.mjs';
 
 const START = '<!-- pr-check-fixes:start -->';
 const END = '<!-- pr-check-fixes:end -->';
-const one = (t) => String(t ?? '').replace(/\s+/g, ' ').trim();
+const one = oneLine;
 
 // Findings the fixer fixed across the rounds (id, severity, title), its notes, and what it left.
 export function fixesOf(history = []) {

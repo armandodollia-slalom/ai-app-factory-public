@@ -36,6 +36,7 @@ export const CAPABILITIES = {
     diff: { summary: 'the PR\'s unified diff from the API', degrade: 'git diff of the base and head locally', safety: false },
     reviewCommentThreads: { summary: 'line review comments', degrade: 'reopens are counted from review states only', safety: false },
     stateEvents: { summary: 'the close, reopen and merge events of a pull request', degrade: 'a person\'s close or reopen of a PR cannot be told from the pipeline\'s holds, so a bug fix on this host never merges itself (the review gate asks a person)', safety: true },
+    resolveThreads: { summary: 'review threads can be read with their state, answered and resolved', degrade: 'the comments of `implement.ci.commentAccounts` stay for a person', safety: false },
     startChecks: { summary: 'the harness can start the checks of a draft, on a host that starts none on a draft by itself', degrade: 'the wait counts on the host starting a draft\'s checks', safety: false },
   },
   tracker: {
@@ -88,6 +89,8 @@ export const CONTRACTS = {
     op('pr.comments', 'read', 'the conversation comments', { args: 'pr', returns: '[{ id, author, body, createdAt, url }]', check: 'read' }),
     op('pr.reviews', 'read', 'reviews with their state and commit', { args: 'pr', returns: '[{ id, author, bot, state approved|changes_requested|commented|dismissed, submittedAt, commit, body }]', check: 'read' }),
     op('pr.reviewComments', 'read', 'line review comments', { args: 'pr', returns: '[{ id, author, body, path, line, reviewId, createdAt }]', capability: 'reviewCommentThreads', check: 'read' }),
+    op('pr.reviewThreads', 'read', 'the review threads, open or not, each with what people and bots wrote', { args: 'pr', returns: '[{ id, path, line, open, comments: [{ author, body }] }]', capability: 'resolveThreads', check: 'read' }),
+    op('pr.resolveThread', 'write', 'replies in a review thread (with a `reply`; never sent a second time after a failure), then resolves it', { args: 'pr, id, { reply }', capability: 'resolveThreads', check: 'write' }),
     op('pr.stateEvents', 'read', 'the PR\'s close, reopen and merge events', { args: 'pr', returns: '[{ id, type closed|reopened|merged, at, actor }]', capability: 'stateEvents', check: 'read' }),
     op('pr.commits', 'read', 'the PR\'s commits', { args: 'pr', returns: '[{ sha, author, committedAt, parents, message }]', check: 'read' }),
     op('pr.files', 'read', 'the changed files', { args: 'pr', returns: '[{ path, status, additions, deletions }]', check: 'read' }),

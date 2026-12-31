@@ -224,9 +224,13 @@ Reviewers of every council stage (the pair verifiers, the architecture review, t
 | upheld | a finding like any other: a user can hit the problem only because of this change, also when the code at fault is old |
 | dismissed with `followUp` | listed under **Follow-ups** in the PR and on the ticket: a user could already hit it, the same way, before the change |
 | dismissed with `handCheck` | listed under **Check by hand** in the PR and on the ticket: only a person can check it (another program, a deployed environment) |
-| dismissed with a reason only | not real, or a repeat of another one |
+| dismissed with a reason only | not real, or a repeat of another one, or of a check by hand that is listed already |
 
-A dismissed problem is settled for the run; an upheld one is asked again until a judge finds it fixed. The rulings are kept in the round's council record (`ruled` in `council-rounds.jsonl`), and the bodies of ticket and epic PRs are written from every round since the run started, so a later check or a return to implementation loses none. A check that runs after the body was written (a CI fixing round) brings both lists up to date, on an open PR too, and keeps what a person ticked. A problem set aside after the last check, or with the check off, is listed as a follow-up that says no judge ruled on it.
+A dismissed problem is settled for the run; an upheld one is asked again until a judge finds it fixed. The rulings are kept in the round's council record (`ruled` in `council-rounds.jsonl`), and the bodies of ticket and epic PRs are written from every round since the run started, so a later check or a return to implementation loses none. A check that runs after the body was written (a CI fixing round) brings both lists up to date, on an open PR too, and keeps what a person ticked.
+
+Each check by hand is listed once. The judge is shown the ones the PR lists already, ticked or not, and adds only what none of them covers. Undone lines that still say the same (most words shared, as for follow-ups) become one line that keeps every wording under *also raised as*, so a check that only sounds like another is not lost: a line can hold more than one check, and is ticked when all of them are done. A line a person ticked stays exactly as it is.
+
+A problem set aside after the last check, or with the check off, is listed as a follow-up that says no judge ruled on it.
 
 ## Findings about the production change go back to implementation
 

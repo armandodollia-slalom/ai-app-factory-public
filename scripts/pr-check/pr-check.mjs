@@ -29,6 +29,7 @@ import { renderReport } from './lib/report.mjs';
 import { interruptedRuns, readProgress, resumeRuns, writeProgress } from './lib/runs.mjs';
 import { extractVideoFrames, videoSources } from './lib/video.mjs';
 import { fixNote, fixesOf, withFixNote, withNotesUpdate, withSideEffects } from './lib/pr-notes.mjs';
+import { isCommentRound } from '../implement/lib/bot-comments.mjs';
 import { councilRecords, councilReviewSection, withCouncilReview } from '../pipeline/lib/council.mjs';
 import { withCheckVerdict, withDecision, withScopedCheck } from './lib/decision-body.mjs';
 import { commitRecords } from '../implement/lib/gitops.mjs';
@@ -138,10 +139,12 @@ async function executeCheck(config, flags) {
       ctx.fixEntries = [...(ctx.fixEntries ?? []), entry].filter(Boolean);
       if (updateStoryNotes(config, ctx, ctx.fixEntries, ctx.fixEntries.map((e) => e.fix?.commit).filter(Boolean))) ctx.notesChanged = true;
     };
+    const commentRound = isCommentRound(resume?.history);
     const afterFix = async (entry) => {
-      // The notes first, so the scoped re-check reads what the code now does (council C5).
+      // The notes first, so the scoped re-check reads what the code now does (council C5). A comment fix is only noted once
+      // it is accepted: until then it may come off the branch again.
       ctx.fixEntries = [...(ctx.fixEntries ?? []), entry].filter(Boolean);
-      if (updateStoryNotes(config, ctx, ctx.fixEntries, ctx.fixEntries.map((e) => e.fix?.commit).filter(Boolean))) ctx.notesChanged = true;
+      if (!commentRound && updateStoryNotes(config, ctx, ctx.fixEntries, ctx.fixEntries.map((e) => e.fix?.commit).filter(Boolean))) ctx.notesChanged = true;
       reverifyAfterFixes(config, ctx, {}, { scoped: true });
       // The recordings feature verification just made (the PR body's videos predate the fix).
       ctx.video = await extractVideoFrames(config, ctx.runDir, videoSources(config, { values, prBody: '', caseIds }), ctx.workRoot);
@@ -183,13 +186,17 @@ async function executeCheck(config, flags) {
     const report = renderReport(ctx, result);
 
     let pushed = false;
-    const commits = result.history.map((h) => h.fix?.commit).filter(Boolean);
+    const accepted = !commentRound || ['PASS', 'ACCEPTED'].includes(result.verdict);
+    const commits = accepted ? result.history.map((h) => h.fix?.commit).filter(Boolean) : [];
+    // A PR that was green before a round for a bot's comments changes only by a fix the check accepted and the remote took:
+    // otherwise nothing is pushed, written on it, noted or asked (implement takes the commits off the branch).
+    if (commentRound && !commits.length) flags.push = false;
     if (commits.length) {
       // The fixes may have edited a verified test plan, tests or scenario: one full verification after the scoped
       // checks of each round (the pre-push check would refuse stale ones), as an epic does for stale tickets.
       reverifyAfterFixes(config, ctx);
       // The story's Implementation Notes say what the fix changed (the fixer may not edit the story).
-      if (updateStoryNotes(config, ctx, result.history, commits)) ctx.notesChanged = true;
+      if (!commentRound && updateStoryNotes(config, ctx, result.history, commits)) ctx.notesChanged = true;
     }
     // The check's own records go to the PR branch like every fix round's (council C8: a one-round pass left its record
     // untracked, so the branch had no PR check): committed, and pushed when this check pushes to an open PR.
@@ -205,7 +212,9 @@ async function executeCheck(config, flags) {
       const r = git(ctx.workRoot, ['push', '--quiet', 'origin', `HEAD:${ctx.branch}`]);
       pushed = r.status === 0;
       log(pushed ? `pushed ${commits.length} fix commit(s) to ${ctx.branch}` : `push to ${ctx.branch} failed: ${String(r.stderr ?? '').trim().split('\n').slice(-6).join(' | ')}`);
+      if (!pushed && commentRound) flags.push = false;
       if (pushed && ctx.pr) {
+        if (commentRound) updateStoryNotes(config, ctx, result.history, commits);
         publishFixNote(config, ctx, result.history, commits);
         publishTickets(config, ctx);
       }
@@ -333,6 +342,7 @@ async function executeCheck(config, flags) {
       ...(ci ? { ci } : {}),
       // What the fixer could not fix and why (the PR body's Follow-ups and the board carry it).
       fixerNotes: fixerNotesOf(result.history),
+      fixedFindings: fixesOf(result.history).fixed.map((f) => f.id),
       // Rounds in which the fixer worked (a seeded fix round included), as the PR body reports them.
       fixRounds: result.history.filter((h) => h.fix).length,
       // Every round's, once (council C11: a carried-over flow lens dropped what round 1 listed from #154's body).

@@ -33,6 +33,7 @@
 | `diff` | yes | nothing to change |
 | `reviewCommentThreads` | yes | nothing to change |
 | `stateEvents` | yes | nothing to change |
+| `resolveThreads` | yes | nothing to change |
 | `startChecks` | no | the wait counts on the host starting a draft's checks |
 <!-- /generated:capabilities-github -->
 

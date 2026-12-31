@@ -52,6 +52,22 @@ export function commitRecords(cwd, message = 'Pipeline records') {
 
 export const headSha = (cwd, rev = 'HEAD') => git(cwd, ['rev-parse', rev]).stdout.trim();
 
+// Takes the work of a fixing round that ended early off a checkout whose remote is at `to`: its commits past that, and what
+// it had not committed yet. A ref keeps both. The pipeline's records stay, unless they are in those commits.
+export function removeUnpushed(cwd, branch, to) {
+  const head = headSha(cwd);
+  const work = ['.', `:(exclude)${setting(repoSettings(cwd), 'metricsDir')}`, NO_GRAPHIFY];
+  const left = head === to ? git(cwd, ['diff', '--quiet', to, '--', ...work]).status === 1 : git(cwd, ['merge-base', '--is-ancestor', to, head]).status === 0;
+  if (!left) return;
+  const stash = git(cwd, ['stash', 'create'], { env: commitEnv });
+  if (stash.status !== 0) return log(`${branch}: a fixing round's unpushed work is left in ${cwd}: it could not be kept in a ref (${String(stash.stderr || stash.stdout).trim().split('\n').pop()})`);
+  const kept = stash.stdout.trim() || head;
+  const ref = `refs/factory/unpushed/${branch}/${kept.slice(0, 7)}`;
+  mustGit(cwd, ['update-ref', ref, kept]);
+  mustGit(cwd, head === to ? ['restore', '--source', to, '--staged', '--worktree', '--', ...work] : ['reset', '-q', '--hard', to]);
+  log(`${branch}: the unpushed work of a fixing round was taken off it and kept as ${ref}`);
+}
+
 export function filesChanged(cwd, base, to = 'HEAD') {
   const r = git(cwd, ['diff', '--name-only', base, to]);
   return r.status === 0 ? r.stdout.split('\n').filter(Boolean) : [];

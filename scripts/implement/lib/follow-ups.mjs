@@ -1,5 +1,5 @@
 // What a PR body leaves to people (single ticket and epic): the checks by hand and the follow-ups.
-import { followUpsFromPrBody, handChecksFromPrBody, withoutFollowUps } from '../../board/lib/pr-lists.mjs';
+import { HAND_CHECKS_INTRO, followUpsFromPrBody, handChecksFromPrBody, withoutFollowUps } from '../../board/lib/pr-lists.mjs';
 import { leftToPeople } from '../../pipeline/lib/set-aside.mjs';
 import { escapeRe, withMarkedSection } from '../../pipeline/lib/util.mjs';
 
@@ -19,7 +19,7 @@ export function dedupeFollowUps(followUps) {
   const out = [];
   for (const u of followUps) {
     const same = out.find((o) => (o.ticket ?? null) === (u.ticket ?? null) && sameProblem(o.title, u.title));
-    if (same) same.also = [...(same.also ?? []), u.title];
+    if (same) same.also = [...(same.also ?? []), u.title, ...(u.also ?? [])];
     else out.push({ ...u });
   }
   return out;
@@ -27,7 +27,8 @@ export function dedupeFollowUps(followUps) {
 
 // One line each: the list is read back line by line.
 const ALSO = '(also raised as: ';
-export const followUpLine = (u) => `- ${u.ticket ? `${u.ticket}: ` : ''}${u.title}${u.reason ? ` (${u.reason})` : ''}${u.also?.length ? ` ${ALSO}${u.also.join('; ')})` : ''}`.replace(/\s+/g, ' ');
+const alsoRaised = (also) => (also?.length ? ` ${ALSO}${also.join('; ')})` : '');
+export const followUpLine = (u) => `- ${u.ticket ? `${u.ticket}: ` : ''}${u.title}${u.reason ? ` (${u.reason})` : ''}${alsoRaised(u.also)}`.replace(/\s+/g, ' ');
 
 // How a line says which of the PR check's findings it is.
 const PR_CHECK_SAYS = 'PR check before this PR';
@@ -53,9 +54,33 @@ const HAND = 'check-by-hand';
 const LATER = 'follow-ups';
 const markersOf = (id) => [`<!-- ${id}:start -->`, `<!-- ${id}:end -->`];
 // What no agent could check, for the person who reviews or tests the change.
-const handBlock = (lines) => `## Check by hand\n\nThe factory could not check these.\n\n${lines.join('\n')}`;
+const handBlock = (lines) => `## Check by hand\n\n${HAND_CHECKS_INTRO}\n\n${lines.join('\n')}`;
 const laterBlock = (lines) => `## Follow-ups (not in this PR)\n\n${lines.join('\n')}`;
-const handLine = (c) => `- [ ] ${c.replace(/\s+/g, ' ').trim()}`;
+const UNDONE = '- [ ] ';
+
+// The checks by hand, each once: `lines` as a body has them, and the `checks` no line has yet. Undone ones that say the
+// same are one line, which keeps every wording: a check that only sounds like another is still there to be read. Any other
+// line (one a person ticked, or wrote) stays as it is and takes in no check.
+function handLines(lines, checks) {
+  const parse = (line) => {
+    const [title, also] = line.slice(UNDONE.length).split(` ${ALSO}`);
+    return { title, ...(also ? { also: [also.slice(0, -1)] } : {}) };
+  };
+  const has = (line, check) => {
+    const { title, also = [] } = parse(line);
+    return title === check || also.some((a) => `; ${a}; `.includes(`; ${check}; `));
+  };
+  const fresh = checks.map((c) => c.replace(/\s+/g, ' ').trim()).filter((c) => !lines.some((l) => has(l, c)));
+  const all = [...lines, ...fresh.map((c) => UNDONE + c)];
+  const joined = new Map(dedupeFollowUps(all.filter((l) => l.startsWith(UNDONE)).map(parse)).map((c) => [c.title, UNDONE + c.title + alsoRaised(c.also)]));
+  return all.flatMap((line) => {
+    if (!line.startsWith(UNDONE)) return [line];
+    const { title } = parse(line);
+    const once = joined.get(title);
+    joined.delete(title);
+    return once ? [once] : [];
+  });
+}
 
 // What the implementer, the reviewers and the PR check left out of this PR on purpose.
 export const followUpsSection = (followUps) => (followUps.length ? marked(LATER, laterBlock(dedupeFollowUps(followUps).map(followUpLine))) : '');
@@ -72,9 +97,7 @@ export function refreshLeftToPeople(config, given, keys, own = []) {
   // By its id, or by its title where dedupeFollowUps merged it into another line.
   const oneLine = (t) => String(t).replace(/\s+/g, ' ').trim();
   const names = (line, u) => (u.id ? new RegExp(`${PR_CHECK_SAYS} ${escapeRe(u.id)}\\b`).test(line) || line.split(ALSO)[1]?.includes(oneLine(u.title)) : line.includes(oneLine(u.title)));
-  const textOf = (line) => line.replace(/^- \[.\] /, '');
-  const hand = linesOf(handChecksFromPrBody(body));
-  hand.push(...left.handChecks.map(handLine).filter((line) => !hand.some((h) => textOf(h) === textOf(line))));
+  const hand = handLines(linesOf(handChecksFromPrBody(body)), left.handChecks);
   const later = linesOf(followUpsFromPrBody(body)).filter((line) => !left.known.has(ITS_ASIDE.exec(line)?.[1]));
   later.push(...own.filter((u) => !later.some((line) => line.includes(oneLine(u.title)))).map(followUpLine));
   later.push(...prCheckFollowUps([{ followUps: left.followUps.filter((u) => !later.some((line) => names(line, u))) }]).map(followUpLine));
@@ -82,3 +105,6 @@ export function refreshLeftToPeople(config, given, keys, own = []) {
   const [start] = markersOf(LATER);
   return withMarkedSection(next.includes(start) ? next : withoutFollowUps(next), later.length ? laterBlock(later) : '', markersOf(LATER)).replace(/\n$/, '');
 }
+
+// The checks by hand a PR lists, or will list when it opens, as its body writes them.
+export const listedHandChecks = (config, body, keys) => handChecksFromPrBody(refreshLeftToPeople(config, body, keys));

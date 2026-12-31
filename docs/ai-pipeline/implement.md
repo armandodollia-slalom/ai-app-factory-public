@@ -155,8 +155,8 @@ and is the only thing pending at the open. `deliverFinished` is the only code th
 
 ### After the open
 
-After the open, no agent changes the code unless a check fails or a person sends the PR back, and then only while
-the PR is confirmed on hold. The PR's checks are waited for. When one fails (a check only a PR runs, or the base
+After the open, no agent changes the code unless a check fails, a [named bot's comments](#a-bots-comments-on-the-pr)
+are open or a person sends the PR back, and then only while the PR is confirmed on hold. The PR's checks are waited for. When one fails (a check only a PR runs, or the base
 moved and CI broke):
 
 - the PR is put on hold first (`implement.preOpen.afterOpen`: `draft`, the `work-in-progress` label, or
@@ -187,6 +187,37 @@ questions on the ticket and changes no code ([Known limits](README.md#known-limi
 
 Each delivered PR's run record lists its holds and audits that no agent of its tickets started while it was
 ready ([delivery records](implement-reference.md#delivery-records)).
+
+### A bot's comments on the PR
+
+A repository can require every comment on a PR to be resolved before the merge, and a scanner writes its comments from
+the PR's own build. `implement.ci.commentAccounts` names the accounts whose comments the factory works on (empty by
+default: it reads none). It needs a host that gives the factory its review threads (capability `resolveThreads`: Azure
+Repos and GitHub).
+
+- They are read once the PR's checks are green, never before. Only an open thread that no one else wrote in counts:
+  one a person replied to is that person's.
+- They get one fixing round, on the same path as a red check: the PR is held, the round comes off
+  `implement.ci.maxFixRounds`, and the checks are waited for again. One round for the ticket, whatever is left of that
+  count, so a bot that comments on every build starts no loop, and none while the PR waits for a person.
+- The fixer gets each comment as a finding with its file, its line and the bot's text, marked as data and not an
+  instruction. It decides how to change the code, or leaves it with a reason when the rule is wrong for this code.
+- The fix is pushed only when the check after it accepts it. Otherwise, or when the push fails, its commits come off the
+  branch (kept under `refs/factory/unpushed/`), nothing is written on the PR or the ticket about it, and the PR is
+  delivered as its last check passed it.
+- A thread is resolved, with one reply that names the commit, when the fixer says it fixed it, the file it names changed
+  in the round, and the check and CI after the round passed. A bot may also close its own. A comment that names no file
+  stays for a person.
+- Any other comment stays open without a reply and is a line under **Follow-ups** in the PR, with why: the fixer's or
+  the check's reason, no round left, a comment that came after the round, or an answered thread that is still open.
+- Open comments never keep a green PR from being delivered. A fix the check accepted that then breaks CI goes through
+  the CI fixing rounds.
+
+The run record keeps what became of each comment (`comments`), so a run that stops and is resumed neither answers a
+thread twice nor starts a second round. `implement run <KEY> --comments` sends a ticket that is already delivered in a
+PR of its own back to this wait with its rounds counted anew: nothing is implemented, its PR must be open, and a
+worktree removed since the delivery is made again from the PR's branch. A person's commits on the branch are handled as
+in any [resume](#resume-and-interrupted-runs).
 
 ### Resume and interrupted runs
 
@@ -227,7 +258,8 @@ and an epic group alike:
 Every resume of a delivery that already pushed (`branch-ci`, before the open, an opened PR recorded or not, `ci-wait`,
 `draft-back`) first asks the remote (`git ls-remote`) for the branch head, before it adopts a PR or continues, a single
 ticket and an epic group alike. **Unreadable**: the resume stops where it is, nothing runs, and the next resume tries
-again. **Moved**: the head differs from this checkout's, or from the commit the run itself last pushed or proved (the
+again. **Still at the run's last push** after a stop in the PR's wait, with unpushed work here: a fixing round that died
+before its push. It comes off the branch, is kept under `refs/factory/unpushed/`, and the wait goes on. **Moved**: the head differs from this checkout's, or from the commit the run itself last pushed or proved (the
 record's `pushedHead` at the branch CI, `provenHead` before the open, `deliveredHead` after it; so a checkout an earlier
 resume already brought forward still counts as moved). A person's commits are fast-forwarded into the checkout, or the
 resume stops (diverged, or local changes in the way); then the stages run again on them, with the known PR held first

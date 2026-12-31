@@ -8,11 +8,27 @@
 // value the requests must carry).
 import http from 'node:http';
 import { parentPort, workerData } from 'node:worker_threads';
+import { branchPolicies, projectPolicies } from './azure-policies.mjs';
 
 const { kind, auth } = workerData;
 const SHA = 'a'.repeat(40);
 const SHA2 = 'b'.repeat(40);
 const now = () => new Date().toISOString();
+
+const azPolicyBuild = (id, head, result) => ({
+  id,
+  status: 'completed',
+  result,
+  reason: 'pullRequest',
+  definition: { id: 9, name: 'app-ci' },
+  sourceBranch: 'refs/pull/1/merge',
+  sourceVersion: 'c'.repeat(40),
+  triggerInfo: { 'pr.number': '1', 'pr.isFork': 'False', 'pr.triggerRepository': 'repo-1', 'pr.triggerRepository.Type': 'TfsGit' },
+  parameters: JSON.stringify({ 'system.pullRequest.pullRequestId': '1', 'system.pullRequest.sourceCommitId': head }),
+  queueTime: now(),
+  _links: { web: { href: `https://dev.azure.com/o/p/_build/results?buildId=${id}` } },
+});
+const azBuildPolicy = (buildDefinitionId, settings, scope = {}) => ({ id: buildDefinitionId, type: { id: '0609b952-1397-4640-95ec-e00a01b2c241', displayName: 'Build' }, isEnabled: true, isBlocking: true, isDeleted: false, settings: { buildDefinitionId, ...settings, scope: [{ repositoryId: 'repo-1', refName: 'refs/heads/main', matchKind: 'Exact', ...scope }] } });
 
 const state = {
   requests: [],
@@ -43,7 +59,18 @@ const state = {
   csAnalyses: { 'refs/pull/1/merge': [{ id: 77, ref: 'refs/pull/1/merge', commit_sha: 'c'.repeat(40), tool: { name: 'CodeQL' }, url: 'https://api.github.com/x/77' }] },
   csAlerts: { 1: [{ number: 5, state: 'open', rule: { id: 'js/sql-injection', severity: 'error', security_severity_level: 'high', tags: ['security', 'external/cwe/cwe-089'] }, most_recent_instance: { location: { path: 'src/db.js', start_line: 4 }, commit_sha: SHA, message: { text: 'query built from user input' } } }, { number: 6, state: 'dismissed', dismissed_reason: 'false positive', rule: { id: 'js/xss', severity: 'error', security_severity_level: 'medium', tags: ['external/cwe/cwe-079'] }, most_recent_instance: { location: { path: 'src/view.js', start_line: 9 }, commit_sha: SHA, message: { text: 'xss' } } }] },
   sgFindings: [{ id: 9, rule_name: 'javascript.express.security.injection', rule_message: 'injection', severity: 'medium', state: 'unresolved', triage_state: 'untriaged', location: { file_path: 'src/db.js', line: 4 }, rule: { cwe_names: ['CWE-89: SQL Injection'] }, match_based_id: 'mb9', ref: 'refs/pull/1/merge' }, { id: 10, rule_name: 'javascript.lang.eval', severity: 'high', state: 'unresolved', triage_state: 'ignored', triage_reason: 'acceptable_risk', location: { file_path: 'src/x.js', line: 1 }, rule: { cwe_names: [] }, match_based_id: 'mb10', ref: 'refs/pull/1/merge' }],
-  azBuilds: [{ id: 41, status: 'completed', result: 'succeeded', reason: 'pullRequest', definition: { id: 9, name: 'app-ci' }, triggerInfo: { 'pr.sourceSha': SHA, 'pr.number': '1' }, sourceVersion: 'c'.repeat(40), queueTime: now(), _links: { web: { href: 'https://dev.azure.com/o/p/_build/results?buildId=41' } } }],
+  // A build a policy queued: its source is the merge commit, and only `parameters` (a JSON text) names the PR's head.
+  azBuilds: [azPolicyBuild(41, SHA, 'succeeded'), azPolicyBuild(40, SHA2, 'failed')],
+  // The project has another repository and other branches: only 9 to 11 apply to this repository's main.
+  azPolicies: [
+    azBuildPolicy(9, { displayName: 'app-ci' }),
+    azBuildPolicy(10, { displayName: 'by hand', manualQueueOnly: true }),
+    azBuildPolicy(11, { displayName: 'docs', filenamePatterns: ['/docs/*'] }),
+    // No build: a head would owe it for ever.
+    { ...azBuildPolicy(null, { minimumApproverCount: 1 }), type: { id: 'fa4e907d-c16b-4a4c-9dfa-4906e5d171dd', displayName: 'Minimum number of reviewers' } },
+    azBuildPolicy(20, {}, { repositoryId: 'repo-2' }),
+    azBuildPolicy(30, {}, { refName: 'refs/heads/releases', matchKind: 'Prefix' }),
+  ],
 };
 
 const send = (res, status, body, headers = {}) => {
@@ -278,12 +305,13 @@ function circleci(method, p, q, body) {
   return null;
 }
 
-function azure(method, p) {
+function azure(method, p, q) {
   let m;
   const A = '/o/p/_apis';
   if (p === `${A}/git/repositories/app`) return [200, { id: 'repo-1', name: 'app' }];
-  if (p === `${A}/policy/configurations`) return [200, { value: [{ isEnabled: true, isBlocking: true, isDeleted: false, settings: { buildDefinitionId: 9, displayName: 'app-ci' } }, { isEnabled: true, isBlocking: true, isDeleted: false, settings: { buildDefinitionId: 10, displayName: 'by hand', manualQueueOnly: true } }] }];
-  if (p === `${A}/build/builds`) return [200, { value: state.azBuilds }];
+  if (p === `${A}/policy/configurations`) return [200, { value: projectPolicies(state.azPolicies, q) }];
+  if (p === `${A}/git/policy/configurations`) return [200, { value: branchPolicies(state.azPolicies, q) }];
+  if (p === `${A}/build/builds`) return [200, { value: state.azBuilds.filter((b) => !q.get('branchName') || b.sourceBranch === q.get('branchName')) }];
   if (new RegExp(`^${A}/build/builds/(\\d+)/timeline$`).test(p)) return [200, { records: [{ name: 'Test', result: 'failed', log: { id: 5 } }, { name: 'Build', result: 'succeeded', log: { id: 4 } }] }];
   if ((m = new RegExp(`^${A}/build/builds/(\\d+)/logs/(\\d+)$`).exec(p))) return [200, `log ${m[2]}: FAIL CartTests\n`];
   if ((m = new RegExp(`^${A}/build/builds/(\\d+)$`).exec(p)) && method === 'PATCH') return [200, { id: Number(m[1]), status: 'notStarted' }];

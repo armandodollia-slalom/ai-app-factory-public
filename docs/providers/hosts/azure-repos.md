@@ -16,6 +16,8 @@
 
 **Long descriptions:** Azure Repos refuses a pull request description over 4,000 characters. The adapter sends a shortened one (the review and analysis tables go first; the summary, the evidence lines and the demo video stay) and keeps the full text in one comment on the pull request, which it edits in place. Every later step reads the full text back, so a section it adds joins the rest. If a person edits the shortened description, their text stands.
 
+**A bot's comments:** `implement.ci.commentAccounts` names the account a scanner comments as (`svc-scan@example.com`, or `svc-scan`). A thread the factory answered gets one reply and the status Resolved, which the branch policy "Comment requirements" counts as resolved.
+
 ## Capabilities
 
 <!-- generated:capabilities-azure-devops -->
@@ -35,7 +37,8 @@
 | `diff` | no | git diff of the base and head locally |
 | `reviewCommentThreads` | yes | nothing to change |
 | `stateEvents` | no | a person's close or reopen of a PR cannot be told from the pipeline's holds, so a bug fix on this host never merges itself (the review gate asks a person) |
+| `resolveThreads` | yes | nothing to change |
 | `startChecks` | yes | nothing to change |
 <!-- /generated:capabilities-azure-devops -->
 
-**Verified:** against fakes only. API docs: <https://learn.microsoft.com/rest/api/azure/devops/git/pull-requests>, <https://learn.microsoft.com/rest/api/azure/devops/git/pull-request-statuses>, <https://learn.microsoft.com/rest/api/azure/devops/policy/configurations>. Azure DevOps has no unified diff API: `pr.diff` is unsupported, and the pipeline diffs locally.
+**Verified:** against fakes only. API docs: <https://learn.microsoft.com/rest/api/azure/devops/git/pull-requests>, <https://learn.microsoft.com/rest/api/azure/devops/git/pull-request-statuses>, <https://learn.microsoft.com/rest/api/azure/devops/git/policy-configurations/get>, <https://learn.microsoft.com/rest/api/azure/devops/git/pull-request-threads>. Azure DevOps has no unified diff API: `pr.diff` is unsupported, and the pipeline diffs locally.

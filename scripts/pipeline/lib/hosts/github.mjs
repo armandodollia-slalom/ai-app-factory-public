@@ -136,7 +136,9 @@ export function policyAllowsRuleGate(policy, workflow = RULE_GATE_WORKFLOW) {
 
 // What GitHub can do for the harness (providers/contracts.mjs CAPABILITIES.host). Rulesets need a public repository
 // or a paid plan (branchProtection says `unavailable: plan`); videos go to the storage branch (gh has no upload).
-export const CAPABILITIES = { requiredChecks: true, codeOwners: true, autoMerge: true, mergeHeadGuard: true, cancelAutoMerge: true, drafts: true, labels: true, checkAnnotations: true, commitStatus: true, attachments: false, botIdentity: true, diff: true, reviewCommentThreads: true, stateEvents: true, startChecks: false };
+export const CAPABILITIES = { requiredChecks: true, codeOwners: true, autoMerge: true, mergeHeadGuard: true, cancelAutoMerge: true, drafts: true, labels: true, checkAnnotations: true, commitStatus: true, attachments: false, botIdentity: true, diff: true, reviewCommentThreads: true, stateEvents: true, resolveThreads: true, startChecks: false };
+
+const THREADS_QUERY = 'query($owner:String!,$name:String!,$number:Int!,$endCursor:String){repository(owner:$owner,name:$name){pullRequest(number:$number){reviewThreads(first:100,after:$endCursor){pageInfo{hasNextPage endCursor} nodes{id isResolved path line originalLine comments(first:100){nodes{body author{login __typename}}}}}}}}';
 
 export function createGithubHost(settings, deps = {}) {
   const repo = settings.repo ?? null;
@@ -290,6 +292,17 @@ export function createGithubHost(settings, deps = {}) {
       // Every page, strictly (the review gate's rejection check reads them).
       stateEvents: (pr) => pages(['api', `repos/${need()}/issues/${num(pr)}/events`], (e) => isId(e.id) && typeof e.event === 'string', 'events of the PR').filter((e) => ['closed', 'reopened', 'merged'].includes(e.event)).map((e) => ({ id: e.id ?? null, type: e.event, at: e.created_at ?? null, actor: e.actor?.login ?? null, commit: e.commit_id ?? null })),
       reviewComments: (pr) => lines(['api', `repos/${need()}/pulls/${num(pr)}/comments`]).map((c) => ({ id: c.id ?? null, author: c.user?.login ?? null, body: c.body ?? '', path: c.path ?? null, line: c.line ?? c.original_line ?? null, reviewId: c.pull_request_review_id ?? null, createdAt: c.created_at ?? null })),
+      // Only GraphQL says whether a thread is resolved. A bot's login is written as the REST API names it.
+      reviewThreads(pr) {
+        const [owner, name] = need().split('/');
+        const all = json(['api', 'graphql', '--paginate', '--slurp', '-f', `query=${THREADS_QUERY}`, '-f', `owner=${owner}`, '-f', `name=${name}`, '-F', `number=${num(pr)}`]) ?? [];
+        return all.flatMap((page) => page.data.repository.pullRequest.reviewThreads.nodes).map((t) => ({ id: t.id, path: t.path ?? null, line: t.line ?? t.originalLine ?? null, open: !t.isResolved, comments: t.comments.nodes.map((c) => ({ author: c.author ? `${c.author.login}${c.author.__typename === 'Bot' ? '[bot]' : ''}` : null, body: c.body ?? '' })) }));
+      },
+      resolveThread(pr, id, { reply = null } = {}) {
+        const resolve = 'resolveReviewThread(input:{threadId:$id}){clientMutationId}';
+        const query = reply ? `mutation($id:ID!,$body:String!){addPullRequestReviewThreadReply(input:{pullRequestReviewThreadId:$id,body:$body}){clientMutationId} ${resolve}}` : `mutation($id:ID!){${resolve}}`;
+        ok(['api', 'graphql', '-f', `query=${query}`, '-f', `id=${id}`, ...(reply ? ['-f', `body=${reply}`] : [])]);
+      },
       commits: (pr) => lines(['api', `repos/${need()}/pulls/${num(pr)}/commits`]).map((c) => ({ sha: c.sha ?? null, author: c.author?.login ?? c.commit?.author?.name ?? null, committedAt: c.commit?.committer?.date ?? c.commit?.author?.date ?? c.committedDate ?? null, parents: c.parents?.length ?? null, message: c.commit?.message ?? null })),
       requestReviewers(pr, logins = []) {
         const done = [];

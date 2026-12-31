@@ -150,12 +150,13 @@ test('a check after a CI fixing round gets its own line and never replaces the f
   const { withScopedCheck } = await import('../lib/decision-body.mjs');
   const body = ['Implements CANC-1.', '', '- PR check (fix mode, before this PR: the report round scored 6/10 with 7 finding(s) to fix, then 2 fixing round(s) and 2 fix commit(s)): ACCEPTED 9/10, open findings:', '  - minor [style] Redundant using System.Threading', '- Whole test projects run before this PR, as CI runs them:', '  - `tests/Ordering.FunctionalTests`: passed', '## Follow-ups (not in this PR)', '- Redundant `using System.Threading;` (PR check before this PR STY-3-1, style, minor: not fixed in this PR)'].join('\n');
   const next = withScopedCheck(body, { verdict: 'PASS', score: 10, ids: ['CI-1'], when: '2026-11-16', head: 'cec4a604833b' });
-  assert.match(next, /: ACCEPTED 9\/10, open findings:\n {2}- minor \[style\] Redundant using System.Threading\n- Check after the CI fixing round \(2026-11-16, head cec4a60\): PASS 10\/10 on the fix for CI-1 only\. It does not replace the full check above/);
+  assert.match(next, /: ACCEPTED 9\/10, open findings:\n {2}- minor \[style\] Redundant using System.Threading\n- Check after the fixing round \(2026-11-16, head cec4a60\): PASS 10\/10 on the fix for CI-1 only\. It does not replace the full check above/);
   assert.match(next, /Whole test projects run before this PR, as CI runs them \(CI then failed on the PR; see "Changed by the PR check"\):/);
   assert.match(next, /STY-3-1, style, minor: not fixed in this PR/, 'the full check\'s open finding stays listed');
-  const again = withScopedCheck(next, { verdict: 'PASS', score: 10, ids: ['CI-1'], when: '2026-11-17', head: 'abc1234' });
-  assert.equal(again.match(/Check after the CI fixing round/g).length, 1, 'one scoped line, the latest');
+  const again = withScopedCheck(next.replace('Check after the fixing', 'Check after the CI fixing'), { verdict: 'PASS', score: 10, ids: ['CI-1'], when: '2026-11-17', head: 'abc1234' });
+  assert.equal(again.match(/Check after the (CI )?fixing round/g).length, 1, 'one scoped line, the latest, also over one an earlier version wrote');
   assert.equal(again.match(/CI then failed on the PR/g).length, 1);
+  assert.doesNotMatch(withScopedCheck(body, { verdict: 'PASS', score: 10, ids: ['CI-COMMENT-1'] }), /CI then failed/, 'a round for a bot\'s comments follows a green CI');
 });
 
 // Owner, dogfood C15: "The implementation did something the ticket did not ask for" is not a question (BUG-46's 9999 limit).

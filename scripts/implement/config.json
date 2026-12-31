@@ -147,6 +147,7 @@
     },
     "ci": {
       "maxFixRounds": 2,
+      "commentAccounts": [],
       "wait": {
         "timeoutSec": 10800,
         "pollSec": 30,

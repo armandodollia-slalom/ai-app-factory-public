@@ -44,6 +44,7 @@ export function fakeGh(repo = 'acme/shop') {
       const it = state.items.get(n);
       return { repository: { issue: { projectItems: { nodes: it ? [{ id: it.id, project: { id: 'P1' } }] : [] } } } };
     }
+    if (q.includes('reviewThreads(first:100')) return { repository: { pullRequest: { reviewThreads: { nodes: [] } } } };
     throw new Error(`fake gh: unhandled query ${q.slice(0, 80)}`);
   }
 
@@ -51,7 +52,7 @@ export function fakeGh(repo = 'acme/shop') {
     state.calls.push({ args, input, env });
     const [a, b] = args;
     try {
-      if (a === 'api' && b === 'graphql') return ok({ data: graphql(args) });
+      if (a === 'api' && b === 'graphql') return ok(args.includes('--slurp') ? [{ data: graphql(args) }] : { data: graphql(args) });
       if (a === 'api' && flag(args, '-X') === 'PATCH') {
         const id = Number(args.find((x) => x.startsWith('repos/')).split('/').pop());
         for (const pr of state.prs.values()) for (const c of pr.comments) if (c.id === id) c.body = JSON.parse(input).body;

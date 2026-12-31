@@ -1,6 +1,7 @@
 // In-memory GitLab and Azure DevOps servers for the code host adapter tests: real HTTP on 127.0.0.1
 // under a path prefix (a self-hosted base URL), token auth, pagination, and a one-shot 429.
 import http from 'node:http';
+import { branchPolicies, projectPolicies } from './fakes/azure-policies.mjs';
 
 const json = (res, status, body, headers = {}) => {
   res.writeHead(status, { 'content-type': 'application/json', ...headers });
@@ -221,7 +222,8 @@ export async function fakeAzure(prefix = '/tfs') {
       state.policies[i] = { id: Number(pc[1]), ...body };
       return [200, state.policies[i]];
     }
-    if (p === '/coll/Shop/_apis/policy/configurations') return [200, { value: state.policies }];
+    if (p === '/coll/Shop/_apis/policy/configurations') return [200, { value: projectPolicies(state.policies, q) }];
+    if (p === '/coll/Shop/_apis/git/policy/configurations') return [200, { value: branchPolicies(state.policies, q) }];
     if (p === '/coll/Shop/_apis/policy/evaluations') {
       const id = Number(q.get('artifactId').split('/').pop());
       return [200, { value: state.prs.get(id)?.evaluations ?? [] }];
@@ -291,6 +293,18 @@ export async function fakeAzure(prefix = '/tfs') {
       }
       return [200, { value: pr.threads }];
     }
+    const tm = /^\/threads\/(\d+)(\/comments)?$/.exec(sub);
+    if (tm && (method === 'PATCH' || (method === 'POST' && tm[2]))) {
+      const t = pr.threads.find((x) => x.id === Number(tm[1]));
+      if (method === 'PATCH') t.status = { 1: 'active', 2: 'fixed', 4: 'closed' }[body.status] ?? body.status;
+      else t.comments.push({ id: t.comments.length + 1, parentCommentId: body.parentCommentId, content: body.content, commentType: 'text', author: { uniqueName: me.uniqueName } });
+      // A gateway that gives up after the server took the request.
+      if (state.gatewayTimeouts > 0) {
+        state.gatewayTimeouts -= 1;
+        return [504, { message: 'gateway timeout' }];
+      }
+      return [200, t];
+    }
     const cm = /^\/threads\/(\d+)\/comments\/(\d+)$/.exec(sub);
     if (cm && method === 'PATCH') {
       const c = pr.threads.find((t) => t.id === Number(cm[1])).comments.find((x) => x.id === Number(cm[2]));
@@ -305,7 +319,13 @@ export async function fakeAzure(prefix = '/tfs') {
       return [200, u];
     }
     if (sub === '/iterations') return [200, { value: pr.iterations }];
-    if (/^\/iterations\/\d+\/changes$/.test(sub)) return [200, { changeEntries: pr.changes }];
+    // 100 changes unless more are asked for, 2,000 at most, and where the next page starts.
+    if (/^\/iterations\/\d+\/changes$/.test(sub)) {
+      const skip = Number(q.get('$skip') ?? 0);
+      const top = Math.min(2000, Number(q.get('$top') ?? 100));
+      const more = pr.changes.length > skip + top;
+      return [200, { changeEntries: pr.changes.slice(skip, skip + top), nextSkip: more ? skip + top : 0, nextTop: more ? top : 0 }];
+    }
     if (sub === '/statuses') {
       if (method === 'POST') {
         pr.statuses.push({ id: pr.statuses.length + 1, ...body });

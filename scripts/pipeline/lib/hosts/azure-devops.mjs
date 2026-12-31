@@ -31,6 +31,9 @@ const STATUS_POLICY = 'cbdc66da-9728-4af8-aada-9a5a32e4a226';
 const refName = (b) => (b == null ? undefined : String(b).startsWith('refs/') ? String(b) : `refs/heads/${b}`);
 const shortRef = (r) => (r == null ? null : String(r).replace(/^refs\/heads\//, ''));
 const numOf = (pr) => Number(/pullrequest\/(\d+)/i.exec(String(pr))?.[1] ?? String(pr).replace(/^[!#]/, '')) || null;
+const threadLine = ({ threadContext: at }) => at?.rightFileStart?.line ?? at?.leftFileStart?.line ?? null;
+// The thread status the web shows as "Resolved".
+const RESOLVED = 2;
 const isJwt = (t) => /^[\w-]+\.[\w-]+\.[\w-]+$/.test(String(t));
 
 // Reviewer vote -> review state.
@@ -66,7 +69,7 @@ const policyName = ({ configuration: { type, settings = {} } }) => settings.disp
 
 // What Azure Repos can do for the harness (providers/contracts.mjs CAPABILITIES.host). No CODEOWNERS: required
 // reviewers per path are a branch policy a person adds; no labels on the gate's terms (PR tags, partial).
-export const CAPABILITIES = { requiredChecks: true, codeOwners: 'partial', autoMerge: true, mergeHeadGuard: true, cancelAutoMerge: true, drafts: true, labels: 'partial', checkAnnotations: false, commitStatus: true, attachments: true, botIdentity: true, diff: false, reviewCommentThreads: true, stateEvents: false, startChecks: true };
+export const CAPABILITIES = { requiredChecks: true, codeOwners: 'partial', autoMerge: true, mergeHeadGuard: true, cancelAutoMerge: true, drafts: true, labels: 'partial', checkAnnotations: false, commitStatus: true, attachments: true, botIdentity: true, diff: false, reviewCommentThreads: true, stateEvents: false, resolveThreads: true, startChecks: true };
 
 // Azure DevOps' completion strategy for a merge method; a method it has none for gets the default method's.
 const STRATEGY = { squash: 'squash', merge: 'noFastForward', rebase: 'rebase' };
@@ -152,6 +155,9 @@ export function createAzureDevopsHost(settings, deps = {}) {
     const r = await http.request('GET', `/${enc(org)}/${enc(project)}/_apis/policy/evaluations`, { query: { artifactId: `vstfs:///CodeReview/CodeReviewId/${projectId}/${p.pullRequestId}`, 'api-version': preview }, allow: [403, 404] });
     return (r.json?.value ?? []).filter(isCheckPolicy);
   };
+  // The policies that apply to a branch of a repository. `/policy/configurations` answers for the whole project instead,
+  // whatever repository it is asked about.
+  const branchPolicies = async (repositoryId, branch) => (await api('GET', `/${enc(org)}/${enc(project)}/_apis/git/policy/configurations`, { query: { repositoryId, refName: refName(branch) } }))?.value ?? [];
   const textComments = (list) => list.flatMap((t) => (t.comments ?? []).filter((c) => c.commentType !== 'system' && !c.isDeleted).map((c) => ({ thread: t, c })));
 
   const host = {
@@ -239,7 +245,16 @@ export function createAzureDevopsHost(settings, deps = {}) {
           .map((r) => ({ id: `${r.id}:${r.vote}`, author: r.uniqueName ?? r.displayName ?? null, bot: false, state: voteState(r.vote), submittedAt: null, commit: p.lastMergeSourceCommit?.commitId ?? null, body: '' }));
       },
       async reviewComments(pr) {
-        return textComments((await threads(pr)).filter((t) => t.threadContext?.filePath)).map(({ thread, c }) => ({ id: `${thread.id}/${c.id}`, author: c.author?.uniqueName ?? null, body: c.content ?? '', path: String(thread.threadContext.filePath).replace(/^\//, ''), line: thread.threadContext.rightFileStart?.line ?? thread.threadContext.leftFileStart?.line ?? null, reviewId: null, createdAt: c.publishedDate ?? null }));
+        return textComments((await threads(pr)).filter((t) => t.threadContext?.filePath)).map(({ thread, c }) => ({ id: `${thread.id}/${c.id}`, author: c.author?.uniqueName ?? null, body: c.content ?? '', path: String(thread.threadContext.filePath).replace(/^\//, ''), line: threadLine(thread), reviewId: null, createdAt: c.publishedDate ?? null }));
+      },
+      async reviewThreads(pr) {
+        return (await threads(pr))
+          .map((t) => ({ id: String(t.id), path: t.threadContext?.filePath?.replace(/^\//, '') ?? null, line: threadLine(t), open: ['active', 'pending'].includes(t.status), comments: textComments([t]).map(({ c }) => ({ author: c.author?.uniqueName ?? c.author?.displayName ?? null, body: c.content ?? '' })) }))
+          .filter((t) => t.comments.length);
+      },
+      async resolveThread(pr, id, { reply = null } = {}) {
+        if (reply) await api('POST', `${PR(pr)}/threads/${id}/comments`, { body: { content: reply, parentCommentId: 1, commentType: 1 }, once: true });
+        await api('PATCH', `${PR(pr)}/threads/${id}`, { body: { status: RESOLVED } });
       },
       async commits(pr) {
         return ((await api('GET', `${PR(pr)}/commits`))?.value ?? []).map((c) => ({ sha: c.commitId, author: c.author?.email ?? c.author?.name ?? null, committedAt: c.committer?.date ?? c.author?.date ?? null, parents: c.parents?.length ?? null, message: c.commentTruncated ? null : (c.comment ?? null) }));
@@ -258,7 +273,11 @@ export function createAzureDevopsHost(settings, deps = {}) {
         const its = (await api('GET', `${PR(pr)}/iterations`))?.value ?? [];
         const last = its.at(-1)?.id;
         if (!last) return [];
-        const changes = (await api('GET', `${PR(pr)}/iterations/${last}/changes`, { query: { $compareTo: 0 } }))?.changeEntries ?? [];
+        const changes = [];
+        for (let page = { nextTop: 2000, nextSkip: 0 }; page.nextTop; ) {
+          page = await api('GET', `${PR(pr)}/iterations/${last}/changes`, { query: { $compareTo: 0, $top: page.nextTop, $skip: page.nextSkip } });
+          changes.push(...(page.changeEntries ?? []));
+        }
         const kind = (t) => (/add/i.test(t) ? 'added' : /delete/i.test(t) ? 'removed' : /rename/i.test(t) ? 'renamed' : 'modified');
         return changes.filter((c) => !c.item?.isFolder).map((c) => ({ path: String(c.item?.path ?? '').replace(/^\//, ''), status: kind(c.changeType), additions: null, deletions: null }));
       },
@@ -391,7 +410,7 @@ export function createAzureDevopsHost(settings, deps = {}) {
       async branchProtection(branch) {
         const b = branch ?? (await host.repo.defaultBranch());
         const repoInfo = await api('GET', G());
-        const list = (await api('GET', `/${enc(org)}/${enc(project)}/_apis/policy/configurations`, { query: { repositoryId: repoInfo?.id, refName: refName(b) } }))?.value ?? [];
+        const list = await branchPolicies(repoInfo?.id, b);
         const active = list.filter((p) => p.isEnabled && p.isBlocking);
         const type = (p) => p.type?.displayName ?? '';
         return {
@@ -410,7 +429,7 @@ export function createAzureDevopsHost(settings, deps = {}) {
         const b = await host.repo.defaultBranch();
         const repoInfo = await api('GET', G());
         const scope = [{ repositoryId: repoInfo?.id, refName: refName(b), matchKind: 'exact' }];
-        const list = (await api('GET', `/${enc(org)}/${enc(project)}/_apis/policy/configurations`, { query: { repositoryId: repoInfo?.id, refName: refName(b) } }))?.value ?? [];
+        const list = await branchPolicies(repoInfo?.id, b);
         const isQuorum = (p) => p.type?.id === STATUS_POLICY && p.settings?.statusName === 'review-quorum' && (p.settings?.statusGenre ?? '') === 'factory';
         const existing = list.find(isQuorum);
         const manual = codeOwners ? [`Azure DevOps has no CODEOWNERS: add a Required reviewers policy on ${b} for ${ownerPaths.join(', ')} and the generated files (Project settings > Repositories > ${repository} > Policies > ${b}), with the code owners as reviewers`] : [];

@@ -403,7 +403,7 @@ test('a PR\'s follow-ups are listed with the command that files them, and filed 
   };
   const ask = review({});
   assert.match(ask.comment, /- Log levels \(too noisy\)[^]*No ticket was filed for them\. To file them: `factory board follow-ups DEMO-1 --pr https:\/\/github\.com\/acme\/shop\/pull\/7`/);
-  assert.match(ask.comment, /### Check by hand\n\nThe factory could not check these\.\n\n- \[ \] Print one in TEST\n/);
+  assert.match(ask.comment, /### Check by hand\n\nThe factory could not check these\.[^\n]*\n\n- \[ \] Print one in TEST\n/);
   assert.deepEqual(ask.atReview, []);
   assert.equal(ask.filed.status, 0, ask.filed.stderr);
   assert.deepEqual(ask.after, ['Follow-up: Log levels']);

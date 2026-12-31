@@ -1,6 +1,8 @@
 // The lists a PR body leaves to people, as the ticket's comment and a later check of the run read them back.
 
 const FOLLOW_UPS = 'Follow-ups (not in this PR)';
+// What stands above the checks by hand, in the PR and on the ticket.
+export const HAND_CHECKS_INTRO = 'The factory could not check these. A line can hold more than one check: tick it when all of them are done.';
 
 // Where a heading's section and the list in it are: { lines, at, from, to } (the list is lines from..to), or null.
 function listAt(body, heading) {

@@ -28,7 +28,7 @@ const shorten = (text) => String(text ?? '').replace(/\s+/g, ' ').trim().slice(0
 
 // { request(method, path, opts) -> { status, headers, json, text }, json(method, path, opts) -> body }
 // opts: { query, body (JSON), raw (Buffer|string body), contentType, accept, allow: [statuses that are
-// not errors, e.g. 404], absolute (path is a full URL) }.
+// not errors, e.g. 404], absolute (path is a full URL), once (not sent again when the server may have acted on it) }.
 export function createHttp({ baseUrl, headers = {}, fetch: f = globalThis.fetch, retries = 4, sleep = sleepMs, maxDelayMs = 60_000, label = 'host', secrets = [], timeoutMs = 120_000 }) {
   const base = String(baseUrl).replace(/\/+$/, '');
   const scrub = (text) => secrets.filter((s) => s && String(s).length >= 4).reduce((t, s) => t.split(String(s)).join('***'), String(text));
@@ -45,6 +45,7 @@ export function createHttp({ baseUrl, headers = {}, fetch: f = globalThis.fetch,
       body = JSON.stringify(opts.body);
       h['Content-Type'] = opts.contentType ?? 'application/json';
     }
+    const tries = opts.once ? 0 : retries;
     for (let attempt = 0; ; attempt++) {
       let res;
       // Every request is bounded (the external-call policy): a controller and a timer this call holds.
@@ -54,14 +55,14 @@ export function createHttp({ baseUrl, headers = {}, fetch: f = globalThis.fetch,
         res = await f(url.toString(), { method, headers: h, body, signal: controller.signal });
       } catch (error) {
         clearTimeout(timer);
-        if (attempt < retries) {
+        if (attempt < tries) {
           await sleep(Math.min(maxDelayMs, 1000 * 2 ** attempt));
           continue;
         }
         throw new HostError(`${label} ${method} ${url.pathname}: ${scrub(error.message)}`, { code: 'network' });
       }
       const limited = res.status === 429 || ((res.status === 403 || res.status === 503) && (res.headers.get('retry-after') != null || res.headers.get('x-ratelimit-remaining') === '0' || res.headers.get('ratelimit-remaining') === '0'));
-      if ((limited || res.status === 502 || res.status === 503 || res.status === 504) && attempt < retries) {
+      if ((limited || res.status === 502 || res.status === 503 || res.status === 504) && attempt < (limited ? retries : tries)) {
         clearTimeout(timer);
         await sleep(Math.min(maxDelayMs, retryDelayMs(res.headers, attempt)));
         continue;

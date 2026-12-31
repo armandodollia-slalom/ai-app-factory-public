@@ -299,7 +299,7 @@ test('implement run --epic on a bug epic: the dry run names its bug groups for e
 
 // A resumed epic run: the batch record of the interrupted run, every ticket already done (so the resume prints its plan
 // and starts nothing), and optionally the epic run's saved state.
-const resumeShopFix = (t, { epic, state = null }) => {
+const resumeShopFix = (t, { epic, state = null, status = 0 }) => {
   seedShopFix();
   const runs = path.join(repo, '.factory/state/implement');
   const files = ['SHOP-91', 'SHOP-92'].map((k) => path.join(runs, `${k}.json`));
@@ -316,7 +316,7 @@ const resumeShopFix = (t, { epic, state = null }) => {
   const inputs = ['SHOP-91', 'SHOP-92'].map((k) => path.join(repo, CACHE, k, 'story.md'));
   write(repo, path.relative(repo, batchPath), JSON.stringify({ inputs, extraSources: [], base: 'main', parallel: 1, pr: false, keep: false, delivery: 'epic', epic, pid: 2 ** 22 + 7, startedAt: '2026-01-01T00:00:00Z', finishedAt: null }));
   const r = pipeline(['implement', 'resume']);
-  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.equal(r.status, status, r.stdout + r.stderr);
   assert.match(r.stdout, /SHOP-91 +skip: done in a previous run/);
   return r.stdout;
 };
@@ -350,6 +350,19 @@ test('implement resume of an epic run uses the prs its batch saved, not the sett
 test('implement resume of an epic run: the Delivery line follows the shape the epic run saved', (t) => {
   const out = resumeShopFix(t, { epic: { key: 'epic-shopfix', only: null, prs: null }, state: { shape: { kind: 'groups', planned: false, one: true } } });
   assert.match(out, BUG_LINES.one);
+});
+
+// Every ticket is done, but the epic's PR is still at its CI wait: the resume goes on there instead of ending as if delivered.
+test('implement resume of an epic run that died after its PR opened continues that PR, though every ticket is done', (t) => {
+  const unit = { id: 'epic', kind: 'epic', status: 'running', pr: 'https://github.com/a/b/pull/9', branch: 'epic/shopfix', keys: ['SHOP-91', 'SHOP-92'], delivery: { phase: 'ci-wait', pr: 'https://github.com/a/b/pull/9' } };
+  const out = resumeShopFix(t, { epic: { key: 'epic-shopfix', only: null, prs: null }, state: { shape: { kind: 'groups', planned: false, one: true }, units: { epic: unit } }, status: 1 });
+  assert.match(out, /epic-shopfix: /, 'the epic ran, and said how it ended');
+});
+
+test('implement run --comments says what is missing and starts nothing', () => {
+  seedShopFix();
+  const none = pipeline(['implement', 'run', 'SHOP-91', '--comments']);
+  assert.deepEqual([none.status, /implement\.ci\.commentAccounts names no account/.test(none.stderr)], [2, true], none.stderr);
 });
 
 test('a reused worktree takes what landed on its base since the branch was made (a factory fix and pin on main; dogfood step 5)', async () => {

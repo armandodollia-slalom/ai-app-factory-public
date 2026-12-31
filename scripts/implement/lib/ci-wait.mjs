@@ -14,6 +14,7 @@ import { combine, checksSummary } from '../../pipeline/lib/ci/evidence.mjs';
 import { ciTarget } from '../../pipeline/lib/ci/index.mjs';
 import { branchPipelines, headPipelines } from '../../pipeline/lib/ci/evidence.mjs';
 import { defaultSettings, setting } from '../../pipeline/lib/settings.mjs';
+import { commentFindings } from './bot-comments.mjs';
 
 // The head's expected pipelines against its runs (the gate's headWorkflows, without the review gate's modules).
 const headWorkflows = (target, repo, pr, opts) => headPipelines(ciTarget(target, repo), pr, opts);
@@ -190,8 +191,23 @@ function withRetryCheck(ci, flaky, { pr, log }) {
   return { ...ci, state: 'flaky', failing: flaky.map((t) => `flaky: ${t}`), flaky };
 }
 
-// Waits for CI; when it is red, runs one fixing round on the failures and pushes, then waits again.
-// Returns { state, failing, fixed, rounds }.
+// A named bot writes its comments from the PR's build, so they are read once CI is green. Their list goes with the state,
+// which stays green: they are work for a fixing round, never a reason not to deliver.
+export function withComments(ci, commentsOf, { pr, log }) {
+  if (!commentsOf) return ci;
+  try {
+    const comments = commentsOf();
+    if (comments.length) log(`${pr}: ${comments.length} comment(s) of the repository's bots are open`);
+    return { ...ci, comments };
+  } catch (error) {
+    const commentsUnread = String(error?.message ?? error).split('\n')[0];
+    log(`the bots' comments on ${pr} could not be read (${commentsUnread})`);
+    return { ...ci, commentsUnread };
+  }
+}
+// What a fixing round can work on: a comment the factory has answered is not asked again.
+export const commentsToFix = (ci) => (ci.comments ?? []).filter((c) => !c.answered);
+
 // How many fixing rounds a red or retry-only CI gets in all, before and after its PR opens, before a person decides:
 // implement.ci.maxFixRounds (PIPELINE_CI_FIX_ROUNDS overrides it for one run). 0 sends it straight to a person.
 export const ciFixRounds = (settings = {}, env = process.env) => {
@@ -224,13 +240,23 @@ export function ciFixBudget(settings, { load = () => null, save = () => {} } = {
   return { total, spent, left, charge, gate };
 }
 
-export async function ciGate({ ciOptions = {}, fixTimeoutSec = null, fixRounds = 1, beforeFix = () => {}, flakyOf = ciFlaky, gh, config = null, repo, pr, branch, cwd, prCheckCli, targetArgs, base, env = process.env, seedFile, run = (cmd, args, opts) => spawnSync(cmd, args, { encoding: 'utf8', ...opts }), wait = waitForCi, log = () => {}, timeoutSec, pollSec = null, settleSec = null, resolveDirty = (cwd && branch && base) ? defaultResolveDirty(cwd, branch, base) : null } = {}) {
+// Waits for CI; when it is red, passed only with retries, or left a named bot's comments open (`commentsOf` reads them,
+// `fixComments` says whether they may get a round), runs one fixing round on that and pushes, then waits again.
+// `beforeFix({ comments })` is called when the fixer starts, `afterFix(fixRun, { comments })` when it ended, before the
+// second wait. Returns { state, failing, comments, fixed, rounds, fixRun }: a round for comments leaves no fixRun, as
+// only a change its check accepted reaches the PR and there is nothing for a person to decide.
+export async function ciGate({ ciOptions = {}, fixTimeoutSec = null, fixRounds = 1, beforeFix = () => {}, afterFix = () => {}, commentsOf = null, fixComments = false, flakyOf = ciFlaky, gh, config = null, repo, pr, branch, cwd, prCheckCli, targetArgs, base, env = process.env, seedFile, run = (cmd, args, opts) => spawnSync(cmd, args, { encoding: 'utf8', ...opts }), wait = waitForCi, log = () => {}, timeoutSec, pollSec = null, settleSec = null, resolveDirty = (cwd && branch && base) ? defaultResolveDirty(cwd, branch, base) : null } = {}) {
   // The CI target: the repository's code host and CI system (a gh runner stands for GitHub with GitHub Actions).
   gh = gh ?? ciTarget(config ?? { root: cwd ?? process.cwd() }, repo);
-  let ci = await wait(gh, repo, pr, { log, resolveDirty, ciOptions, ...(timeoutSec ? { timeoutSec } : {}), ...(pollSec != null ? { pollSec } : {}), ...(settleSec != null ? { settleSec } : {}) });
-  // Green, but a test needed a retry: that is a finding to fix (council C6), handled like a red check.
-  if (ci.state === 'success') ci = withRetryCheck(ci, flakyOf(gh, repo, pr), { pr, log });
-  if (!['failure', 'flaky'].includes(ci.state)) return { ...ci, fixed: false, rounds: 0 };
+  const settled = async () => {
+    const ci = await wait(gh, repo, pr, { log, resolveDirty, ciOptions, ...(timeoutSec ? { timeoutSec } : {}), ...(pollSec != null ? { pollSec } : {}), ...(settleSec != null ? { settleSec } : {}) });
+    // Green, but a test needed a retry: that is a finding to fix (council C6), handled like a red check.
+    const checked = ci.state === 'success' ? withRetryCheck(ci, flakyOf(gh, repo, pr), { pr, log }) : ci;
+    return checked.state === 'success' ? withComments(checked, commentsOf, { pr, log }) : checked;
+  };
+  let ci = await settled();
+  const comments = fixComments ? commentsToFix(ci) : [];
+  if (!['failure', 'flaky'].includes(ci.state) && !comments.length) return { ...ci, fixed: false, rounds: 0 };
   // A red check on a branch whose councils passed is a miss against them (council-findings.jsonl): a failing test
   // against the test-value members, a build or static analysis failure against the correctness members.
   if (config && ci.state === 'failure') {
@@ -243,10 +269,10 @@ export async function ciGate({ ciOptions = {}, fixTimeoutSec = null, fixRounds =
     log(`${ci.state === 'flaky' ? 'CI passed only with retries' : 'CI is red'} on ${pr}; no fixing round left (implement.ci.maxFixRounds): a person decides`);
     return { ...ci, fixed: false, rounds: 0 };
   }
-  log(`${ci.state === 'flaky' ? 'CI passed only with retries' : 'CI is red'} on ${pr} (${ci.failing.join(', ')}); one fixing round on the failures`);
-  beforeFix();
+  log(comments.length ? `one fixing round on the bots' comments on ${pr} (${comments.map((c) => c.title).join('; ')})` : `${ci.state === 'flaky' ? 'CI passed only with retries' : 'CI is red'} on ${pr} (${ci.failing.join(', ')}); one fixing round on the failures`);
+  beforeFix({ comments });
   fs.mkdirSync(path.dirname(seedFile), { recursive: true });
-  writeText(seedFile, JSON.stringify({ score: 6, lensScores: {}, upheldFindings: ciFindings(gh, repo, pr, ci.failing, { branch }) }, null, 2));
+  writeText(seedFile, JSON.stringify({ score: 6, lensScores: {}, upheldFindings: comments.length ? commentFindings(comments) : ciFindings(gh, repo, pr, ci.failing, { branch }) }, null, 2));
   // The fix round knows its PR (council C7, live #120): what it changed goes into the PR body's "Changed by the PR check"
   // section, the ticket's notes and the PR's side effects, not only onto the branch.
   const prNumber = String(pr ?? '').match(/(?:\/pull\/)?(\d+)\/?$/)?.[1];
@@ -256,16 +282,16 @@ export async function ciGate({ ciOptions = {}, fixTimeoutSec = null, fixRounds =
     try {
       const out = String(fixOut?.stdout ?? '');
       const j = JSON.parse(out.slice(Math.max(0, out.search(/^\{/m))));
-      return { verdict: j.verdict ?? null, reason: j.reason ?? '', fixerNotes: j.fixerNotes ?? [], commits: j.commits ?? [] };
+      return { verdict: j.verdict ?? null, reason: j.reason ?? '', fixerNotes: j.fixerNotes ?? [], commits: j.commits ?? [], fixed: j.fixedFindings ?? [], pushed: j.pushed === true };
     } catch {
       const failed = Number.isInteger(fixOut?.status) && fixOut.status !== 0;
-      return { verdict: failed ? 'ESCALATED' : null, reason: failed ? `the fix round exited ${fixOut.status} without a result` : '', fixerNotes: [], commits: [] };
+      return { verdict: failed ? 'ESCALATED' : null, reason: failed ? `the fix round exited ${fixOut.status} without a result` : '', fixerNotes: [], commits: [], fixed: [], pushed: false };
     }
   })();
-  ci = await wait(gh, repo, pr, { log, resolveDirty, ciOptions, ...(timeoutSec ? { timeoutSec } : {}), ...(pollSec != null ? { pollSec } : {}), ...(settleSec != null ? { settleSec } : {}) });
-  if (ci.state === 'success') ci = withRetryCheck(ci, flakyOf(gh, repo, pr), { pr, log });
+  afterFix(fixRun, { comments });
+  ci = await settled();
   log(`CI on ${pr} after the fix: ${ci.state}${ci.failing.length ? ` (${ci.failing.join(', ')})` : ''}`);
-  return { ...ci, fixed: ci.state === 'success' && fixRun.verdict !== 'ESCALATED', rounds: 1, fixRun };
+  return { ...ci, fixed: ci.state === 'success' && fixRun.verdict !== 'ESCALATED', rounds: 1, ...(comments.length ? {} : { fixRun }) };
 }
 
 // What a CI gate leaves for a person (council C7): null when the PR is delivered; otherwise the gate input that holds the

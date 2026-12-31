@@ -13,7 +13,7 @@ import { log, nowIso, readJson, setLogTag } from '../pipeline/lib/util.mjs';
 import { runAgent } from '../pipeline/lib/agents.mjs';
 import { COLUMNS, findIssue, isActive, issueItem, listItems, moveStory, project, removeLabel, setup, storyKind, syncEpicAssignees } from './lib/board.mjs';
 import { decisionForPr, supersedingStop, failureComment, resolveCheck, resolvedLabel } from './lib/escalation.mjs';
-import { fileFollowUps, followUpsFromPrBody, handChecksFromPrBody, upsertEpicEvidence } from './lib/epics.mjs';
+import { HAND_CHECKS_INTRO, fileFollowUps, followUpsFromPrBody, handChecksFromPrBody, upsertEpicEvidence } from './lib/epics.mjs';
 import { captureApiEvidence, featureVideo } from './lib/evidence.mjs';
 import { fetchCommand, migrateCommand, newCommand, publishCommand } from './lib/ticket-commands.mjs';
 import { EVENTS, SETTLED, applyEvent, bugComment, cardFlow, claimComment, eventsForState, failStory, issueComments, ownerLabel, readFlow, testingComment } from './lib/flow.mjs';
@@ -586,7 +586,7 @@ function markReadyForReview(config, story, { pr, epicBranch = null, id = null })
   // Follow-ups the PR left out on purpose land on the ticket too, so a person can file them (council C2).
   const prBody = pr ? (hostFor(config).sync.pr.get(pr)?.body ?? '') : '';
   const handChecks = handChecksFromPrBody(prBody);
-  if (handChecks) lines.push('### Check by hand', '', 'The factory could not check these.', '', handChecks, '');
+  if (handChecks) lines.push('### Check by hand', '', HAND_CHECKS_INTRO, '', handChecks, '');
   const followUps = followUpsFromPrBody(prBody);
   if (followUps) {
     const filed = setting(config, 'board.fileFollowUps') === 'always' ? fileFollowUps(config, followUps, { pr, key: story.key, log }) : [];

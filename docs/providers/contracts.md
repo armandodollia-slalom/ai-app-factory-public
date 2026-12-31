@@ -95,6 +95,8 @@ Capabilities of a tracker adapter (`safety`: the harness keeps the safety proper
 | `pr.comments` | read | required | the conversation comments | `pr` | `[{ id, author, body, createdAt, url }]` |
 | `pr.reviews` | read | required | reviews with their state and commit | `pr` | `[{ id, author, bot, state approved\|changes_requested\|commented\|dismissed, submittedAt, commit, body }]` |
 | `pr.reviewComments` | read | `reviewCommentThreads` | line review comments | `pr` | `[{ id, author, body, path, line, reviewId, createdAt }]` |
+| `pr.reviewThreads` | read | `resolveThreads` | the review threads, open or not, each with what people and bots wrote | `pr` | `[{ id, path, line, open, comments: [{ author, body }] }]` |
+| `pr.resolveThread` | write | `resolveThreads` | replies in a review thread (with a `reply`; never sent a second time after a failure), then resolves it | `pr, id, { reply }` | `nothing` |
 | `pr.stateEvents` | read | `stateEvents` | the PR's close, reopen and merge events | `pr` | `[{ id, type closed\|reopened\|merged, at, actor }]` |
 | `pr.commits` | read | required | the PR's commits | `pr` | `[{ sha, author, committedAt, parents, message }]` |
 | `pr.files` | read | required | the changed files | `pr` | `[{ path, status, additions, deletions }]` |
@@ -128,6 +130,7 @@ Capabilities of a host adapter (`safety`: the harness keeps the safety property 
 | `diff` | no | the PR's unified diff from the API | git diff of the base and head locally |
 | `reviewCommentThreads` | no | line review comments | reopens are counted from review states only |
 | `stateEvents` | yes | the close, reopen and merge events of a pull request | a person's close or reopen of a PR cannot be told from the pipeline's holds, so a bug fix on this host never merges itself (the review gate asks a person) |
+| `resolveThreads` | no | review threads can be read with their state, answered and resolved | the comments of `implement.ci.commentAccounts` stay for a person |
 | `startChecks` | no | the harness can start the checks of a draft, on a host that starts none on a draft by itself | the wait counts on the host starting a draft's checks |
 
 ### ci

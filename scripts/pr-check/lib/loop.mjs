@@ -4,7 +4,8 @@
 import { writeText } from '../../pipeline/lib/redact.mjs';
 import { recordAnalysis, reportFor } from '../../pipeline/lib/analysis/fixloop.mjs';
 import { evidenceText } from '../../pipeline/lib/analysis/report.mjs';
-import { openSetAside, rulesOnAll, setAsideFindings, setAsideRulings, setAsideTask, withoutSetAside } from '../../pipeline/lib/set-aside.mjs';
+import { listedHandChecks } from '../../implement/lib/follow-ups.mjs';
+import { handChecksTask, openSetAside, rulesOnAll, setAsideFindings, setAsideRulings, setAsideTask, withoutSetAside } from '../../pipeline/lib/set-aside.mjs';
 import { describesUserError, describesWeakerAuthz } from '../../pipeline/lib/user-errors.mjs';
 import { wantsSlot, withAgentSlot } from '../../feature-verification/lib/slots.mjs';
 import { harnessLoadsScenario, scenarioLoadCommand } from '../../feature-verification/lib/workflows.mjs';
@@ -39,6 +40,7 @@ import { INFRA_PATTERNS, diffStatus, infraSideEffects } from './infra-changes.mj
 import { setting } from '../../pipeline/lib/settings.mjs';
 import { CLEAN_CODE_LENS, guidanceText, reviewerGuidance, ruleIdOf } from '../../pipeline/lib/clean-code.mjs';
 import { PR_CHECKS_FILE } from '../../implement/lib/decisions.mjs';
+import { isCommentFinding, isCommentRound } from '../../implement/lib/bot-comments.mjs';
 import { searchCalls } from '../../pipeline/lib/search-calls.mjs';
 
 export { severityAtLeast };
@@ -229,8 +231,9 @@ export function findingIds({ check = 1, round, earlier = [] }) {
   };
 }
 
-// Findings the CI gate seeds from the PR's checks (scripts/implement/lib/ci-wait.mjs ciFindings).
-export const isCiFinding = (f) => /^CI(-FLAKY)?-\d+$/.test(String(f?.id ?? ''));
+// Findings the CI gate seeds: from the PR's checks (scripts/implement/lib/ci-wait.mjs ciFindings), and a named bot's
+// comments on a PR whose checks are green (bot-comments.mjs commentFindings).
+export const isCiFinding = (f) => /^CI(-FLAKY)?-\d+$/.test(String(f?.id ?? '')) || isCommentFinding(f);
 
 export function scoreRound({ lenses, findings, rulings = [], judgeLensScores = {}, judgeScore = null, overallCaps = true, filteredLenses = [], judged = true, failedLenses = [], coverage = {}, acceptanceLenses = ['acceptance'], gapId = (name) => name }) {
   const byId = new Map(rulings.filter((r) => r && r.id).map((r) => [String(r.id), r]));
@@ -389,7 +392,7 @@ function header(config, ctx, round, files) {
     pr ? `Pull request: #${pr.number} "${pr.title}" (${pr.url}), branch ${pr.headRef} into ${pr.baseRef}` : `Branch: ${ctx.branch}`,
     `Story: ${story.key} - ${ctx.storyTitle} (${story.file})`,
     `Frontend story: ${ctx.isFrontend ? 'yes' : 'no'}`,
-    ...(ctx.ciFixIds?.length ? [`This round checks a fix for failing or retried CI checks (${ctx.ciFixIds.join(', ')}). CI runs again after the push and the CI wait verifies those checks: do not rate or report them.`] : []),
+    ...(ctx.ciFixIds?.length ? [ctx.ciFixIds.some((id) => isCommentFinding({ id })) ? `This round checks a fix for a bot's comments (${ctx.ciFixIds.join(', ')}). Do not rate or report the comments themselves.` : `This round checks a fix for failing or retried CI checks (${ctx.ciFixIds.join(', ')}). CI runs again after the push and the CI wait verifies those checks: do not rate or report them.`] : []),
     `Round folder: ${files.roundDir}`,
     '',
     'Files (paths relative to the repository root; read what you need):',
@@ -615,6 +618,7 @@ async function judge(config, ctx, files, round, lenses, findings, coverage, fail
     '',
     findings.length ? json(findings.map(({ thread, ...f }) => ({ ...f, exchanges: thread.length }))) : 'No findings were raised. Check the coverage tables before you award 10.',
     ...setAsideTask(setAside),
+    ...handChecksTask(listedHandChecks(config, ctx.pr?.body, checkStories(ctx))),
   ].join('\n');
   return callAgent(config, ctx, files, {
     role: 'judge',
@@ -1217,6 +1221,10 @@ export async function runPrCheck(config, ctx, { fix, resume = null, onProgress =
         reason = (await applyFix(entry, roundFiles(ctx, resume.round, { clean: false }), resume.round)) ?? '';
       }
       if (reason) verdict = 'ESCALATED';
+      // A bot's comments the fixer changed nothing for: the PR is what its last check passed, so none sits now, and the
+      // comments are for a person to read.
+      const stands = !entry.fix.commit && isCommentRound(history);
+      if (stands) [verdict, reason] = ['ACCEPTED', 'the fixer changed nothing for the bot\'s comments'];
       // A CI finding (a red or retried check, seeded by the CI gate) is verified by the CI wait after the push, never by a
       // critic, who cannot see CI (council C8 proof: the check after a CI fix re-raised CI-1 and every CI fix escalated).
       previousUpheld = entry.upheld.filter((f) => !isCiFinding(f));
@@ -1225,7 +1233,7 @@ export async function runPrCheck(config, ctx, { fix, resume = null, onProgress =
       // A fix round seeded from earlier findings (a report round, a CI gate's red or retried tests) is a check of its
       // own: recorded with the seed's score and what the fixer did, escalated or not (council C7: #120's escalated CI
       // fix round left no record, so the gate kept reading the last 10/10).
-      if (resume.seeded) {
+      if (resume.seeded && !stands) {
         appendJsonl(metricsFile(config, PR_CHECKS_FILE), {
           ...checkRecordOf(ctx),
           round: resume.round,
@@ -1315,7 +1323,8 @@ export async function runPrCheck(config, ctx, { fix, resume = null, onProgress =
     previousUpheld = result.upheld;
     if (!reason) save(round, 'done');
   }
-  if (verdict === 'ESCALATED') {
+  // A round for a bot's comments leaves nothing for a person to settle: a fix it did not accept never reaches the PR.
+  if (verdict === 'ESCALATED' && !isCommentRound(history)) {
     const last = history[history.length - 1];
     escalate(config, { key: ctx.id }, 'pr-check', reason, last.upheld.map((f) => `- [${f.severity}] ${f.id} (${f.lens}) ${f.title}: ${f.fix}`).join('\n'));
   }

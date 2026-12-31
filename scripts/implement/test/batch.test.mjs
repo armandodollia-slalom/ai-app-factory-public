@@ -284,6 +284,41 @@ test('a run interrupted at its CI wait resumes there; a finished one is not run 
   assert.equal(plan(config, [dir], { resumeStopped: true })[0].ciResume, 'https://github.com/a/b/pull/174');
 });
 
+test('run --comments sends a delivered ticket back to the wait after its open, with a fresh round, and implements nothing', async () => {
+  const { seedTicket } = await import('../../pipeline/test/fixtures/tickets.mjs');
+  const { loadRun, runBatch, runsDir } = await import('../lib/implement.mjs');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'send-back-'));
+  seedTicket(root, { key: 'B-1', text: '# B-1 Sort\n', number: 1 });
+  const config = { baseRef: 'origin/main', root, stateDir: '.factory/state', board: { blockedLabel: 'needs-human', resolvedLabel: 'escalation-resolved' }, implement: { branchPrefix: 'feat/', worktreeDir: '../{repo}-wt', worker: { maxRetries: 0, retryDelaySec: 0 } } };
+  const dir = path.join(root, '.factory/state/board/B-1');
+  const pr = 'https://github.com/a/b/pull/154';
+  fs.mkdirSync(runsDir(config), { recursive: true });
+  const record = (r) => fs.writeFileSync(path.join(runsDir(config), 'B-1.json'), JSON.stringify({ key: 'B-1', branch: 'feat/b-1-old-title', worktree: path.join(root, 'gone'), ...r }));
+  const planned = (state = true) => plan(config, [dir], { comments: true, reopenDeps: { prIsOpen: () => state } })[0];
+  assert.match(planned().skip, /not delivered from this checkout/, 'a ticket no run delivered is not implemented');
+  record({ status: 'finished', outcome: 'blocked', phase: null, pr });
+  assert.match(planned().skip, /not delivered from this checkout/);
+  const done = { status: 'finished', outcome: 'done', phase: null, pr, deliveredHead: 'abc', ciFixSpent: 2, comments: { threads: { 1: null } } };
+  record(done);
+  assert.match(planned(false).skip, /is not open/);
+  assert.match(planned('unknown').skip, /could not be read/);
+  // Its worktree was removed after the delivery: the worker makes it again from the PR's branch,
+  // also when the run dies before it did.
+  const s = planned();
+  assert.deepEqual([s.skip, s.resume, s.ciResume, s.branch, s.worktree], [null, true, pr, 'feat/b-1-old-title', path.join(root, 'gone')]);
+  const started = [];
+  await runBatch(config, [s], { pr: true, deps: { startWorker: async (_, story) => (started.push({ resume: story.resume, ...loadRun(config, 'B-1') }), { key: 'B-1', outcome: 'done' }) } });
+  assert.deepEqual(started.map((r) => [r.resume, r.phase, r.pr, r.deliveredHead, r.ciFixSpent, r.comments]), [[true, 'ci-wait', pr, 'abc', 0, null]]);
+  assert.equal(plan(config, [dir])[0].ciResume, pr);
+  // One that stopped in its wait goes on with the rounds it has.
+  record({ ...done, status: 'running', outcome: null, phase: 'ci-wait' });
+  assert.deepEqual([planned().ciResume, planned().sentBack], [pr, false]);
+  const metaFile = path.join(dir, 'meta.json');
+  const meta = JSON.parse(fs.readFileSync(metaFile, 'utf8'));
+  fs.writeFileSync(metaFile, JSON.stringify({ ...meta, issue: { ...meta.issue, labels: ['needs-human'] } }));
+  assert.match(planned().skip, /waiting for a person/);
+});
+
 test('recoverDeadRun: the worktrees of a killed run get their language servers stopped and their metrics shipped', async () => {
   const { recoverDeadRun, runsDir } = await import('../lib/implement.mjs');
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dead-run-'));

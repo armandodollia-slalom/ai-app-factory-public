@@ -35,13 +35,14 @@ import { boardEvent } from './board-events.mjs';
 import { OUTCOMES_FILE, attributeEscaped, storyOutcomeRecord } from './decisions.mjs';
 import { changedLineLint, parityGate, paritySection } from './ci-parity.mjs';
 import { analysisFindings, analysisGate, analysisGateSection, remedyRedBranch } from './analysis-gate.mjs';
-import { ciFixBudget, ciGate, ciLine, deliveryDecision } from './ci-wait.mjs';
+import { answerComments, commentRound, openBotComments, startedRound, unreadComments, withoutCommentLines } from './bot-comments.mjs';
+import { ciFixBudget, ciGate, ciLine, commentsToFix, deliveryDecision, withComments } from './ci-wait.mjs';
 import { sideEffectsSection } from './side-effects.mjs';
 import { councilFor, councilRecords, councilReviewSection, fixDeclarationText, fixesFile, recordRunStart, sealPendingFixes, withCouncilReview } from '../../pipeline/lib/council.mjs';
 import { freeReroute, returnSettings, returnTask, routeFindings, unaddressed } from './pr-check-return.mjs';
 import { followUpsSection, prCheckFollowUps, refreshLeftToPeople } from './follow-ups.mjs';
 
-import { changedInWorktree, commitAll, commitEnv, commitRecords, filesChanged, formattingOnlyHunks, headSha, listSubtaskWorktrees, removeWorktree, stackedRef, workStart } from './gitops.mjs';
+import { changedInWorktree, commitAll, commitEnv, commitRecords, filesChanged, formattingOnlyHunks, headSha, listSubtaskWorktrees, removeUnpushed, removeWorktree, stackedRef, workStart } from './gitops.mjs';
 import { LSP_RECORD, formatDiagnostics, lspAdapter } from './lsp.mjs';
 import { LimitError, RESUME_NOTE, createContext, loadPlan, orchestrate, spendRun, timeLeft, verifyLaterChange } from './orchestrate.mjs';
 import { applyResources, resourcesFromEnv, waitForMemory } from './resources.mjs';
@@ -103,6 +104,12 @@ export const openPending = (rec0) => {
   if (rec.outcome === 'gate-assessment-failed') return !rec.pr || (rec.holds ?? []).some((h) => !h.to && h.ok !== false);
   return Boolean(!rec.pr && (rec.outcome === 'pr-refused' || (rec.outcome === 'not-delivered' && /\b(?:pr|pull request) creat(?:e|ion) failed\b/.test(rec.reason ?? ''))));
 };
+// The branch's head as the remote itself answers it, or null when it cannot be read.
+function remoteHead(worktree, branch, gitImpl = git) {
+  const remote = gitImpl(worktree, ['ls-remote', 'origin', `refs/heads/${branch}`], { env: commitEnv });
+  const sha = remote.status === 0 ? remote.stdout.trim().split(/\s+/)[0] : '';
+  return /^[0-9a-f]{40}$/.test(sha) ? sha : null;
+}
 // Why a delivery may not resume where it stopped, or null: { why, unreadable } when the branch head, here or on the
 // remote, is not the one CI proved (`provenHead`; a person pushed in between), or `unreadable` when either could not be
 // read to tell (the resume then stops: it never guesses). The remote's head is the SHA the remote itself answers
@@ -115,9 +122,8 @@ export function headMovedSince(worktree, branch, rec, { gitImpl = git } = {}) {
   // A record from before the proven head was kept: the remote is compared with the local head instead.
   const proven = rec.provenHead ?? local.stdout.trim();
   if (local.stdout.trim() !== proven) return { why: `its head is ${local.stdout.trim().slice(0, 7)}, not ${proven.slice(0, 7)} that CI proved` };
-  const remote = gitImpl(worktree, ['ls-remote', 'origin', `refs/heads/${branch}`], { env: commitEnv });
-  const sha = remote.status === 0 ? remote.stdout.trim().split(/\s+/)[0] : '';
-  if (!/^[0-9a-f]{40}$/.test(sha)) return { why: `origin/${branch} could not be read`, unreadable: true };
+  const sha = remoteHead(worktree, branch, gitImpl);
+  if (!sha) return { why: `origin/${branch} could not be read`, unreadable: true };
   if (sha !== proven) return { why: `origin/${branch} is at ${sha.slice(0, 7)}, not ${proven.slice(0, 7)} ${rec.provenHead ? 'that CI proved' : 'here'} (pushed in between)` };
   return null;
 }
@@ -126,10 +132,12 @@ export function headMovedSince(worktree, branch, rec, { gitImpl = git } = {}) {
 // commits cannot be fetched, or the checkout cannot be fast-forwarded to them (never a merge or a reset of local work).
 // The caller also compares `head` with the commit the run itself last pushed or proved (a checkout an earlier resume
 // already brought forward is at the remote's head too: `moved` alone would not tell).
-export function takeRemoteHead(worktree, branch, { gitImpl = git } = {}) {
-  const remote = gitImpl(worktree, ['ls-remote', 'origin', `refs/heads/${branch}`], { env: commitEnv });
-  const sha = remote.status === 0 ? remote.stdout.trim().split(/\s+/)[0] : '';
-  if (!/^[0-9a-f]{40}$/.test(sha)) return { stop: `origin/${branch} could not be read` };
+// `unfinished`: the head the run pushed last, for a run that stopped in its PR's wait. While the remote is still at it, what
+// this checkout has past it is a fixing round that died between its commit and its push: taken off, not a divergence.
+export function takeRemoteHead(worktree, branch, { gitImpl = git, unfinished = null } = {}) {
+  const sha = remoteHead(worktree, branch, gitImpl);
+  if (!sha) return { stop: `origin/${branch} could not be read` };
+  if (sha === unfinished) removeUnpushed(worktree, branch, sha);
   const local = gitImpl(worktree, ['rev-parse', '--verify', '-q', 'HEAD']).stdout?.trim() ?? '';
   if (local === sha) return { head: sha, moved: false };
   if (gitImpl(worktree, ['fetch', '-q', 'origin', `refs/heads/${branch}`], { env: commitEnv }).status !== 0) return { stop: `the commits on origin/${branch} could not be fetched` };
@@ -236,7 +244,13 @@ export function startResolvedReruns(config, stories, { event = boardEvent, pr = 
 // A ticket waiting for a person: the board's needs-human label without escalation-resolved.
 export const waitingForPerson = (config, s) => (s.labels ?? []).includes(setting(config, 'board.blockedLabel')) && !(s.labels ?? []).includes(setting(config, 'board.resolvedLabel'));
 
-export function plan(config, inputs, { base = config.baseRef, force = false, placeReopenedRuns = true, reopenDeps = {}, resumeStopped = false, checkPrState = true } = {}) {
+// What sends a delivered PR through the wait after its open again (`implement run <KEY> --comments`): a person asked, so
+// its bot comments and its CI get their rounds anew.
+const SENT_BACK = { phase: 'ci-wait', ciFixSpent: 0, comments: null };
+
+// `comments`: only delivered tickets go, each to that wait (`sentBack`); any other is skipped with why, never implemented.
+export function plan(config, inputs, { base = config.baseRef, force = false, placeReopenedRuns = true, reopenDeps = {}, resumeStopped = false, checkPrState = true, comments = false } = {}) {
+  const prState = reopenDeps.prIsOpen ?? ((u) => prIsOpen(config, u));
   const stories = orderStories(collectStories(inputs));
   const byKey = new Map(stories.map((s) => [s.key, s]));
   for (const s of stories) {
@@ -279,7 +293,14 @@ export function plan(config, inputs, { base = config.baseRef, force = false, pla
     // A run `implement stop` ended at its CI wait is resumed there only by an explicit `implement resume` (council C12:
     // a run stopped after a hung gh call would otherwise be implemented again from the start).
     const resumable = (o) => !o || ['error', 'skipped', 'release-unconfirmed', 'hold-failed'].includes(o) || INTERRUPTED.has(o) || (resumeStopped && o === 'stopped');
-    if (['ci-wait', 'draft-back'].includes(ciRun?.phase) && ciRun.pr && resumable(ciRun.outcome) && ciRun.worktree && fs.existsSync(ciRun.worktree)) {
+    const inWait = ['ci-wait', 'draft-back'].includes(ciRun?.phase) && ciRun.pr && resumable(ciRun.outcome);
+    s.sentBack = false;
+    if (comments && !inWait && !waiting) {
+      const open = ciRun?.outcome === 'done' && ciRun.pr && !ciRun.phase ? prState(ciRun.pr) : null;
+      s.sentBack = open === true;
+      s.skip = open === null ? 'not delivered from this checkout in a pull request of its own' : open === 'unknown' ? `the state of ${ciRun.pr} could not be read` : open ? null : `${ciRun.pr} is not open`;
+    }
+    if (inWait || s.sentBack) {
       s.skip = null;
       s.resume = true;
       s.ciResume = ciRun.pr;
@@ -295,8 +316,9 @@ export function plan(config, inputs, { base = config.baseRef, force = false, pla
     ancestors.set(s.key, new Set(s.deps.flatMap((k) => [k, ...ancestors.get(k)])));
   }
   for (const s of stories) {
-    s.branch = branchFor(config, s);
-    s.worktree = worktreeFor(config, s);
+    const own = s.ciResume ? loadRun(config, s.key) : {};
+    s.branch = own.branch ?? branchFor(config, s);
+    s.worktree = own.worktree ?? worktreeFor(config, s);
     // A story stacks on the branch of the in-batch blocker that already contains the most of its other
     // blockers, and merges in whatever that branch lacks, so it builds on all the code it needs.
     const deps = s.deps.filter((k) => !s.deps.some((o) => o !== k && ancestors.get(o).has(k)));
@@ -311,10 +333,9 @@ export function plan(config, inputs, { base = config.baseRef, force = false, pla
       const priorPr = priorRec?.pr ?? priorRec?.reopenedPr ?? null;
       if (priorPr && priorRec.outcome !== 'done' && !checkPrState) s.prUnchecked = priorPr;
       else if (priorPr && priorRec.outcome !== 'done') {
-        const checkOpen = reopenDeps.prIsOpen ?? ((u) => prIsOpen(config, u));
         // Fails closed: a PR whose state could not be read ('unknown') is treated as open, so the worker holds it first
         // (and stops with hold-failed, no agent, when that hold cannot be confirmed either).
-        const open = checkOpen(priorPr);
+        const open = prState(priorPr);
         // A PR closed by the run's own close-reopen hold (recorded, not released) is still this ticket's PR on hold: it
         // keeps the route, so the worker confirms that hold before any agent runs, never a second PR.
         const closedByHold = (priorRec.holds ?? []).some((h) => h.mode === 'close-reopen' && !h.to && h.ok !== false);
@@ -354,7 +375,7 @@ export async function runBatch(config, stories, { parallel = 1, pr = false, scri
   const outcome = new Map(stories.filter((s) => s.skip).map((s) => [s.key, skippedOutcome(s)]));
   for (const s of stories) {
     if (s.doneBefore || s.escalatedBefore) continue;
-    saveRun(config, s.key, s.skip ? { outcome: 'skipped', reason: s.skip, status: 'finished' } : { status: 'queued', outcome: null, reason: null, branch: s.branch, worktree: s.worktree, base: s.base, ...(s.resume ? keepPendingOpen(loadRun(config, s.key)) : { pendingOpen: null }) });
+    saveRun(config, s.key, s.skip ? { outcome: 'skipped', reason: s.skip, status: 'finished' } : { status: 'queued', outcome: null, reason: null, branch: s.branch, worktree: s.worktree, base: s.base, ...(s.resume ? keepPendingOpen(loadRun(config, s.key)) : { pendingOpen: null }), ...(s.sentBack ? SENT_BACK : {}) });
   }
   const retries = new Map();
   // implement.worker: a failed ticket is started again up to maxRetries times; the wait doubles each retry.
@@ -548,6 +569,16 @@ export function prepareWorktree(config, { key, file, base: base0, branch, worktr
     if (!fs.existsSync(dst)) fs.cpSync(epicDir, dst, { recursive: true });
   }
   return { config: wtConfig, story: target, created, bases: [base, ...merge] };
+}
+
+// The repository's install (dependencies, tools) in a new story worktree, as in a subtask worktree: in self
+// mode the story worktree is where the pair, the review and feature verification run (dogfood step 5: the
+// plan's lint precheck found no node_modules there).
+function installIn(prep, { key, worktree }) {
+  const prepareCmd = prep.config.implement?.prepareCmd;
+  if (!prep.created || !prepareCmd) return;
+  const r = run('sh', ['-c', prepareCmd], { cwd: worktree, env: repoEnv(prep.config), timeoutSec: setting(prep.config, 'implement.timeoutsSec.checks') });
+  log(`${key}: prepareCmd ${r.status === 0 ? 'ran' : `failed (exit ${r.status}); continuing`} in the new worktree`);
 }
 
 function pipeline(worktree, base, args, input = '') {
@@ -870,12 +901,19 @@ async function implementStoryInner(config, opts, holder) {
 
   // A run interrupted while it waited for its PR's CI continues there, on the PR's branch as it is (council C11).
   const saved = opts.resume ? loadRun(config, key) : null;
+  const inWait = ['ci-wait', 'draft-back'].includes(saved?.phase) && saved.pr;
+  // Its worktree was removed since (prune.mjs removeDelivered): made again from the PR's branch.
+  if (inWait && !fs.existsSync(worktree)) {
+    const prep = prepareWorktree(config, { ...opts, fromRemote: true });
+    if (prep.error) return finish('blocked', prep.error);
+    installIn(prep, opts);
+  }
   // A resume after the open whose branch a person moved meanwhile: their commits are taken into the checkout and the
   // stages run again on them, with the known PR held first (the reopened route), never only the steps after the open.
   let rerun = false;
   // `ours`: the commit the run itself last pushed or proved; a remote head other than it is a person's push.
   const movedAfterOpen = (where, ours = null) => {
-    const taken = takeRemoteHead(worktree, branch);
+    const taken = takeRemoteHead(worktree, branch, { unfinished: inWait ? ours : null });
     if (taken.stop) return { stop: finish('error', `not resumed ${where} of ${saved.pr}: ${taken.stop}`, { pr: saved.pr, resumeStopped: taken.stop }), why: taken.stop };
     if (!taken.moved && !(ours && taken.head !== ours)) return null;
     log(`${key}: ${taken.head.slice(0, 7)} was pushed to ${branch} while the run was stopped: the stages run again on it, with ${saved.pr} held first`);
@@ -903,7 +941,7 @@ async function implementStoryInner(config, opts, holder) {
       rerun = true;
     }
   }
-  if (['ci-wait', 'draft-back'].includes(saved?.phase) && saved.pr && fs.existsSync(worktree)) {
+  if (inWait) {
     // The checkout takes what was pushed to the PR meanwhile (or the resume stops); afterOpen confirms a recorded hold on
     // the host again before any fixing agent.
     const m = movedAfterOpen('at the CI wait', saved.deliveredHead ?? null);
@@ -912,7 +950,7 @@ async function implementStoryInner(config, opts, holder) {
       return m.stop;
     }
   }
-  if (['ci-wait', 'draft-back'].includes(saved?.phase) && saved.pr && fs.existsSync(worktree) && !rerun) {
+  if (inWait && !rerun) {
     log(`${key}: resuming at the CI wait of ${saved.pr} (the earlier run stopped after the PR opened)`);
     const wtResume = applyEnv(loadConfig('implement', worktree));
     holder.wt = wtResume;
@@ -1010,14 +1048,7 @@ async function implementStoryInner(config, opts, holder) {
       // best effort; the hold is already confirmed
     }
   }
-  // The repository's install (dependencies, tools) in a new story worktree, as in a subtask worktree: in self
-  // mode the story worktree is where the pair, the review and feature verification run (dogfood step 5: the
-  // plan's lint precheck found no node_modules there).
-  const prepareCmd = prep.config.implement?.prepareCmd;
-  if (prep.created && prepareCmd) {
-    const r = run('sh', ['-c', prepareCmd], { cwd: worktree, env: repoEnv(prep.config), timeoutSec: setting(prep.config, 'implement.timeoutsSec.checks') });
-    log(`${key}: prepareCmd ${r.status === 0 ? 'ran' : `failed (exit ${r.status}); continuing`} in the new worktree`);
-  }
+  installIn(prep, opts);
   // Epic delivery: the epic design note (written by the epic plan) goes to the orchestrator's plan.
   const epicNote = opts.epicNote && fs.existsSync(opts.epicNote) ? fs.readFileSync(opts.epicNote, 'utf8') : null;
   const wt = applyEnv(prep.config);
@@ -1868,6 +1899,8 @@ export function deliveryIo(wt) {
     confirmHold: (pr, { mode = po().afterOpen, label = po().wipLabel } = {}) => confirmPrState(host(), pr, { mode, label, held: true }),
     release: (pr, { mode, label }) => releasePr(host(), pr, { mode, label }),
     ownsPr: (pr) => host().ownsPr?.(pr) !== false,
+    openComments: (pr, accounts) => openBotComments(host(), pr, accounts),
+    resolveComment: (pr, id, reply) => host().pr.resolveThread(pr, id, { reply }),
     // The PR's own change as the host has it now (its diff key), or null when it cannot be read.
     prDiffKey: (pr) => {
       try {
@@ -1916,7 +1949,7 @@ export async function afterOpen(config, wt, o) {
   const holds = o.holds ?? [];
   let readyAt = o.readyAt ?? null;
   const repo = io.repo();
-  const common = { config: wt, ciOptions: { ciSettings: settings.reviewGate?.ci ?? {}, activities: (h) => headActivities(wt, prUrl, h) }, repo, pr: prUrl, branch, cwd: worktree, prCheckCli: PR_CHECK_CLI, targetArgs, base, env: o.env ?? fixEnv(worktree, base, keys[0]), seedFile: path.join(worktree, setting(wt, 'stateDir'), 'pr-check', `${id}-ci-fix.json`), log: (m) => log(`${label}: ${m}`), timeoutSec: settings.ci.wait.timeoutSec, pollSec: settings.ci.wait.pollSec, settleSec: settings.ci.wait.settleSec };
+  const common = { config: wt, ciOptions: { ciSettings: settings.reviewGate?.ci ?? {}, activities: (h) => headActivities(wt, prUrl, h) }, repo, pr: prUrl, branch, cwd: worktree, prCheckCli: PR_CHECK_CLI, targetArgs, base, env: o.env ?? fixEnv(worktree, base, keys[0]), seedFile: path.join(worktree, setting(wt, 'stateDir'), 'pr-check', `${id}-ci-fix.json`), log: (m) => log(`${label}: ${m}`), timeoutSec: settings.ci.wait.timeoutSec, pollSec: settings.ci.wait.pollSec, settleSec: settings.ci.wait.settleSec, ...(settings.ci.commentAccounts.length ? { commentsOf: () => io.openComments(prUrl, settings.ci.commentAccounts) } : {}) };
   // `deliveredHead`: what the run itself pushed last (a resume compares the remote's head with it).
   const saveWait = (extra = {}) => save({ phase: 'ci-wait', pr: prUrl, preOpen: true, readyAt, holds, deliveredHead: headSha(worktree), ...extra });
   // Held for a fixing round only when the last hold was confirmed and its release was not attempted: a hold whose release
@@ -1972,8 +2005,12 @@ export async function afterOpen(config, wt, o) {
   // The change whose rating the host shows (publishRatingOrHold's diff key): a bug PR is released only while the PR's own
   // change, as the host has it now (not this checkout's head), is still that change.
   const ratedDiff = o.ratedDiff ?? load()?.ratedDiff ?? null;
+  // A named bot's comments get one round for the ticket (`comments` in its run record), so a bot that comments on every
+  // build starts no loop, and none while a person has something to decide. `noCommentRound`: why they get none.
+  let noCommentRound = null;
   for (;;) {
-    if (ci.state === 'success' && holds.some((h) => !h.to)) {
+    const fixComments = !deliveryDecision(ci) && commentsToFix(ci).length > 0 && !load()?.comments && !noCommentRound && budget.left() > 0;
+    if (ci.state === 'success' && holds.some((h) => !h.to) && !fixComments) {
       // A fixing round (or a person's push) gave the PR a head that was not rated: its rating, or the explicit "needs a
       // person" result, is published and shown on the host while it is still held; a failure keeps it held and stops.
       const current = isBug ? (io.prDiffKey ? io.prDiffKey(prUrl) : localDiffKey(worktree, base)) : null;
@@ -1986,13 +2023,13 @@ export async function afterOpen(config, wt, o) {
       saveWait();
       break;
     }
-    if (!['failure', 'flaky'].includes(ci.state) || budget.left() < 1) break;
+    if (!(fixComments || ['failure', 'flaky'].includes(ci.state)) || budget.left() < 1) break;
     cycles += 1;
     // Agents work on an open PR only while it is confirmed on hold: a recorded hold is confirmed on the host again first
     // (a person may have released it while the run was stopped); one that is not is closed and the PR held again.
     if (held() && !confirmedNow(holds.at(-1))) Object.assign(holds.at(-1), { to: nowIso(), unconfirmed: true });
     if (!held()) {
-      const why = `the PR's CI is not green: ${ciLine(ci)}`;
+      const why = fixComments ? 'a bot\'s comments on it are open' : `the PR's CI is not green: ${ciLine(ci)}`;
       let h;
       try {
         h = io.hold(prUrl, { mode: po.afterOpen, why });
@@ -2001,6 +2038,11 @@ export async function afterOpen(config, wt, o) {
       }
       const confirmed = Boolean(h && h.ok !== false);
       holds.push({ ...(h && typeof h === 'object' ? h : { mode: po.afterOpen, label: po.wipLabel, from: nowIso(), why }), ok: confirmed, cycle: cycles });
+      if (!confirmed && fixComments) {
+        noCommentRound = 'the pull request could not be put on hold for a fixing round';
+        log(`${label}: ${prUrl}: ${noCommentRound}`);
+        continue;
+      }
       if (!confirmed) {
         const reason = `could not confirm putting ${prUrl} on hold (${h?.mode ?? po.afterOpen}) before a CI fixing round (${ciLine(ci)}); no agent ran (the PR may already be in draft or held on the host — check its state before resuming)`;
         holdFailed = { state: 'hold-failed', outcome: 'hold-failed', reason, flaky: ci.flaky ?? [], failing: ci.failing ?? [], fixerNotes: [], findings: [{ id: 'PR-HOLD-FAILED', severity: 'major', title: 'PR could not be put on hold before a CI fixing round', detail: reason }], issues };
@@ -2010,11 +2052,35 @@ export async function afterOpen(config, wt, o) {
       }
     } else holds.at(-1).cycle = cycles;
     saveWait({ phase: 'draft-back' });
-    log(`${label}: ${prUrl} is on hold (${holds.at(-1).mode}); one CI fixing round on the branch`);
+    log(`${label}: ${prUrl} is on hold (${holds.at(-1).mode}); one ${fixComments ? 'fixing round for the bots\' comments' : 'CI fixing round'} on the branch`);
     const before = headSha(worktree);
+    let start = before;
     // The round is one of the ticket's from the moment it starts, whatever the gate then reports (a stop mid-round counts).
     budget.charge();
-    ci = await io.gate({ ...common, fixRounds: 1 });
+    ci = await io.gate({
+      ...common,
+      fixRounds: 1,
+      fixComments,
+      // What a resume goes by if the run dies in the round or in the wait after it: `deliveredHead` tells the run's own
+      // commits from a person's push.
+      beforeFix: ({ comments }) => {
+        start = headSha(worktree);
+        save({ deliveredHead: start, ...(comments.length ? { comments: startedRound(comments) } : {}) });
+      },
+      afterFix: (fixRun, { comments }) => {
+        const head = headSha(worktree);
+        const remote = remoteHead(worktree, branch);
+        const pushed = head !== start && (fixRun.pushed || remote === head);
+        if (comments.length) {
+          const changed = (file) => git(worktree, ['diff', '--quiet', start, head, '--', file]).status === 1;
+          save({ comments: commentRound(comments, fixRun, { pushed, changed }) });
+          // A remote that does not answer may have the fix.
+          if (remote && !pushed) removeUnpushed(worktree, branch, start);
+        }
+        // A CI fix the check did not accept is left to look like a person's push, so a resume runs the stages on it.
+        if (pushed && (comments.length || ['PASS', 'ACCEPTED'].includes(fixRun.verdict))) save({ deliveredHead: head });
+      },
+    });
     if (headSha(worktree) !== before) recordHeadActivity(wt, prUrl, headSha(worktree), 'synchronize');
   }
   log(`${label}: ${ciLine(ci)}`);
@@ -2025,9 +2091,13 @@ export async function afterOpen(config, wt, o) {
   if (delivery) writeJson(deliveryFile, delivery);
   if (isBug) io.regate({ worktree, pr: prUrl, args: delivery ? ['--delivery', deliveryFile] : ['--delivery-clear'] });
   if (delivery) await io.stateDecision(prUrl, { keys, outcome: delivery.outcome, reason: delivery.reason, issues: delivery.issues ?? [] });
+  const auditKeys = o.auditKeys ?? keys;
+  const round = load()?.comments ?? null;
+  // Read on green only, for a round. One that ended red has its comments to list all the same.
+  const read = round && !ci.comments && !ci.commentsUnread ? withComments(ci, common.commentsOf, common) : ci;
+  if (read.comments || read.commentsUnread) settleComments(wt, { io, prUrl, keys: auditKeys, ci: read, round, noRound: noCommentRound ?? (ciDelivery ? 'the pull request waits for a person first' : 'no fixing round was left (implement.ci.maxFixRounds)'), accepted: !ciDelivery });
   // The property the owner asked for, checked from the records: no agent run of these tickets started after the PR was
   // ready, unless the PR was on hold at that moment.
-  const auditKeys = o.auditKeys ?? keys;
   const audit = readyAudit({ keys: auditKeys, readyAt, holds }, io.usage());
   if (!audit.ok) appendJsonl(metricsFile(wt, RUN_CONDITIONS_FILE), [{ ts: nowIso(), story: keys[0], ...(keys.length > 1 ? { stories: keys } : {}), kind: 'agent-after-ready', pr: prUrl, readyAt, runs: audit.after }]);
   const nextPhase = releaseFailed || holdFailed ? 'ci-wait' : null;
@@ -2042,6 +2112,18 @@ export async function afterOpen(config, wt, o) {
   const out = { ...result, finalSha: headSha(worktree), pr: prUrl, ci: ci.state, phase: nextPhase, readyAt, holds, readyAudit: { ok: audit.ok, after: audit.after.length }, ...(releaseFailed ? { releaseConfirmed: false } : {}) };
   if (delivery) return { ...out, outcome: delivery.outcome, reason: delivery.reason, findings: delivery.findings, delivery };
   return out;
+}
+
+// Answers the named bots' comments whose code changed, and brings the PR's list of the ones left to a person up to date.
+function settleComments(wt, { io, prUrl, keys, ci, round, noRound, accepted }) {
+  const left = ci.commentsUnread ? [unreadComments(ci.commentsUnread)] : answerComments(ci.comments, { round, noRound, accepted, resolve: (id, reply) => io.resolveComment(prUrl, id, reply) });
+  for (const c of left) log(`${prUrl}: left to a person: ${c.title} (${c.reason})`);
+  const body = io.prBody(prUrl);
+  if (body == null) return;
+  const others = withoutCommentLines(body);
+  if (!left.length && others === body) return;
+  const next = refreshLeftToPeople(wt, others, keys, left);
+  if (next !== body) io.updateBody(prUrl, next);
 }
 
 // Rewrites a PR's body so it opens with the decision a person must make (pr-check/lib/decision-body.mjs). Best effort:

@@ -340,6 +340,8 @@ test('sol-07 r2: each PR check fix round gets its own guidance; the decision of 
 });
 
 // Four agent reports of one bug were set aside as follow-ups ("the change does not touch that code") and reached nobody.
+const judgePrompt = () => fs.readFileSync(`${scriptFile}.prompts.log`, 'utf8').split('=== pr-check-judge').at(-1);
+
 test('every problem a reviewer sets aside is ruled on by the judge: fixed here, a follow-up, or a check by hand', () => {
   const rounds = path.join(repo, '.factory/metrics/council-rounds.jsonl');
   const recorded = fs.existsSync(rounds) ? fs.readFileSync(rounds, 'utf8') : null;
@@ -376,6 +378,8 @@ test('every problem a reviewer sets aside is ruled on by the judge: fixed here, 
     const next = JSON.parse(prCheck(['--no-fix', '--json'], { ...critics, 'pr-check-judge': [judged([fixed])] }).stdout);
     assert.deepEqual(ids().map(([title]) => title), ['Coupon box stays empty']);
     assert.equal(next.verdict, 'PASS');
+    // The judge sees the checks the PR lists already, so it adds only what is new.
+    assert.match(judgePrompt(), /## Checks by hand already listed[^]*\n- \[ \] Print a coupon in TEST and look at the total\./);
     assert.deepEqual([next.followUps, next.handChecks], [[], []]);
     // The PR is written from every check of the run, so what the first check left to people is still on it.
     const left = leftToPeople({ root: repo, stateDir: '.factory/state', metricsDir: '.factory/metrics' }, ['DEMO-1']);
@@ -390,7 +394,7 @@ test('every problem a reviewer sets aside is ruled on by the judge: fixed here, 
 test('a check pushed to an open PR writes what it leaves to people into the PR\'s body', () => {
   const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'gh-'));
   const [prFile, sent] = ['pr.json', 'body.md'].map((f) => path.join(bin, f));
-  fs.writeFileSync(prFile, JSON.stringify({ number: 7, url: 'https://github.com/acme/shop/pull/7', title: 'DEMO-1', body: 'Implements DEMO-1.', state: 'OPEN', isDraft: true, headRefName: 'feature/DEMO-1', baseRefName: 'main', headRefOid: sh('git', ['rev-parse', 'HEAD']).trim(), labels: [], author: { login: 'me' }, isCrossRepository: false }));
+  fs.writeFileSync(prFile, JSON.stringify({ number: 7, url: 'https://github.com/acme/shop/pull/7', title: 'DEMO-1', body: 'Implements DEMO-1.\n\n<!-- check-by-hand:start -->\n## Check by hand\n\n- [x] Scan one in PROD\n<!-- check-by-hand:end -->', state: 'OPEN', isDraft: true, headRefName: 'feature/DEMO-1', baseRefName: 'main', headRefOid: sh('git', ['rev-parse', 'HEAD']).trim(), labels: [], author: { login: 'me' }, isCrossRepository: false }));
   const gh = `#!${process.execPath}
 const fs = require('fs');
 const a = process.argv.slice(2);
@@ -408,7 +412,8 @@ else console.log('[]');
     const ruling = { id: 'FLOW-1-1', ruling: 'dismissed', reason: 'same on main', followUp: 'Round totals to the cent', handCheck: 'Print one in TEST' };
     const r = prCheck(['--no-fix', '--push', '--pr', '7', '--json'], { 'pr-check-acceptance': [clean('acceptance')], 'pr-check-flow': [flow], 'pr-check-style': [clean('style')], 'pr-check-judge': [{ result: { score: 10, lensScores: {}, summary: 'ok', rulings: [ruling] } }] }, { PATH: `${bin}:${process.env.PATH}` });
     assert.ok(fs.existsSync(sent), r.stderr.slice(-1500));
-    assert.match(fs.readFileSync(sent, 'utf8'), /^Implements DEMO-1\.[^]*- \[ \] Print one in TEST[^]*- Round totals to the cent/);
+    assert.match(fs.readFileSync(sent, 'utf8'), /^Implements DEMO-1\.[^]*- \[x\] Scan one in PROD\n- \[ \] [^]*Print one in TEST[^]*- Round totals to the cent/);
+    assert.match(judgePrompt(), /already listed[^]*\n- \[x\] Scan one in PROD/, 'what a person ticked on the open PR too');
   } finally {
     sh('git', ['remote', 'remove', 'origin']);
   }
@@ -1194,6 +1199,100 @@ test('the check after a CI fix round does not re-check the CI finding; it can pa
   assert.match(fs.readFileSync(`${scriptFile}.prompts.log`, 'utf8'), /CI runs again after the push and the CI wait verifies those checks/);
   const prompts = fs.readFileSync(`${scriptFile}.prompts.log`, 'utf8');
   assert.doesNotMatch(prompts.split('=== pr-check-acceptance')[1] ?? '', /upheld last round[^=]*"id": "CI-1"/, 'the critic is not asked to re-check the CI finding');
+});
+
+// A named bot's comments on a green PR (implement/lib/bot-comments.mjs) come in as findings the fixer may disagree with.
+const commentSeed = (name) => {
+  sh('git', ['add', '-A']);
+  sh('git', ['commit', '-qm', 'earlier tests', '--allow-empty']);
+  const seed = path.join(repo, '..', `${path.basename(repo)}-${name}.json`);
+  fs.writeFileSync(seed, JSON.stringify({ score: 9, lensScores: {}, upheldFindings: [1, 2].map((n) => ({ id: `CI-COMMENT-${n}`, lens: 'flow', severity: 'minor', title: `scanner[bot] on src/${n}.cs: use a constant`, detail: 'd', fix: 'decide' })) }));
+  return seed;
+};
+
+test('a bot\'s comments the fixer declines end the check as it was: no escalation, no critic, no failing record', () => {
+  const note = path.join(repo, '.factory/state/escalations/DEMO-1-pr-check.md');
+  fs.rmSync(note, { force: true });
+  const before = readChecks().length;
+  const r = prCheck(['--json', '--until', 'major', '--fix-first', commentSeed('declined')], {
+    'pr-check-fixer': [{ result: { fixed: [], notFixed: [1, 2].map((n) => ({ id: `CI-COMMENT-${n}`, reason: 'the rule is wrong for this code' })), summary: 'left as it is' } }],
+  });
+  assert.equal(r.status, 0, r.stderr);
+  const out = JSON.parse(r.stdout);
+  assert.deepEqual([out.verdict, out.rounds, out.commits, out.fixedFindings, out.fixerNotes.map((n) => n.reason)], ['ACCEPTED', 1, [], [], ['the rule is wrong for this code', 'the rule is wrong for this code']]);
+  assert.deepEqual([calls()['pr-check-judge'] ?? 0, readChecks().length], [0, before]);
+  assert.ok(!fs.existsSync(note));
+});
+
+test('a bot\'s comments the fixer changed the code for are named in the result, and the check after judges the change, not the comments', () => {
+  const r = prCheck(['--json', '--until', 'major', '--max-rounds', '2', '--fix-first', commentSeed('fixed'), '--debate-turns', '0'], {
+    'pr-check-fixer': [{ writeImpl: 'src/Basket/Constant.cs', result: { fixed: ['CI-COMMENT-1'], notFixed: [{ id: 'CI-COMMENT-2', reason: 'already one' }], summary: 'a constant' } }],
+    'pr-check-acceptance': [clean('acceptance')],
+    'pr-check-flow': [clean('flow')],
+    'pr-check-style': [clean('style')],
+    'pr-check-judge': [{ result: { score: 10, lensScores: {}, summary: 'ok', rulings: [] } }],
+  });
+  const out = JSON.parse(r.stdout);
+  assert.deepEqual([out.verdict, out.rounds, out.commits.length, out.fixedFindings], ['PASS', 2, 1, ['CI-COMMENT-1']], r.stderr.slice(-600));
+  const critic = fs.readFileSync(`${scriptFile}.prompts.log`, 'utf8').split('=== pr-check-acceptance')[1] ?? '';
+  assert.match(critic, /a bot's comments \(CI-COMMENT-1, CI-COMMENT-2\)\. Do not rate or report the comments themselves\./);
+  assert.doesNotMatch(critic, /upheld last round[^=]*"id": "CI-COMMENT-2"/);
+});
+
+test('nothing of a comment fix is on the PR or the ticket when the check does not accept it, or the remote refuses its push', () => {
+  const seed = commentSeed('rejected');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rejected-'));
+  const [origin, calledFile] = ['origin.git', 'calls.log'].map((f) => path.join(dir, f));
+  sh('git', ['init', '-q', '--bare', origin]);
+  const pr = { number: 7, url: 'https://github.com/acme/shop/pull/7', title: 'DEMO-1', body: 'Implements DEMO-1.', state: 'OPEN', headRefName: 'feature/DEMO-1', baseRefName: 'main', labels: [], author: { login: 'me' } };
+  fs.writeFileSync(path.join(dir, 'gh'), `#!${process.execPath}
+const [a, b] = process.argv.slice(2);
+require('fs').appendFileSync(${JSON.stringify(calledFile)}, a + ' ' + b + '\\n');
+console.log(a === 'pr' && b === 'view' ? ${JSON.stringify(JSON.stringify(pr))} : '[]');
+`, { mode: 0o755 });
+  const settings = path.join(repo, '.factory/config.json');
+  const had = fs.existsSync(settings) ? fs.readFileSync(settings, 'utf8') : null;
+  const commitAll = () => (sh('git', ['add', '-A']), sh('git', ['commit', '-qm', 'settings', '--allow-empty']));
+  fs.writeFileSync(settings, JSON.stringify({ ...JSON.parse(had ?? '{}'), host: { type: 'github', repo: 'acme/shop' } }));
+  commitAll();
+  sh('git', ['remote', 'add', 'origin', origin]);
+  sh('git', ['push', '-q', 'origin', 'feature/DEMO-1']);
+  const start = sh('git', ['rev-parse', 'HEAD']).trim();
+  const notes = path.join(repo, '.factory/state/escalations');
+  const story = path.join(repo, '.factory/state/board/DEMO-1/story.md');
+  const text = fs.readFileSync(story, 'utf8');
+  const asks = { ruling: 'dismissed', reason: 'r', question: 'Which status?', questionKind: 'contradiction' };
+  const partial = { result: { ...clean('acceptance').result, score: 8, coverage: [rowsMet[0], { ref: 'Expected: lands on the home page', status: 'partial', evidence: 'none' }], findings: [{ ...expiredCoupon, severity: 'major', title: 'No home page after sign-in', requirement: 'Expected: lands on the home page' }] } };
+  try {
+    const refuse = path.join(origin, 'hooks/pre-receive');
+    for (const [verdict, judge, acceptance = partial] of [['QUESTION', { result: { score: 8, lensScores: {}, summary: 'q', rulings: [{ id: 'ACC-2-1', ...asks }] } }], ['ESCALATED', { result: { score: 6, lensScores: {}, summary: 'x', rulings: [{ id: 'ACC-2-1', ruling: 'upheld', severity: 'major', reason: 'r', fix: 'f' }] } }], ['PASS', { result: { score: 10, lensScores: {}, summary: 'ok', rulings: [] } }, clean('acceptance')]]) {
+      if (verdict === 'PASS') fs.writeFileSync(refuse, '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+      forgetChecks();
+      for (const f of [notes, calledFile]) fs.rmSync(f, { recursive: true, force: true });
+      const r = prCheck(['--json', '--until', 'major', '--max-rounds', '2', '--fix-first', seed, '--push', '--pr', '7', '--debate-turns', '0'], {
+        'pr-check-fixer': [{ writeImpl: `src/Basket/${verdict}.cs`, result: { fixed: ['CI-COMMENT-1', 'CI-COMMENT-2'], notFixed: [], summary: 'x' } }],
+        'pr-check-acceptance': [acceptance],
+        'pr-check-flow': [clean('flow')],
+        'pr-check-style': [clean('style')],
+        'pr-check-judge': [judge],
+      }, { PATH: `${dir}:${process.env.PATH}` });
+      const out = JSON.parse(r.stdout);
+      assert.deepEqual([out.verdict, out.commits.length, out.pushed, sh('git', ['ls-remote', 'origin', 'refs/heads/feature/DEMO-1']).split('\t')[0]], [verdict, verdict === 'PASS' ? 1 : 0, false, start], r.stderr.slice(-800));
+      assert.doesNotMatch(fs.readFileSync(calledFile, 'utf8'), /pr (edit|comment)|issue/, 'nothing is written on the PR or the ticket');
+      assert.deepEqual([fs.existsSync(notes), fs.readFileSync(story, 'utf8') === text], [false, true], `${verdict}: no escalation, and no note of a fix that is not there`);
+    }
+    // The same fix, pushed: now the ticket's notes have it.
+    fs.rmSync(refuse);
+    forgetChecks();
+    prCheck(['--json', '--until', 'major', '--max-rounds', '2', '--fix-first', seed, '--push', '--pr', '7', '--debate-turns', '0'], { 'pr-check-fixer': [{ writeImpl: 'src/Basket/Pushed.cs', result: { fixed: ['CI-COMMENT-1'], notFixed: [], summary: 'x' } }], 'pr-check-acceptance': [clean('acceptance')], 'pr-check-flow': [clean('flow')], 'pr-check-style': [clean('style')], 'pr-check-judge': [{ result: { score: 10, lensScores: {}, summary: 'ok', rulings: [] } }] }, { PATH: `${dir}:${process.env.PATH}` });
+    assert.match(fs.readFileSync(story, 'utf8'), /Fixed CI-COMMENT-1/);
+  } finally {
+    fs.writeFileSync(story, text);
+    sh('git', ['remote', 'remove', 'origin']);
+    if (had === null) fs.rmSync(settings);
+    else fs.writeFileSync(settings, had);
+    commitAll();
+  }
 });
 
 // Council C8 proof: a standalone CI gate's fixer ran `teststack up` with no leased slot, on slot 0, and left it up.

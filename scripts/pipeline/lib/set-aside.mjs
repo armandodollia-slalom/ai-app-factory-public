@@ -41,6 +41,9 @@ export function openSetAside(config, keys, fresh = []) {
 export const setAsideTask = (items) => (items.length
   ? ['', '## Set aside by the reviewers', '', 'Reviewers named these outside their findings, and nobody has ruled on them. Rule on every one in `rulings`, by its id, as your instructions say under "Problems the reviewers set aside". Several may be one problem: rule on it once, and dismiss the others as duplicates of that id. One marked `upheld` was upheld in an earlier round: uphold it again unless the change now fixes it.', '', JSON.stringify(items.map(({ id, title, reason, by, upheld }) => ({ id, title, reason, by, upheld })), null, 2)]
   : []);
+// The judge's section on the checks by hand the PR lists already (`listed`, as its body has them): each round's judge
+// answers alone, and wrote the same check again in other words.
+export const handChecksTask = (listed) => (listed ? ['', '## Checks by hand already listed', '', 'A person has these to do already; a ticked one is done. Give a `handCheck` only for what none of them covers. Dismiss a problem one of them covers with that as the reason, and no `handCheck`.', '', listed] : []);
 export const rulesOnAll = (items, rulings) => items.every((x) => rulings.some((r) => String(r?.id) === x.id && ['upheld', 'dismissed'].includes(r.ruling)));
 
 // As findings of the round, for the scoring: on the lens of the critic that named it, never on acceptance, whose

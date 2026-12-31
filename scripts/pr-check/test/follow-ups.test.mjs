@@ -66,7 +66,7 @@ test('the body of a ticket\'s PR lists what every check of the run left to peopl
   round('A-1', { ruled: { settled: [], upheld: [], followUps: [], handChecks: ['Print one'] } });
   round('A-1', { stage: 'testAutomation', setAside: [{ title: 'Seed data is stale', reason: 'seen after the last check', member: 'opus' }] });
   const body = refreshLeftToPeople(config, 'Implements A-1.', ['A-1']);
-  assert.match(body, /\n## Check by hand\n\nThe factory could not check these\.\n\n- \[ \] Open it in Excel\. The totals match\.\n- \[ \] Print one\n/);
+  assert.match(body, /\n## Check by hand\n\nThe factory could not check these\. A line can hold more than one check: tick it when all of them are done\.\n\n- \[ \] Open it in Excel\. The totals match\.\n- \[ \] Print one\n/);
   assert.match(body, /- Round totals \(PR check before this PR FLOW-1-1: same on main\)/);
   assert.match(body, /- Seed data is stale \(.*seen after the last check; set aside by opus \(testAutomation\), no judge ruled on it\)/);
   assert.equal(handChecksFromPrBody(body), '- [ ] Open it in Excel. The totals match.\n- [ ] Print one');
@@ -133,6 +133,51 @@ test('follow-ups merged into one line stay one line when the lists are written a
   const body = `Implements A-1.${followUpsSection(prCheckFollowUps([{ followUps }]))}`;
   assert.match(followUpsFromPrBody(body), /^- Round the totals .*\(also raised as: Totals of the cart round wrong\)$/);
   assert.equal(followUpsFromPrBody(refreshLeftToPeople(config, body, ['A-1'])), followUpsFromPrBody(body));
+});
+
+// A real PR's list, before the judge saw what was listed already: four checks, each in up to four wordings.
+const OLD_NAME = 'In a deployed environment, open an older or synced Excel document in the drawer and check that its File name ends in .xls or .xlsx. Then click Open in new tab and check that the file downloads under that name.';
+const PREVIEW = 'In a deployed environment, open a saved .xlsx and a saved .xls document in the drawer, one of them a document just replaced with an Excel file. The preview should show the workbook and the spinner should clear.';
+const DIALOGS = 'On Windows and macOS, click Browse & upload files in the Upload File(s) window, then the replace button in the edit drawer. Both dialogs should let you select .xls and .xlsx files along with jpg, jpeg, png, doc, docx and pdf.';
+const DOWNLOAD = "In the drawer of a saved .xlsx document and of a saved .xls document, click 'Open in new tab', then open each downloaded file. Each should keep its original extension and open in Excel with no format warning.";
+const TEN = [
+  OLD_NAME,
+  'In a deployed environment, upload a real report .xlsx file and a real .xls file, and click Open in new tab on each. Each file should download with its original extension and open in Excel.',
+  PREVIEW,
+  DIALOGS,
+  'In a deployed environment, upload a real report file in .xlsx and an .xls file through Upload File(s), then open each saved document. The preview panel should show the spreadsheet, with no error message.',
+  "In the Upload File(s) window click 'Browse & upload files', then in the edit drawer of an existing document click 'Replace file'. In both file dialogs, .xls and .xlsx files should be selectable along with jpg, jpeg, png, doc, docx and pdf.",
+  DOWNLOAD,
+  'In a deployed environment, open a saved .xlsx and a saved .xls document in the drawer and click Open in new tab on each. Each file should download with its original extension and open in Excel.',
+  'Click Browse & upload files in the Upload File(s) window, then the replace button in the edit drawer. Both system dialogs should let you select .xls and .xlsx files along with jpg, jpeg, png, doc, docx and pdf.',
+  'In a deployed environment, upload a real report .xlsx file and an .xls file in the Upload File(s) window, then open the preview of each. The upload should succeed and the preview should show the workbook.',
+];
+const handLines = (body) => handChecksFromPrBody(body).split('\n');
+const startsWith = (lines, text) => lines.some((l) => l.startsWith(`- [ ] ${text}`));
+
+test('ten checks by hand that say four things become a short list, and no wording is lost', () => {
+  const { config, round } = run();
+  const all = `Implements A-1.\n\n<!-- check-by-hand:start -->\n## Check by hand\n\n${TEN.map((c) => `- [ ] ${c}`).join('\n')}\n<!-- check-by-hand:end -->`;
+  round('A-1', { ruled: { settled: [], upheld: [], followUps: [], handChecks: TEN } });
+  for (const [what, body] of [['the records of a new PR', 'Implements A-1.'], ['a body written before', all]]) {
+    const next = refreshLeftToPeople(config, body, ['A-1']);
+    const lines = handLines(next);
+    assert.ok(lines.length >= 4 && lines.length <= 6, `${what}: ${lines.length} lines\n${lines.join('\n')}`);
+    for (const check of [OLD_NAME, PREVIEW, DIALOGS, DOWNLOAD]) assert.ok(startsWith(lines, check), `${what}: ${check}`);
+    for (const check of TEN) assert.ok(next.includes(check), `${what}: ${check}`);
+    assert.equal(refreshLeftToPeople(config, next, ['A-1']), next, `${what}: a second time changes nothing`);
+  }
+});
+
+test('a check that only sounds like another is still there to be done, and a ticked line stays as the person left it', () => {
+  const { config, round } = run();
+  round('A-1', { ruled: { settled: [], upheld: [], followUps: [], handChecks: ['Sign in as an admin and open the sales report. The totals should show.', 'Sign in as a guest and open the sales report. The totals should show.'] } });
+  const body = refreshLeftToPeople(config, 'Implements A-1.', ['A-1']);
+  assert.match(handChecksFromPrBody(body), /^- \[ \] Sign in as an admin .*\(also raised as: Sign in as a guest and open the sales report\. The totals should show\.\)$/);
+  const ticked = body.replace('- [ ]', '- [x]');
+  round('A-1', { round: 2, ruled: { settled: [], upheld: [], followUps: [], handChecks: ['Sign in as an auditor and open the sales report. The totals should show.'] } });
+  const lines = handLines(refreshLeftToPeople(config, ticked, ['A-1']));
+  assert.deepEqual(lines, [handChecksFromPrBody(ticked), '- [ ] Sign in as an auditor and open the sales report. The totals should show.']);
 });
 
 test('a problem a judge upheld is asked again until a judge finds it fixed; a dismissed one is settled', () => {

@@ -80,7 +80,7 @@ test('Azure Boards + Azure Repos + Azure Pipelines: the build validation policy 
   const ci = ciFor({ ...config, root });
   const host = { repo: 'o/p/app', pr: { get: () => ({ headSha: SHA, base: 'main', head: 'feat/x' }), files: () => [] } };
   const w = headPipelines({ host, ci }, 1, {});
-  assert.deepEqual([w.state, w.expected.map((x) => x.name)], ['success', ['app-ci', 'by hand']], 'a build only a person queues is not waited for');
+  assert.deepEqual([w.state, w.expected.map((x) => x.name)], ['success', ['app-ci', 'by hand', 'docs']], 'a build only a person queues, or only some paths start, is not waited for');
   assert.equal(ci.capabilities.reviewEvents, false);
 });
 

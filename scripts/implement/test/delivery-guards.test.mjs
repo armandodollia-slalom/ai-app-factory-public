@@ -880,6 +880,10 @@ test('a resumed checkout takes a person\'s commits from the remote, or stops: un
   assert.equal(g(r.dir, 'rev-parse', 'HEAD').stdout.trim(), pushed, 'the stages that run again review the person\'s commit');
   // Diverged: a local commit the remote does not have, and another pushed meanwhile.
   g(r.dir, 'commit', '-q', '--allow-empty', '-m', 'local');
+  // Ahead of the remote only: those commits come off when the remote is at the run's own last push, and never else.
+  const local = g(r.dir, 'rev-parse', 'HEAD').stdout.trim();
+  for (const unfinished of [null, local]) assert.match(takeRemoteHead(r.dir, 'feat/bug-62', { unfinished }).stop, /diverged/);
+  assert.equal(g(r.dir, 'rev-parse', 'HEAD').stdout.trim(), local);
   g(other, 'commit', '-q', '--allow-empty', '-m', 'remote');
   g(other, 'push', '-q', 'origin', 'feat/bug-62');
   assert.match(takeRemoteHead(r.dir, 'feat/bug-62').stop, /diverged/);
@@ -963,7 +967,7 @@ test('a resume after the open whose branch a person moved runs the stages again 
   // the reopened PR route (held first, stages again) and stops when the remote head cannot be taken.
   assert.match(fn, /const movedAfterOpen = \(where, ours = null\) => \{[\s\S]*?opts = carryHeldPr\(opts, saved\);\s*rerun = true;/);
   assert.match(fn, /const m = movedAfterOpen\('at the CI wait', saved\.deliveredHead \?\? null\);\s*if \(m\?\.stop\)/);
-  assert.match(fn, /&& fs\.existsSync\(worktree\) && !rerun\) \{\s*log\(`\$\{key\}: resuming at the CI wait/);
+  assert.match(fn, /if \(inWait && !rerun\) \{\s*log\(`\$\{key\}: resuming at the CI wait/);
   assert.match(fn, /saved\.pr && saved\.opened && movedAfterOpen\('after the open', saved\.provenHead \?\? null\)\?\.stop/);
 });
 
@@ -992,7 +996,8 @@ test('the release reads the PR\'s change from the host, not this checkout: a hea
   assert.deepEqual(same, ['release']);
 });
 
-// A delivery resumed on a repository with a real remote: what the resume did before anything else, from its log.
+// A delivery resumed on a repository with a real remote: what the resume did before anything else, from its log. `setup`
+// returns the ticket's file when the resume needs it.
 async function resumeOf(t, setup) {
   const r = tmpRepo();
   const g = (cwd, ...a) => sh('git', ['-c', 'user.email=p@example.com', '-c', 'user.name=P', ...a], { cwd, encoding: 'utf8' });
@@ -1013,14 +1018,14 @@ async function resumeOf(t, setup) {
     g(other, 'push', '-q', 'origin', 'feat/bug-70');
     return g(other, 'rev-parse', 'HEAD').stdout.trim();
   };
-  setup({ config, wt, pushed, person, g, dir: r.dir });
+  const file = setup({ config, wt, pushed, person, g, dir: r.dir });
   const { implementStory } = await import('../lib/implement.mjs');
   const logged = [];
   const write = process.stderr.write;
   process.stderr.write = (s0) => (logged.push(String(s0)), true);
   let out;
   try {
-    out = await implementStory(config, { key: 'BUG-70', base: 'main', branch: 'feat/bug-70', worktree: wt, resume: true, pr: true });
+    out = await implementStory(config, { key: 'BUG-70', file, base: 'main', branch: 'feat/bug-70', worktree: wt, resume: true, pr: true });
   } catch (error) {
     out = { threw: String(error?.message ?? error) };
   } finally {
@@ -1061,4 +1066,25 @@ test('a resume compares the remote with the commit the run itself pushed, not wi
     saveRun(config, 'BUG-70', { phase: 'ci-wait', branch: 'feat/bug-70', worktree: wt, base: 'main', pr: 'https://github.com/acme/shop/pull/70', preOpen: true, deliveredHead: pushed, holds: [] });
   });
   assert.match(same.log, /resuming at the CI wait of https:\/\/github\.com\/acme\/shop\/pull\/70/);
+});
+
+test('a delivered ticket sent back after its worktree and branch were removed gets both again from the PR\'s branch', async (t) => {
+  let checkout;
+  const { log } = await resumeOf(t, ({ config, wt, g, dir }) => {
+    fs.mkdirSync(path.join(wt, '.factory'), { recursive: true });
+    fs.writeFileSync(path.join(wt, '.factory/config.json'), JSON.stringify({ implement: { prepareCmd: 'touch installed' } }));
+    g(wt, 'add', '-A');
+    g(wt, 'commit', '-qm', 'settings');
+    g(wt, 'push', '-q', 'origin', 'feat/bug-70');
+    const pushed = g(wt, 'rev-parse', 'HEAD').stdout.trim();
+    g(dir, 'worktree', 'remove', wt);
+    g(dir, 'branch', '-D', 'feat/bug-70');
+    saveRun(config, 'BUG-70', { phase: 'ci-wait', branch: 'feat/bug-70', worktree: wt, base: 'main', pr: 'https://github.com/acme/shop/pull/70', preOpen: true, deliveredHead: pushed, holds: [] });
+    checkout = () => [g(wt, 'rev-parse', 'HEAD').stdout.trim() === pushed, fs.existsSync(path.join(wt, 'installed'))];
+    const story = path.join(dir, 'BUG-70-sort.md');
+    fs.writeFileSync(story, '# BUG-70: Sort\n');
+    return story;
+  });
+  assert.match(log, /resuming at the CI wait of https:\/\/github\.com\/acme\/shop\/pull\/70/);
+  assert.deepEqual(checkout(), [true, true]);
 });

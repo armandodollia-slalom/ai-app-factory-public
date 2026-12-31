@@ -47,6 +47,7 @@
 | `diff` | yes | nothing to change |
 | `reviewCommentThreads` | yes | nothing to change |
 | `stateEvents` | no | a person's close or reopen of a PR cannot be told from the pipeline's holds, so a bug fix on this host never merges itself (the review gate asks a person) |
+| `resolveThreads` | no | the comments of `implement.ci.commentAccounts` stay for a person |
 | `startChecks` | no | the wait counts on the host starting a draft's checks |
 <!-- /generated:capabilities-bitbucket -->
 

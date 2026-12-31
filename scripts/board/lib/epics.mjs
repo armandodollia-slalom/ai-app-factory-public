@@ -6,7 +6,7 @@
 import { issueComments } from './flow.mjs';
 import { trackerFor } from './trackers/index.mjs';
 
-export { followUpsFromPrBody, handChecksFromPrBody } from './pr-lists.mjs';
+export { HAND_CHECKS_INTRO, followUpsFromPrBody, handChecksFromPrBody } from './pr-lists.mjs';
 
 const DATA = /<!-- pipeline-epic-evidence:(\{[\s\S]*?\}) -->/;
 const MAX_CHARS = 60000;
