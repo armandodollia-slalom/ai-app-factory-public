@@ -24,7 +24,7 @@ flowchart LR
   AV -->|"case gaps"| P
   AV -->|"gap that needs code"| PB["product bug:<br/>back to the implementer"]
   AV -->|"testAutomation.councilPassScore (9) or more,<br/>required cases met"| OK["Tests verified"]
-  V & AV -.->|"round limit"| E["Escalation for a person"]
+  V & AV -.->|"stalled twice"| E["Escalation for a person"]
 ```
 
 ## Workflow 1: story to test plan
@@ -99,12 +99,12 @@ Adding or changing a story never starts an agent: run `factory fv plan <KEY>` (o
   - **Lint:** both run the repository's linters on the agent's files (`precheck.lint`, a command per file extension), so a lint error goes back to the agent instead of failing the pipeline's commit. Before linting, the automation precheck fixes what the same tools can fix on their own (`precheck.fix`), so formatting never costs a round. The engine's default lints and fixes Markdown with `markdownlint` when the repository has it in `node_modules/.bin`; a tool that is not installed is skipped.
 - Before the precheck and before the pipeline commits a story's tests, the runner normalizes the plan's table delimiter rows (`|---|` to `| --- |`, `factory fv tidy <KEY>`), which `markdownlint --fix` cannot repair; a verified plan stays verified because only that whitespace changed.
 - The automation agent runs the same checks itself before it finishes: `fv precheck <KEY>` (coverage, story tags, fix and lint, scenario validation; `--tests` also runs the tests). A failure it can fix in its own turn doesn't use up a round.
-- A verdict passes at the required score (`testPlan.councilPassScore`, 9) or above. Gaps listed with a passing score are minor; they are logged in the metrics but don't block. A lower score without gaps counts as an unexplained gap. Gaps on a failing verdict go back to the producer as its next task. With several reviewers, the council's own pass decides, also over a low score whose gaps were overruled: the index stamps the score it passed at (`verified-bar`, `automation-bar`) beside the lowest one, and raising the required score above both asks for a new pass.
+- A verdict passes at the required score (`testPlan.councilPassScore`, 9) or above. Gaps listed with a passing score are minor; they are logged in the metrics but don't block. When a verifier gives no score, a lower score without a gap, or no evidence for a UI case, only the verifier is asked again: no writer can answer that. Gaps on a failing verdict go back to the producer as its next task. With several reviewers, the council's own pass decides, also over a low score whose gaps were overruled: the index stamps the score it passed at (`verified-bar`, `automation-bar`) beside the lowest one, and raising the required score above both asks for a new pass.
 - Every round is a fresh agent session; work carries over only through the files on disk and the feedback. The last verifier round's gaps stay in the feedback until a verifier runs again, so a precheck failure or a crashed run in between does not hide them from the next round.
 - Automation gaps the verifier traces to the case itself (`root_stage: plan`) are sent to the plan loop and attributed to the plan agent in the metrics. That includes cases a test cannot carry out through a public interface; the plan verifier rejects those too (`untestable-expectation`).
-- After `testPlan.maxCouncilRounds` or `testAutomation.maxCouncilRounds` (5 each) rounds below the required score, the loop stops and writes `.factory/state/escalations/<KEY>-plan.md` or `<KEY>-automation.md`, which the next agent session is told about ([escalations](escalations.md)).
+- The [progress gate](council.md#the-progress-gate-and-the-worth-it-checkpoint) watches both loops. A gap that comes back, three failed checks in a row or a writer that changes nothing gets one fresh attempt by the stage's own agent, with every round so far; the second time the loop stops. `testPlan.maxCouncilRounds` and `testAutomation.maxCouncilRounds` (12 each) are the safety caps. A loop that stops writes `.factory/state/escalations/<KEY>-plan.md` or `<KEY>-automation.md`, which the next agent session is told about ([escalations](escalations.md)).
 
-With `testPlan.councilMembers` or `testAutomation.councilMembers` (or `council.members`) above one, a council of verifiers from the model pool, on several CLIs and models, sits instead of the test plan verifier alone or the test automation verifier alone, under the stage's own round limit and pass score; see [council.md](council.md).
+With `testPlan.councilMembers` or `testAutomation.councilMembers` (or `council.members`) above one, a council of verifiers from the model pool, on several CLIs and models, sits instead of the test plan verifier alone or the test automation verifier alone, under the stage's own safety cap and pass score; see [council.md](council.md).
 
 ## Crash recovery
 

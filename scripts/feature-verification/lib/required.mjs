@@ -17,15 +17,17 @@ import { automationFiles, readPlan } from './plans.mjs';
 
 export const requiredFor = (config, key) => (key ? loadState(config, key).required ?? [] : []);
 
-// Adds items (same id replaces) and invalidates what was verified without them.
+// Adds items and invalidates what was verified without them. One with the title of an item keeps that item's id, since the
+// plan names it: a council that sits again finds the same gap under a new id. The same id replaces.
 export function addRequired(config, key, items, { head = null } = {}) {
   const at = new Date().toISOString();
   updateState(config, key, (s) => {
     const list = Array.isArray(s.required) ? s.required : [];
     for (const it of items) {
       const entry = { id: String(it.id), source: it.source ?? 'pr-check', title: String(it.title ?? '').slice(0, 300), fix: it.fix ? String(it.fix).slice(0, 600) : null, reason: it.reason ? String(it.reason).slice(0, 600) : null, head: it.head ?? head, at };
-      const i = list.findIndex((x) => x.id === entry.id);
-      if (i >= 0) list[i] = entry;
+      const same = entry.title ? list.findIndex((x) => x.title === entry.title) : -1;
+      const i = same >= 0 ? same : list.findIndex((x) => x.id === entry.id);
+      if (i >= 0) list[i] = { ...entry, id: list[i].id };
       else list.push(entry);
     }
     s.required = list;
@@ -99,7 +101,8 @@ export function requiredVerifierText(required, stage) {
 // The verdict with unmet required items as blocking gaps; capped below the pass mark when any is unmet.
 export function enforceRequired(verdict, unmet, { requiredScore, stage }) {
   if (!unmet.length || !verdict) return verdict;
-  const gaps = [...(verdict.gaps ?? []), ...unmet.map((it) => ({ case: null, category: 'other', subtype: 'required-case-unmet', detail: `Required case ${it.id} (${it.source}: ${it.title}) is unmet: ${it.why}.`, location: null, root_stage: stage }))];
+  const gaps = [...(verdict.gaps ?? []), ...unmet.map((it) => ({ harness: true, case: null, category: 'other', subtype: 'required-case-unmet', detail: `Required case ${it.id} (${it.source}: ${it.title}) is unmet: ${it.why}.`, location: null, root_stage: stage }))];
   const score = Math.min(verdict.score ?? 0, requiredScore - 1);
-  return { ...verdict, gaps, score, passed: false, requiredUnmet: unmet.map((it) => it.id) };
+  const open = [...(verdict.open ?? []), ...unmet.map((it) => ({ id: it.id, harness: true, severity: 'blocking', text: `Required case ${it.id} is unmet: ${it.why}` }))];
+  return { ...verdict, gaps, open, score, passed: false, requiredUnmet: unmet.map((it) => it.id) };
 }

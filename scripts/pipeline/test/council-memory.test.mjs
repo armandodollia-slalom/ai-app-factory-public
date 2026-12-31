@@ -16,6 +16,7 @@ import { readJsonl } from '../lib/util.mjs';
 import { councilArchitectureReview } from '../../review/lib/review.mjs';
 import { poolSettings, seatedCouncil } from './fixtures/pool.mjs';
 import { councilVerifier } from '../../feature-verification/lib/verify.mjs';
+import { productGapsOf } from '../../feature-verification/lib/workflows.mjs';
 import { isResolvesQuestion, RESOLVES_ANSWER } from './fixtures/resolves-question.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -234,4 +235,63 @@ test('the C16 replay, a missing answer: the objection stands', async () => {
   const { r2 } = await replay({ votes: { opus: 'yes' } });
   assert.equal(r2.verdict, 'CHANGES_REQUESTED');
   assert.deepEqual(r2.council.findings.find((f) => f.adjudication).adjudication.missing, ['sol']);
+});
+
+test('what a member says of its earlier problems, and a finding\'s harm and sameAs, reach the merge from the review and from feature verification', async () => {
+  const { dir } = repo();
+  const story = { key: 'PCHG-1', file: 'story.md' };
+  const answer = { earlierStatus: [{ id: 'opus-1', status: 'open', why: 'the cast is still there' }] };
+  const problem = { id: 'opus-2', severity: 'blocking', category: 'correctness', harm: 'data', sameAs: 'opus-1', resolves: 'code', evidence: `${SERVICE}:112` };
+  const sat = (config, stage, opus, sol) => ({ council: seatedCouncil(config, stage, MEMBERS), runMember: async (m) => out({ opus, sol }[m.name]) });
+  const reviewed = loadConfig('review', dir);
+  const review = await councilArchitectureReview(reviewed, story, 1, sat(reviewed, 'architectureReview', { ...answer, verdict: 'CHANGES_REQUESTED', score: 6, findings: [{ ...problem, file: SERVICE, line: 112, issue: 'a bad price is saved as zero' }] }, { verdict: 'APPROVED', score: 10, findings: [] }));
+  const verified = loadConfig('feature-verification', dir);
+  const verify = await councilVerifier(verified, { stage: 'automation', story: { key: 'PCHG-1' }, round: 1, task: 't', producerVersion: 'p', ...sat(verified, 'testAutomation', { ...answer, score: 6, gaps: [{ ...problem, detail: 'no test saves a bad price', location: `${SERVICE}:112` }] }, { score: 10, gaps: [] }) });
+  for (const { council } of [review, verify]) {
+    assert.deepEqual(council.earlierStatus, [{ member: 'opus', ...answer.earlierStatus[0] }]);
+    assert.deepEqual(council.findings.map((f) => [f.memberEvidence[0].harm, f.memberEvidence[0].sameAs]), [['data', 'opus-1']]);
+  }
+});
+
+test('feature verification: a low score of a verifier that only says an earlier gap is still open is no gap it left out', async () => {
+  const config = loadConfig('feature-verification', repo().dir);
+  const said = { score: 6, gaps: [], earlierStatus: [{ id: 'opus-1', status: 'open', why: 'the test still asserts nothing' }] };
+  const verify = await councilVerifier(config, { stage: 'automation', story: { key: 'PCHG-1' }, round: 1, task: 't', producerVersion: 'p', council: seatedCouncil(config, 'testAutomation', MEMBERS), runMember: async (m) => out(m.name === 'opus' ? said : { score: 10, gaps: [] }) });
+  assert.deepEqual(verify.council.findings.map((f) => [f.id, f.unexplained]), [['council-opus-score', true]], 'nothing raised here holds the word, so the merge asks for the reason');
+});
+
+test('the review and feature verification read two problems on near lines as two findings, each with its own id in the ledger', async () => {
+  const { dir } = repo();
+  const texts = ['a bad price is saved as zero', 'any signed-in caller reads every basket'];
+  const member = (key) => async (m) => {
+    const i = ['opus', 'sol'].indexOf(m.name);
+    return out({ verdict: 'CHANGES_REQUESTED', score: 6, [key]: [{ severity: 'blocking', category: 'other', resolves: 'code', issue: texts[i], detail: texts[i], evidence: `${SERVICE}:${112 + i}`, file: SERVICE, line: 112 + i, location: `${SERVICE}:${112 + i}` }] });
+  };
+  const ledger = (stage) => JSON.parse(fs.readFileSync(memoryFile(dir, '.factory/state', { stage, story: 'PCHG-1' }), 'utf8')).rounds[0].upheld.map((u) => u.id);
+  const reviewed = loadConfig('review', dir);
+  const review = await councilArchitectureReview(reviewed, { key: 'PCHG-1', file: 'story.md' }, 1, { council: seatedCouncil(reviewed, 'architectureReview', MEMBERS), runMember: member('findings') });
+  assert.deepEqual([review.findings.map((f) => f.issue), ledger('architectureReview')], [texts, ['review-r1-1', 'review-r1-2']]);
+  const verified = loadConfig('feature-verification', dir);
+  const verify = await councilVerifier(verified, { stage: 'automation', story: { key: 'PCHG-1' }, round: 1, task: 't', producerVersion: 'p', council: seatedCouncil(verified, 'testAutomation', MEMBERS), runMember: member('gaps') });
+  assert.deepEqual([verify.gaps.map((g) => g.detail), ledger('testAutomation')], [texts, ['testAutomation-r1-1', 'testAutomation-r1-2']]);
+});
+
+test('a gap its verifier says only production code closes stays a product gap through the council; one the harness guessed about does not', async () => {
+  const config = loadConfig('feature-verification', repo().dir);
+  const gap = (detail, more) => ({ severity: 'blocking', category: 'other', detail, ...more });
+  const gaps = [gap('the total is wrong although the test is right', { resolves: 'code' }), gap('the assertion reads the wrong field')];
+  const verify = await councilVerifier(config, { stage: 'automation', story: { key: 'PCHG-1' }, round: 1, task: 't', producerVersion: 'p', council: seatedCouncil(config, 'testAutomation', MEMBERS), runMember: async (m) => out(m.name === 'opus' ? { score: 6, gaps } : { score: 10, gaps: [] }) });
+  assert.equal(verify.gaps.length, 2);
+  assert.deepEqual(productGapsOf(verify.gaps).map((g) => g.detail), [gaps[0].detail]);
+});
+
+test('a problem a checkpoint put off is not among the ones a reviewer is asked to raise again, from this stage or another', () => {
+  const { dir } = repo();
+  const ledger = (stage) => memoryFile(dir, '.factory/state', { stage, story: 'PCHG-1' });
+  const upheld = (id, text) => ({ id, text, severity: 'blocking', file: SERVICE, line: 112, members: ['opus'] });
+  councilMemory({ file: ledger('pairVerify'), cwd: dir, round: 1 }).remember([upheld('p-1', 'the hint stays'), upheld('p-2', 'the cast throws')]);
+  const { text, upheld: all } = councilMemory({ file: ledger('architectureReview'), cwd: dir, round: 1, settled: (item) => item.text === 'the hint stays' });
+  assert.doesNotMatch(text, /the hint stays/);
+  assert.match(text, /the cast throws/);
+  assert.equal(all.length, 2, 'the ledger still knows it');
 });

@@ -1,0 +1,69 @@
+{
+  "$comment": "The three council rounds a story stopped after: the lowest score of each and the problems it upheld, as recorded (the application's own names are replaced). progress-gate.test.mjs replays them.",
+  "rounds": [
+    {
+      "round": 1,
+      "low": 8.4,
+      "findings": [
+        {
+          "id": "opus-2-excel-message-lost-same-document",
+          "severity": "blocking",
+          "category": "acceptance",
+          "member": "opus-2",
+          "title": "The Excel message disappears while the Excel replacement is still unsaved",
+          "issue": "The acceptance line says an unsaved Excel replacement shows the message in the preview dialog and that it goes away when another file or document is previewed. Here the same document is previewed again with the Excel file still pending, and the dialog shows the old file with nothing to say that Save Changes will replace it with the Excel file.",
+          "fix": "In handlePreviewDocumentEvent, keep previewMessage when the drawer still holds an unsaved Excel replacement for the document being previewed, and clear it otherwise (another document, a discarded or saved replacement, or a non-Excel file). Cover the cancelled discard and history-and-back in the list component spec.",
+          "file": "src/documents/document-list.component.ts",
+          "line": 925
+        }
+      ]
+    },
+    {
+      "round": 2,
+      "low": 8.5,
+      "findings": [
+        {
+          "id": "opus-spinner-stuck-after-excel-repreview",
+          "severity": "blocking",
+          "category": "correctness",
+          "member": "opus",
+          "title": "Spinner never goes away on the next preview after an Excel replacement is previewed again",
+          "issue": "When the document of an unsaved Excel replacement is previewed again without a cached link, documentStillLoading is set to true and nothing clears it, because the message is shown instead of the viewer. The next image or PDF replacement, or another image document, is then covered by a spinner that never stops.",
+          "fix": "Do not leave documentStillLoading on while previewMessage is shown: for example, reset it to false after getDocumentPreview is called when hasUnsavedExcelReplacement(document) is true, or do not start the viewer loading state in that case. Add a list component spec: PDF document, Excel replacement, uncached re-preview through a cancelled discard, then expect documentStillLoading to be false.",
+          "file": "src/documents/document-list.component.ts",
+          "line": 925,
+          "exposedBy": "An unsaved Excel replacement whose document is previewed again (cancelled discard, or history and back) while its preview link is expired or not yet cached"
+        },
+        {
+          "id": "opus-3-spinner-stuck-after-excel-repreview",
+          "severity": "blocking",
+          "category": "correctness",
+          "member": "opus-3",
+          "title": "Loading spinner stays over the PDF chosen after an Excel replacement was previewed again",
+          "issue": "With an unsaved Excel replacement on a saved document that uses the online viewer (reproduced with Word), a cancelled discard or History and back to Edit previews the document again. When the cached preview is older than 4.9 minutes, getDocumentPreview sets documentStillLoading = true (line 1189), but previewMessage keeps app-document-preview out of the dialog, so its loaded event never resets the flag. If the user then chooses a PDF, reader.onload clears the message and the PDF object viewer opens. That viewer emits no loaded event, so the spinner stays over the readable PDF.",
+          "fix": "In handleDocumentReplacedEvent, set this.documentStillLoading = false in reader.onload next to this.previewMessage = '', because the chosen file is already read. Add a list component spec: Excel replacement, re-preview with an expired cache entry, then a PDF replacement, and expect documentStillLoading to be false.",
+          "file": "src/documents/document-list.component.ts",
+          "line": 704
+        }
+      ]
+    },
+    {
+      "round": 3,
+      "low": 8.4,
+      "findings": [
+        {
+          "id": "opus-3-same-image-after-edit-preview-mismatch",
+          "severity": "blocking",
+          "category": "correctness",
+          "member": "opus-3",
+          "title": "Choosing the same image again after an edit previews the edited picture but saves the unedited file",
+          "issue": "After a replacement image is edited in the preview, choosing the same file again resets documentToUpload to the unedited file, but the preview keeps showing the edited picture. The user saves a different picture from the one on screen.",
+          "fix": "Make the preview take the newly read file even when its data URL equals the previous one. For example, bind the preview two-way with [(url)]=\"docUrl\" in document-list.component.html, so docUrl follows the edit and the new value is a change. Add a list component spec: replace with an image, let the preview emit an edited url, replace with the same image again, and expect the preview's url to be that of the chosen file.",
+          "file": "src/documents/document-list.component.ts",
+          "line": 706,
+          "exposedBy": "Choosing the same file a second time, which raises a change event only because handleFileInput now empties the input (document-drawer.component.ts:562)"
+        }
+      ]
+    }
+  ]
+}

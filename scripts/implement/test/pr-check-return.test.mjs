@@ -191,7 +191,7 @@ test('a run that dies in the middle of a return resumes it and finishes', { time
   assert.equal(r.record.totals.attempts, 2);
 });
 
-const pairsOf = (r) => fs.readFileSync(path.join(r.worktree, '.factory/metrics/subtask-runs.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)).map((p) => [p.subtaskId.replace(/-\d+$/, ''), p.rounds.map((x) => x.verdict)]);
+const pairsOf = (r) => fs.readFileSync(path.join(r.worktree, '.factory/metrics/subtask-runs.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)).map((p) => [p.subtaskId.replace(/-[0-9a-f]{7}$/, ''), p.rounds.map((x) => x.verdict)]);
 const returned = { 'pr-check-acceptance': [invented, clean('acceptance')], 'pr-check-judge': [upheld, pass] };
 const nothingLeft = { result: { status: 'done', reason: 'the limit is removed already' } };
 
@@ -199,7 +199,8 @@ const nothingLeft = { result: { status: 'done', reason: 'the limit is removed al
 test('a run that dies once a return\'s change is committed goes on with the return: its verifiers judge that change, and nothing that landed on the base meanwhile', { timeout: 1_800_000 }, () => {
   const ctx = setup('resume-committed', { maxRetries: 0 });
   const script = { ...base, ...returned, implementer: [...base.implementer, nothingLeft], 'pair-verifier': [{ result: { verdict: 'APPROVED', summary: 'ok', score: 10, findings: [] } }] };
-  assert.doesNotMatch(run(ctx, script, { PIPELINE_TEST_DIE_AT: 'pr-check-return-committed' }).stdout, /DEMO-1 +done/);
+  const died = run(ctx, script, { PIPELINE_TEST_DIE_AT: 'pr-check-return-committed' });
+  assert.doesNotMatch(died.stdout, /DEMO-1 +done/);
   write(ctx.repo, 'src/Other/Ticket.cs', '// another ticket\n');
   sh(ctx.repo, 'git', ['add', 'src/Other']);
   sh(ctx.repo, 'git', ['commit', '-qm', 'another ticket']);
@@ -208,6 +209,7 @@ test('a run that dies once a return\'s change is committed goes on with the retu
   assert.match(r.log, /merged main into the reused worktree/);
   assert.match(r.log, /resuming return 1 from the PR check \(ACC-1-1\)/);
   assert.deepEqual(pairsOf(r), [['self', ['APPROVED']], ['pr-check-return-1', ['APPROVED']]], 'the story once, then the return\'s own change');
+  assert.ok(fs.readFileSync(path.join(r.worktree, '.factory/metrics/subtask-runs.jsonl'), 'utf8').includes(`"pr-check-return-1-${died.record.unverified.from.slice(0, 7)}"`), 'named by where the change starts, which no merge of the base moves: its gate goes on');
   const judged = fs.readFileSync(path.join(ctx.root, 'agent.json.prompts.log'), 'utf8').split('\n=== ').filter((p) => p.startsWith('pair-verifier')).at(-1);
   assert.ok(judged, 'the return\'s verifier was asked');
   assert.match(judged, /src\/Basket\/Coupons\.cs/);

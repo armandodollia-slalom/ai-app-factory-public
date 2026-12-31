@@ -13,6 +13,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CLEAN_CODE_SEAT, COUNCIL_LENSES, COUNCIL_STAGES, SOLE_LENS, STAGE_LENSES, canDriveBrowser, resolveIntercom } from './council-config.mjs';
+import { rulingsInForce } from './checkpoint.mjs';
 import { CLEAN_CODE_LENS, cleanCodeSection, ruleIdOf, writerRuleIds } from './clean-code.mjs';
 import { searchCalls } from './search-calls.mjs';
 import { sharedSection } from './agents.mjs';
@@ -22,10 +23,13 @@ import { INSTALL_ROOT, setting } from './settings.mjs';
 import { logDecision } from './decisions.mjs';
 import { RUN_CONDITIONS_FILE, metricsFile, readMetricsLocal } from './state.mjs';
 import { appendJsonl, escapeRe, extractResult, log as defaultLog, nowIso, parseFrontMatter, readJson, run, sha, withMarkedSection, writeJson } from './util.mjs';
-import { resolvesGiven, resolvesOf } from './finding-route.mjs';
+import { findingText, resolvesGiven, resolvesOf } from './finding-route.mjs';
 
 export { CLEAN_CODE_SEAT, COUNCIL_STAGES, COUNCIL_LENSES, SOLE_LENS, agentEnv };
 export const COUNCIL_FILE = 'council-rounds.jsonl';
+// The stream holds more than rounds (an adjudication sitting, the progress gate's decisions, a worth-it checkpoint's
+// rulings): each of those names its `kind`, a round has none.
+export const isRound = (record) => !record.kind;
 export const SKILL_FILE = path.join(INSTALL_ROOT, 'skills', 'council', 'SKILL.md');
 
 const str = (v) => (typeof v === 'string' ? v.trim() : v == null ? '' : String(v).trim());
@@ -302,7 +306,8 @@ function memberWho({ council, member, counted, fixedSeat, seat, sole, everyLens,
 // A sole member (a council of one) gets the same rules without the parts that need other members: no seat list, no lens
 // to look through first (it reviews everything), no non-blocking members, no discussion and no orchestrator sections.
 // Beside a shadow seat, the sole member and the shadow both review everything; each is told the other works apart.
-export function memberTask(task, { council, member, round, disputes = '', earlier = '', skill = skillText() }) {
+// `asked` is what the progress gate asks this member (progress-gate.mjs askText).
+export function memberTask(task, { council, member, round, disputes = '', earlier = '', asked = '', skill = skillText() }) {
   const { who, pass, rules, cleanCode } = memberRole({ council, member, round, skill });
   return [
     task,
@@ -317,11 +322,14 @@ export function memberTask(task, { council, member, round, disputes = '', earlie
     'Whatever your lens, check the change itself for scope: behaviour the ticket does not ask for (a new limit, error, default, message, field or side effect; an existing behaviour changed or removed) is a blocking finding with `lens` "acceptance" and `kind` "scope", unless a line of the ticket or the subtask, or a finding the council upheld in an earlier round (listed below when there is one), requires it; name that behaviour, the file and line, and say that no ticket line asks for it. Code already on the base branch is not the change, except as the rule on `followUps` below says.',
     ...(cleanCode ? ['', cleanCodeDuty(council.stage)] : []),
     ...(earlier ? ['', earlier] : []),
+    ...(asked ? ['', asked] : []),
     '',
     'Keep the instructions and the `AGENT_RESULT` contract above exactly as they are. The council adds these fields to the same JSON object:',
     '',
     '- `score`: 0-10 for the change against the ticket, through your lens; one decimal place is allowed (for example 9.5). Leave it out only when you cannot score, and say why in `summary`.',
     '- on every finding: `lens`, `severity` (`blocking`, `major` or `minor`; major blocks like blocking where the contract above knows only blocking and minor), `action` (`fix`, `delete-test` or `rewrite`) and `evidence` (file and line, a command and its output, or a screenshot). Keep a finding\'s `id` whenever you raise it again.',
+    '- on every finding: `harm`, the worst it does when it ships (for `ticket`, quote the line it breaks in `evidence`):',
+    sharedSection('shared/harms.md').replace(/^/gm, '  '),
     '- on a finding about code the change did not touch: `exposedBy`, the input, role or state that reaches that code only because of this change. Without it the harness files the finding as a follow-up.',
     '- on every finding: `resolves`, what would resolve it: `code` (the production change), `tests` (a missing automated test, or one to remove), `plan` (a test-plan case) or `records` (PR text, records, docs, video); `code and tests` for a finding that needs both. The harness sends it where that work is done: a test gap never goes to the implementer.',
     '- a `delete-test` finding (severity `major`) names the test in `test`, its file in `file`, and in `evidence` the bug that would still be caught without it.',
@@ -574,13 +582,17 @@ const STOP = new Set('the and for with that this from are was not but can its ha
 const words = (t) => new Set((String(t ?? '').toLowerCase().match(/[a-z0-9_]+/g) ?? []).filter((w) => w.length > 2 && !STOP.has(w)));
 // Words close enough that two findings say the same thing (no line or file needed).
 const similarText = (a, b) => similar(a, b, 0.6);
-function similar(a, b, min) {
+// Whether two texts share at least `min` of their words, measured by the shorter one (Math.min) or by the longer one
+// (Math.max), which a short text inside a longer, different one does not reach.
+export function similar(a, b, min, { of = Math.min } = {}) {
   const x = words(a);
   const y = words(b);
   if (!x.size || !y.size) return false;
   const shared = [...x].filter((w) => y.has(w)).length;
-  return shared / Math.min(x.size, y.size) >= min;
+  return shared / of(x.size, y.size) >= min;
 }
+// Two ids a reviewer gave that are the same one; no id is like no other.
+export const sameId = (a, b) => str(a) !== '' && str(a) === str(b);
 const testKey = (f) => str(f.test).toLowerCase().replace(/\s+/g, ' ');
 
 // A region a rewrite deletes: { file, from, to } (from/to null for the whole file).
@@ -603,10 +615,11 @@ const overlap = (a, b) => regionsOf(a).some((r) => regionsOf(b).some((s) => r.fi
 // Whether two findings of different members name the same defect.
 export function sameDefect(a, b) {
   if (a.member === b.member) return false;
-  if (str(a.id) && str(a.id) === str(b.id)) return true;
+  if (sameId(a.id, b.id)) return true;
   if (testKey(a) || testKey(b)) return Boolean(testKey(a)) && testKey(a) === testKey(b);
   if (a.action === 'rewrite' || b.action === 'rewrite') return a.action === b.action && overlap(a, b);
-  // A test verifier's gaps name a plan case and a category: the same pair is the same gap.
+  // A test verifier's gaps name a plan case and a category: the same pair counts together (sameReport says whether it is
+  // one gap).
   if (str(a.case) && str(a.case) === str(b.case) && str(a.category) && a.category === b.category) return true;
   if (a.file || b.file) {
     if (a.file !== b.file) return false;
@@ -614,6 +627,146 @@ export function sameDefect(a, b) {
     return similar(a.text, b.text, 0.5);
   }
   return similar(a.text, b.text, 0.6);
+}
+
+// The reviewers a finding stands on, and what each of them raised, in its own words and under its own id (the finding's
+// when it gave none): a reviewer is asked about its own item, and answers for no other.
+export const raisersOf = (f) => (f.upheldBy?.length ? f.upheldBy : f.members ?? (f.member ? [f.member] : []));
+export function raisedItems(f) {
+  const items = (f.memberEvidence ?? []).filter((e) => raisersOf(f).includes(e.member));
+  return items.length ? items.map((e) => (str(e.id) ? e : { ...e, id: f.id })) : [f];
+}
+// Half the words: two reports are of one problem. Everything that tells one problem from two asks this.
+const sameWords = (a, b) => similar(a, b, 0.5);
+export const sameProblem = (a, b) => (a.file ? relPath(a.file) : null) === (b.file ? relPath(b.file) : null) && sameWords(a.text, b.text);
+
+// A member's words on the problems it raised before, as it gave them in `earlierStatus`. Whatever is not plainly "gone"
+// is open.
+const isOpen = (word) => word?.status === 'open';
+const wordsOf = (answer) => (Array.isArray(answer?.earlierStatus) ? answer.earlierStatus : [])
+  .filter((s) => s && typeof s === 'object')
+  .map((s) => ({ id: str(s.id), status: str(s.status).toLowerCase() === 'gone' ? 'gone' : 'open', why: str(s.why) }));
+export const saysOpen = (answer) => wordsOf(answer).some(isOpen);
+
+// What this round says of each item of the earlier problems: { problem, own (the item), word (its reviewer's word on it,
+// or null), answer (the finding of `findings` that reports it again, or null), again (its reviewer's own new item there),
+// held (its reviewer holds it open) }. `said`: every member's words, each with its `member`.
+// One finding answers one earlier problem, or of two problems alike the second would be lost: names come first (the id,
+// or `sameAs`), then likeness, for what is said to be open before what nobody spoke of. An id alone does not do, because
+// reviewers use one twice, unless its reviewer says that the problem is open.
+export function earlierItems(problems, findings, said) {
+  const items = problems.filter((p) => !p.harness).flatMap((problem) => raisedItems(problem).map((own) => ({ problem, own })));
+  const wordOn = ({ own }) => {
+    const mine = said.filter((s) => s.member === own.member);
+    const named = mine.filter((s) => sameId(s.id, own.id));
+    // An open word that names none of its reviewer's problems, old or new (`raised`), may mean any of those it did not
+    // speak of.
+    const astray = (s) => isOpen(s) && !s.raised && !items.some((i) => i.own.member === own.member && sameId(i.own.id, s.id));
+    return named.find(isOpen) ?? named[0] ?? mine.find(astray) ?? null;
+  };
+  const earlier = items.map((item) => ({ ...item, word: wordOn(item), answer: null }));
+  // A finding a rule turned into a note speaks for the reviewer that raised it, and for nobody else.
+  const speaks = (own, f, r) => f.severity !== 'minor' || Boolean(f.sanctionedBy) || (r.member === own.member && r.severity !== 'minor');
+  const byName = ({ own, word }, f, r) => (sameId(r.sameAs, own.id) && speaks(own, f, r)) || (r.member === own.member && sameId(r.id, own.id) && (isOpen(word) || (r.severity !== 'minor' && sameProblem(own, r))));
+  const byWords = ({ own }, f, r) => speaks(own, f, r) && sameProblem(own, r);
+  const answers = new Map();
+  const claim = (those, fits) => {
+    for (const e of those.filter((x) => !x.answer)) {
+      e.answer = findings.find((f) => (!answers.has(f) || answers.get(f) === e.problem) && raisedItems(f).some((r) => fits(e, f, r))) ?? null;
+      if (e.answer) answers.set(e.answer, e.problem);
+    }
+  };
+  claim(earlier, byName);
+  claim(earlier.filter((e) => isOpen(e.word)), byWords);
+  claim(earlier.filter((e) => !e.word), byWords);
+  return earlier.map((e) => {
+    const named = (r) => sameId(r.id, e.own.id) || sameId(r.sameAs, e.own.id);
+    const again = (e.answer ? raisedItems(e.answer) : []).find((r) => r.member === e.own.member && (named(r) || sameProblem(e.own, r))) ?? null;
+    return { ...e, again, held: isOpen(e.word) || Boolean(again && (sameId(again.id, e.own.id) || (!e.word && named(again)))) };
+  });
+}
+
+// What a new report under an old id leaves out when it is in other words: it may be another problem under a used id, and
+// then the old one must still be fixed and asked about.
+const wordsBefore = ({ own, again }) => (again?.text && !sameWords(again.text, own.text) ? ` Raised before as: ${own.text}` : '');
+const addText = (f, more, keys = ['text', 'issue', 'detail']) => {
+  for (const key of keys) if (f[key]) f[key] = `${f[key]}${more}`;
+};
+
+const nearlySame = (a, b) => similar(a.text, b.text, 0.8, { of: Math.max }) && (a.line == null || b.line == null || Math.abs(a.line - b.line) <= NEAR);
+// Adds an item's words to a finding that already speaks for `others`, with its place, unless one of them says nearly the
+// same of that place. Two reports are taken for one problem by their words, and a short one ("the order list has no tests")
+// is easily like a defect about the same thing: whoever reads the finding must see both, also where only its title goes (a
+// PR check's open findings).
+const sayAlso = (f, item, others) => {
+  if (others.some((x) => nearlySame(x, item))) return;
+  const place = item.file && item.line != null && others.every((x) => x.file !== item.file || x.line !== item.line) ? ` (${item.file}:${item.line})` : '';
+  addText(f, ` Also reported as: ${item.text}${place}`, ['title', 'text', 'issue', 'detail']);
+};
+
+// What a reviewer raised before, in the words of its new report where there is one. What the new one leaves out (its
+// harm, the copies of a clean-code breach, a fix) still holds.
+function renewed({ problem, own, again }) {
+  const said = Object.entries(again ?? {}).filter(([key, value]) => value != null && value !== '' && !(key === 'fix' && asksNoChange(again)));
+  return { ...own, ...Object.fromEntries(said), text: `${again?.text || own.text}${wordsBefore({ own, again })}`, id: own.id, severity: problem.severity };
+}
+
+// The finding of this round that holds an item its reviewer calls open: `answer`, made to stand again when a rule had
+// turned it into a note, else a new one. Its evidence is what the reviewer says now: a dispute is not re-asserted on what
+// it was raised with (disputes.mjs).
+function standingAgain({ problem, own, answer, again }, item) {
+  if (answer && answer.severity !== 'minor') {
+    addText(answer, wordsBefore({ own, again }));
+    return answer;
+  }
+  const f = { ...problem, title: undefined, detail: undefined, cleanCode: undefined, rule: undefined, copies: undefined, ...item, members: [item.member], upheldBy: [item.member], issue: item.text, evidence: again?.evidence ? evidenceOf([again]) : '', memberEvidence: [item] };
+  if (!answer) return f;
+  const { members, memberEvidence, title } = answer;
+  return Object.assign(answer, f, { members, memberEvidence, title, notUpheld: undefined, noEvidence: undefined, outsideChange: undefined, noChange: undefined, cleanCodeQuestion: undefined });
+}
+
+// Writes on a finding that a reviewer holds it open: the reviewer and its item, so it is asked again, and what it says is
+// still wrong, which the implementer reads in the text.
+function holdOpen(f, { problem, word, again }, item) {
+  const at = f.memberEvidence.findIndex((e) => e.member === item.member && (e === item || e.text === again?.text));
+  if (at < 0) sayAlso(f, item, f.memberEvidence);
+  f.memberEvidence = at < 0 ? [...f.memberEvidence, item] : f.memberEvidence.map((e, i) => (i === at ? item : e));
+  f.members = [...new Set([...f.members, item.member])];
+  f.upheldBy = [...new Set([...f.upheldBy, item.member])];
+  if (problem.cleanCode && item.lens === CLEAN_CODE_LENS) Object.assign(f, cleanCodeMarks(item));
+  if (!word?.why) return;
+  f.evidence = [f.evidence, `${item.member}: ${word.why}`].filter(Boolean).join('\n');
+  addText(f, ` Still open: ${word.why}`);
+}
+
+// Whether two items that were joined (sameDefect) report one problem. A place or an id brings two problems together as
+// well, and the implementer, the hand-off and the ledger read one text and one place per finding. The words tell them
+// apart, except where the items name what is to go: one test, or one region to rewrite.
+function sameReport(a, b) {
+  // What a verifier left out is asked of it alone, and another's report beside it is somebody's to fix.
+  if (Boolean(a.unexplained) !== Boolean(b.unexplained)) return false;
+  const actions = [a.action, b.action];
+  if (actions.includes('rewrite')) return a.action === b.action && overlap(a, b);
+  if (actions.includes('delete-test') && testKey(a)) return testKey(a) === testKey(b);
+  return sameWords(a.text, b.text) || sameWords(findingText(a), findingText(b));
+}
+function problemsOf(items) {
+  const problems = [];
+  for (const item of items) {
+    const known = problems.find((p) => p.some((x) => sameReport(x, item)));
+    if (known) known.push(item);
+    else problems.push([item]);
+  }
+  return problems;
+}
+
+// What resolves a problem several reviewers raised: all that they name. Beside that, the harness's guess counts only when
+// it is the code, which nobody but the implementer changes.
+function resolvedBy(items) {
+  if (items.length < 2) return {};
+  const guessed = items.every((f) => f.resolvesInferred);
+  const resolves = [...new Set(items.flatMap((f) => resolvesGiven(f).filter((r) => guessed || !f.resolvesInferred || r === 'code')))];
+  return resolves.length ? { resolves, resolvesInferred: guessed || undefined } : {};
 }
 
 const needed = (blockQuorum, n) => (blockQuorum === 'all' ? n : blockQuorum === 'majority' ? Math.floor(n / 2) + 1 : 1);
@@ -626,10 +779,11 @@ const needed = (blockQuorum, n) => (blockQuorum === 'all' ? n : blockQuorum === 
 //   notes (minor findings, findings blockQuorum did not uphold, protected and superseded ones, non-blocking feedback),
 //   contradictions, rewrites, disputes (merged rulings), followUps, summary }
 // The lines a change added or changed, per file, from `git diff -U0 <base>` (pass it to mergeCouncil as `changed`).
-// changedLines of what a checkout changed since `base` (committed and uncommitted); null when git cannot say.
-export function changedSince(cwd, base, gitRun) {
+// changedLines of what a checkout changed since `base` (committed and uncommitted), or up to the tree `to`; null when git
+// cannot say.
+export function changedSince(cwd, base, gitRun, to = null) {
   if (!base) return null;
-  const r = gitRun(cwd, ['diff', '-U0', '--no-color', '--no-ext-diff', base]);
+  const r = gitRun(cwd, ['diff', '-U0', '--no-color', '--no-ext-diff', base, ...(to ? [to] : [])]);
   return r.status === 0 ? changedLines(r.stdout) : null;
 }
 
@@ -655,7 +809,7 @@ export function changedLines(diffText) {
 
 const NEAR = 3;
 const relPath = (p) => String(p ?? '').replace(/\\/g, '/').replace(/^.*?(?:-worktrees\/[^/]+\/|\/scratchpad\/[^/]+\/)/, '').replace(/^\.\//, '');
-const touchesChange = (changed, file, line) => {
+export const touchesChange = (changed, file, line) => {
   const set = changed.files.get(relPath(file));
   if (!set) return false;
   for (let d = -NEAR; d <= NEAR; d++) if (set.has(line + d)) return true;
@@ -723,8 +877,11 @@ function copyPlace(copy, root) {
   const rel = root && path.isAbsolute(file) ? path.relative(root, file).split(path.sep).join('/') : file;
   return `${path.posix.normalize(rel).replace(/^\.\//, '')}:${Number(m[2])}`;
 }
-// One raiser's item of a merged finding, as the records keep it (its lens, and a clean-code item's rule and copies).
-const raiserEvidence = (f) => ({ member: f.member, lens: f.lens ?? null, evidence: f.evidence, text: f.text, action: f.action, severity: f.severity, file: f.file ?? null, line: f.line ?? null, ...(str(f.kind) ? { kind: str(f.kind) } : {}), ...(ruleIdOf(f) && f.lens === CLEAN_CODE_LENS ? { rule: ruleIdOf(f) } : {}), ...(Array.isArray(f.copies) ? { copies: f.copies } : {}) });
+// One raiser's item of a merged finding, as the records keep it (its own id and fix, its lens, and a clean-code item's
+// rule and copies).
+const raiserEvidence = (f) => ({ member: f.member, id: str(f.id) || null, lens: f.lens ?? null, category: f.category ?? null, harm: f.harm ?? null, ...(fixOf(f) ? { fix: fixOf(f) } : {}), ...(str(f.sameAs) ? { sameAs: str(f.sameAs) } : {}), ...(f.newEvidence ? { newEvidence: f.newEvidence } : {}), ...(f.resolves ? { resolves: f.resolves } : {}), evidence: f.evidence, text: f.text, action: f.action, severity: f.severity, file: f.file ?? null, line: f.line ?? null, ...(str(f.kind) ? { kind: str(f.kind) } : {}), ...(ruleIdOf(f) && f.lens === CLEAN_CODE_LENS ? { rule: ruleIdOf(f) } : {}), ...(Array.isArray(f.copies) ? { copies: f.copies } : {}) });
+// The evidence of a finding several members raised, each with its member's name.
+const evidenceOf = (items) => items.map((f) => (f.evidence ? `${f.member}: ${f.evidence}` : '')).filter(Boolean).join('\n');
 export function cleanCodeEvidenceProblem(items, { stage = null, root = null } = {}) {
   if (!items.length) return null;
   const rule = items.map(ruleIdOf).find(Boolean);
@@ -768,10 +925,20 @@ function seatItemQuestion(f, cleanCodeNames, where) {
   return unproven ? { ...f, severity: 'minor', members: [f.member], upheldBy: [], notUpheld: `the clean-code evidence rule: ${unproven}; it is a question, not a blocking finding`, cleanCodeQuestion: true, memberEvidence: [raiserEvidence(f)] } : null;
 }
 
-// A member's item that does not cluster: one the council discussion disposed of (`fate`), and a clean-code seat's item
+// An item that is no longer the loop's to fix, as a note: a checkpoint put it off, another stage has it, or the council's
+// discussion disposed of it. It explains its member's low score, and no later step brings it back (`disposition`).
+const settledNote = (item, { kind, why }) => ({ ...item, severity: 'minor', members: [item.member], upheldBy: [], notUpheld: why, disposition: kind, memberEvidence: [raiserEvidence(item)] });
+
+// `settled` for a merge without these findings: each reviewer's item of them is no longer this loop's, beside what `also`
+// settles. With it a stage asks whether its council passes once they are left out.
+export const withSettled = (findings, also) => (item) => (findings.flatMap(raisedItems).some((x) => x.member === item.member && (sameId(x.id, item.id) || x.text === item.text)) ? { kind: 'elsewhere', why: 'settled, or no longer this stage\'s to fix' } : also(item));
+
+// A member's item that does not cluster: one the council discussion disposed of (`fate`), a settled one, and a clean-code seat's item
 // that is a question (seatItemQuestion). Each goes to its list; true when it went.
-function setAside(f, { fate, disposed, cleanCodeNames, cleanCodeQuestions, where }) {
+function setAside(f, { fate, disposed, settled, settledNotes, cleanCodeNames, cleanCodeQuestions, where }) {
   if (fate.has(f.intercomId)) return Boolean(disposed.push(f));
+  const ruling = settled(f);
+  if (ruling) return Boolean(settledNotes.push(settledNote(f, ruling)));
   const question = seatItemQuestion(f, cleanCodeNames, where);
   if (question) cleanCodeQuestions.push(question);
   return Boolean(question);
@@ -792,7 +959,7 @@ const cleanCodeMarks = (item) => (item ? { cleanCode: true, rule: ruleIdOf(item)
 // A merged item the round's questions list: no evidence, or a clean-code item without its rule or copies.
 const isQuestion = (f) => f.noEvidence || f.cleanCodeQuestion;
 
-export function mergeCouncil(council, results, { protect = null, feedback = [], violation = null, changed = null, earlier = null, root = null, adjudications = null, intercom = null } = {}) {
+export function mergeCouncil(council, results, { protect = null, feedback = [], violation = null, changed = null, earlier = null, root = null, adjudications = null, intercom = null, lastOpen = [], settled = () => null } = {}) {
   const ic = intercom?.violation ? null : intercom;
   const fate = new Map(); // intercomId -> disposition { kind, why, question? }
   const dispose = (id, d) => fate.has(id) || fate.set(id, d);
@@ -822,14 +989,16 @@ export function mergeCouncil(council, results, { protect = null, feedback = [], 
   // one (and lend it its text).
   const clusters = [];
   const disposed = [];
+  // `settled(item)` says why an item is no longer this loop's to fix ({ kind, why }), or null.
+  const settledNotes = [];
   const blockingFirst = [...ok.filter((r) => r.member.blocking), ...ok.filter((r) => !r.member.blocking)];
   const blockingNames0 = new Set(ok.filter((r) => r.member.blocking).map((r) => r.member.name));
   const cleanCodeNames = new Set(ok.filter((r) => isCleanCodeSeat(r.member)).map((r) => r.member.name));
   const cleanCodeQuestions = [];
-  const sameAsBlocking = (y, f) => (blockingNames0.has(y.member) && !blockingNames0.has(f.member) ? Boolean(str(y.id) && str(y.id) === str(f.id)) || similarText(y.text, f.text) : sameDefect(y, f));
+  const sameAsBlocking = (y, f) => (blockingNames0.has(y.member) && !blockingNames0.has(f.member) ? sameId(y.id, f.id) || similarText(y.text, f.text) : sameDefect(y, f));
   for (const r of blockingFirst) {
     for (const f of r.findings) {
-      if (setAside(f, { fate, disposed, cleanCodeNames, cleanCodeQuestions, where: { stage: council.stage, root } })) continue;
+      if (setAside(f, { fate, disposed, settled, settledNotes, cleanCodeNames, cleanCodeQuestions, where: { stage: council.stage, root } })) continue;
       const c = clusters.find((x) => x.items.some((y) => sameAsBlocking(y, f)) && !x.items.some((y) => y.member === f.member));
       if (c) c.items.push(f);
       else clusters.push({ items: [f] });
@@ -837,7 +1006,14 @@ export function mergeCouncil(council, results, { protect = null, feedback = [], 
   }
   const threshold = countedThreshold(council, okBlocking, cleanCodeNames);
   const blockingNames = new Set(okBlocking.map((r) => r.member.name));
-  const merged = clusters.map((c) => {
+  // The counted members' votes count for the whole cluster, the clean-code seat's for its own problem. Every rule after
+  // that judges each problem by itself.
+  const problems = clusters.flatMap(({ items }) => {
+    const backing = [...new Set(items.filter((f) => blockingNames.has(f.member) && f.severity !== 'minor').map((f) => f.member))];
+    const backed = (own) => backedEnough(backing, { threshold, cleanCodeNames, cleanCode: own.find((f) => cleanCodeNames.has(f.member)) });
+    return problemsOf(items).map((own, i, all) => ({ items: own, votes: { backing, backed: backed(own) }, before: all.slice(0, i).flat() }));
+  });
+  const merged = problems.map((c) => {
     // The deciding (blocking) members' items alone decide the finding: its id, its evidence, whether it has any (rule 4)
     // and so its severity. A non-blocking member's corroboration is kept in memberEvidence for the record, never as
     // evidence (council r4, sol-11: a shadow's evidence turned the deciding member's evidence-less finding into a
@@ -850,18 +1026,22 @@ export function mergeCouncil(council, results, { protect = null, feedback = [], 
     const worst = c.items.filter((f) => blockingNames.has(f.member)).map((f) => f.severity).sort((a, b) => SEVERITY_RANK[a] - SEVERITY_RANK[b])[0] ?? 'minor';
     const actions = [...new Set(basis.map((f) => f.action))];
     const cleanCode = c.items.find((f) => cleanCodeNames.has(f.member));
-    const upheld = worst !== 'minor' && backedEnough(backing, { threshold, cleanCodeNames, cleanCode });
+    const upheld = worst !== 'minor' && c.votes.backed;
+    const id = basis.map((f) => str(f.id)).find(Boolean);
     const out = {
       ...first,
-      id: basis.map((f) => str(f.id)).find(Boolean) || undefined,
+      ...resolvedBy(basis),
+      // Two problems under one id: the second has its reviewer's name behind it, so a dispute names one of them.
+      id: id && c.before.some((f) => sameId(f.id, id)) ? `${id}-${first.member}` : id,
       severity: upheld ? worst : 'minor',
       members: raisers,
       upheldBy: upheld ? backing : [],
-      evidence: basis.map((f) => (f.evidence ? `${f.member}: ${f.evidence}` : '')).filter(Boolean).join('\n') || first.evidence,
+      evidence: evidenceOf(basis) || first.evidence,
       memberEvidence: c.items.map(raiserEvidence),
       ...cleanCodeMarks(cleanCode),
     };
-    if (!upheld && worst !== 'minor') out.notUpheld = `raised by ${backing.join(', ')}; council.blockQuorum "${council.blockQuorum}" needs ${threshold} blocking member(s)`;
+    basis.forEach((item, i) => i > 0 && sayAlso(out, item, basis.slice(0, i)));
+    if (!upheld && worst !== 'minor') out.notUpheld = `raised by ${c.votes.backing.filter((name) => !cleanCodeNames.has(name)).join(', ')}; council.blockQuorum "${council.blockQuorum}" needs ${threshold} blocking member(s)`;
     // Raised by non-blocking members only (the shadow seat): feedback, in every stage. It never enters a verdict, a
     // severity raise (raiseUserErrors) or a PR check debate and ruling; it is recorded, and reaches a producer as a note.
     if (!c.items.some((f) => blockingNames0.has(f.member))) {
@@ -937,11 +1117,48 @@ export function mergeCouncil(council, results, { protect = null, feedback = [], 
     }
     return out;
   });
-  merged.push(...cleanCodeQuestions);
+  merged.push(...cleanCodeQuestions, ...settledNotes);
   // The discussion's dispositions, each its own note for the record: never a fix, never promoted downstream.
   for (const f of disposed) {
     const d = fate.get(f.intercomId);
-    merged.push({ ...f, severity: 'minor', members: [f.member], upheldBy: [], notUpheld: d.why, disposition: d.kind, memberEvidence: [{ member: f.member, evidence: f.evidence, text: f.text, action: f.action, severity: f.severity, file: f.file ?? null, line: f.line ?? null }], ...(d.question ? { pendingOwner: true, ownerQuestion: d.question } : {}) });
+    merged.push({ ...settledNote(f, d), ...(d.question ? { pendingOwner: true, ownerQuestion: d.question } : {}) });
+  }
+
+  // A problem of the last fix (`lastOpen`, the progress gate's) that its reviewer holds open stands, whatever the rules
+  // above made of a new report of it (the fix moved its line, one voice under a majority, copies not named again). Only
+  // that reviewer's own acceptance of the dispute, its withdrawal or another end in the discussion, or an adjudication
+  // that found the behaviour required, settles it.
+  // `raised`: the word is on a finding of this round, and not on an old one in the same words under a new id.
+  const before = lastOpen.flatMap(raisedItems);
+  const isNew = (f) => !before.some((own) => own.member === f.member && sameProblem(own, f));
+  const said = okBlocking.flatMap((r) => wordsOf(r).map((word) => ({ member: r.member.name, ...word, ...(r.findings.some((f) => sameId(f.id, word.id) && isNew(f)) ? { raised: true } : {}) })));
+  // Accepting the dispute of a merged finding settles a reviewer's own item too, unless it calls that item open.
+  const accepts = ({ problem, own, word }) => okBlocking.some((r) => r.member.name === own.member && Array.isArray(r.disputes) && r.disputes.some((d) => d?.decision === 'accepted' && (sameId(d.finding, own.id) || (!isOpen(word) && sameId(d.finding, problem.id)))));
+  const putBack = new Map();
+  for (const e of earlierItems(lastOpen, merged, said)) {
+    if (!e.held) continue;
+    if (accepts(e) || e.answer?.sanctionedBy || (e.again && e.answer.disposition)) {
+      if (e.word) e.word.status = 'settled';
+      continue;
+    }
+    const item = renewed(e);
+    const ruling = e.answer ? null : settled(item);
+    if (ruling) {
+      merged.push(settledNote(item, ruling));
+      e.word.status = 'settled';
+      continue;
+    }
+    // Two reviewers of one problem that both hold it open: one finding.
+    const answer = e.answer ?? putBack.get(e.problem);
+    // The other reviewers of a note that stands again keep their words.
+    const others = answer?.severity === 'minor' ? answer.memberEvidence.filter((x) => x.member !== e.own.member && blockingNames.has(x.member) && x.severity !== 'minor') : [];
+    const finding = standingAgain({ ...e, answer }, item);
+    others.forEach((x, i) => sayAlso(finding, x, [item, ...others.slice(0, i)]));
+    if (!answer) {
+      merged.push(finding);
+      putBack.set(e.problem, finding);
+    }
+    holdOpen(finding, e, item);
   }
 
   // Delete-test protections (harness-enforced): a test that is the only cover for an acceptance line, a regression test
@@ -1011,7 +1228,7 @@ export function mergeCouncil(council, results, { protect = null, feedback = [], 
     if (r.score != null && raised.length && raised.every((f) => f.notUpheld)) continue;
     low.push(r);
     if (!raised.some((f) => !f.notUpheld)) {
-      standing.push({ id: `council-${r.member.name}-score`, member: r.member.name, members: [r.member.name], upheldBy: [r.member.name], lens: r.member.lens, severity: 'blocking', action: 'fix', file: null, line: null, text: `${r.member.name} ${r.score == null ? 'gave no score' : `scored ${r.score}/10`} (the pass score is ${council.councilPassScore}) without a standing blocking finding`, issue: `${r.member.name} ${r.score == null ? 'gave no score' : `scored ${r.score}/10`} (the pass score is ${council.councilPassScore}) without a standing blocking finding: ${str(r.summary) || 'no reason given'}`, evidence: str(r.summary), harness: true });
+      standing.push({ id: `council-${r.member.name}-score`, member: r.member.name, members: [r.member.name], upheldBy: [r.member.name], lens: r.member.lens, severity: 'blocking', action: 'fix', file: null, line: null, text: `${r.member.name} ${r.score == null ? 'gave no score' : `scored ${r.score}/10`} (the pass score is ${council.councilPassScore}) without a standing blocking finding`, issue: `${r.member.name} ${r.score == null ? 'gave no score' : `scored ${r.score}/10`} (the pass score is ${council.councilPassScore}) without a standing blocking finding: ${str(r.summary) || 'no reason given'}`, evidence: str(r.summary), harness: true, unexplained: true, score: r.score ?? null });
     }
   }
   const missing = results.filter((r) => r.member.blocking && r.status !== 'ok');
@@ -1037,6 +1254,8 @@ export function mergeCouncil(council, results, { protect = null, feedback = [], 
     adjudicated: merged.filter((f) => f.adjudication).map((f) => f.adjudication),
     rewrites,
     disputes: mergeRulings(ok, merged),
+    // The members' words on the earlier problems; `settled` for an open one the merge ended another way.
+    earlierStatus: said,
     followUps: [...ok.flatMap((r) => followUpsGiven(r).map((u) => ({ ...u, member: r.member.name }))), ...merged.filter((f) => f.outsideChange).map((f) => ({ title: String(f.text ?? f.issue ?? f.id).split('\n')[0].slice(0, 160), reason: [str(f.evidence).slice(0, 400), f.notUpheld].filter(Boolean).join(' '), member: (f.members ?? [])[0] ?? null, demoted: true }))],
     ...(intercom ? { intercom, ownerQuestions: ic?.ownerQuestions ?? [], ...(ic?.awaitingRuling?.length ? { awaitingRuling: ic.awaitingRuling } : {}) } : {}),
     summary: summarize(council, members, standing, notes, contradictions, pass),
@@ -1084,7 +1303,8 @@ function sanctionedBy(f, earlier) {
 }
 
 // The key that ties an objection to the earlier finding it is adjudicated against (stable across the re-merge).
-const adjudicationKey = (f, u) => `${relPath(f.file)}:${f.line ?? ''}|${u.key ?? u.id}`;
+// Two reviewers can object to two behaviours on one line, so it names the objection as well as its place.
+const adjudicationKey = (f, u) => `${relPath(f.file)}:${f.line ?? ''}|${f.member}:${str(f.id) || str(f.text)}|${u.key ?? u.id}`;
 const ANSWER = (a) => {
   const v = str(a).toLowerCase().replace(/[.!]$/, '');
   return v === 'yes' || v === 'no' ? v : null;
@@ -1232,7 +1452,7 @@ const safeName = (x) => String(x ?? '').replace(/[^A-Za-z0-9._-]+/g, '_');
 // Where a stage's memory for one story (and subtask) lives: the run state, never the change.
 export const memoryFile = (root, stateDir, { stage, story, step = null }) => path.join(root, stateDir, 'council', 'memory', `${ledgerBase({ stage, story, step })}.json`);
 
-const upheldRecord = (f) => ({ id: str(f.id) || null, text: (str(f.text) || str(f.issue) || str(f.title)).slice(0, 600), fix: fixOf(f).slice(0, 600), file: f.file ?? null, line: Number.isFinite(f.line) ? f.line : null, members: f.upheldBy?.length ? f.upheldBy : f.members ?? [], ...(f.adjudication?.outcome === 'stands' ? { adjudication: { earlier: f.adjudication.earlier, earlierText: f.adjudication.earlierText, earlierFix: f.adjudication.earlierFix, file: f.adjudication.file, line: f.adjudication.line, rejectedBy: f.adjudication.rejectedBy } } : {}) });
+const upheldRecord = (f) => ({ id: str(f.id) || null, text: (str(f.text) || str(f.issue) || str(f.title)).slice(0, 600), fix: fixOf(f).slice(0, 600), file: f.file ?? null, line: Number.isFinite(f.line) ? f.line : null, members: raisersOf(f), ...(f.adjudication?.outcome === 'stands' ? { adjudication: { earlier: f.adjudication.earlier, earlierText: f.adjudication.earlierText, earlierFix: f.adjudication.earlierFix, file: f.adjudication.file, line: f.adjudication.line, rejectedBy: f.adjudication.rejectedBy } } : {}) });
 
 // Names the merged findings no member named (`<prefix>-<n>`, in place), before they are remembered and handed to the
 // agent fixing them, so its declaration of which lines answer which finding (fixDeclarationText) can name each one.
@@ -1408,7 +1628,7 @@ const remedyCovers = (u, rel) => {
 // A round number not after the last one recorded starts a new sitting; the old sitting's rounds become history, so a
 // later stage (the PR check after the review, the review after a PR check return) still knows them. The fixer's
 // declaration for the last round is sealed here, against the diff from the tree that round judged to the tree now.
-export function councilMemory({ file, cwd, round, fixes = null }) {
+export function councilMemory({ file, cwd, round, fixes = null, settled = () => null }) {
   const me = ledgerName(file);
   const tree = cwd ? treeSnapshot(cwd) : null;
   if (fixes && cwd && fs.existsSync(fixes)) sealDeclaration({ fixes, ledger: file, cwd, to: tree });
@@ -1471,7 +1691,8 @@ export function councilMemory({ file, cwd, round, fixes = null }) {
     rejected,
     sanctions,
     fixes,
-    text: earlierFindingsText(upheld),
+    // A problem a checkpoint put off is told apart (progress-gate.mjs askText), never as one to raise again.
+    text: earlierFindingsText(upheld.filter((u) => !settled(u))),
     remember(findings = []) {
       try {
         const list = findings.filter((f) => f && !f.harness && f.severity !== 'minor').map(upheldRecord);
@@ -1658,7 +1879,7 @@ export function councilReviewSection(records) {
   const groups = new Map();
   // Adjudication sittings (kind "adjudication") are listed under their stage, never as rounds of it.
   const adjudications = records.filter((r) => r.kind === 'adjudication');
-  for (const r of [...records].filter((x) => x.kind !== 'adjudication').sort((a, b) => String(a.ts).localeCompare(String(b.ts)))) {
+  for (const r of records.filter(isRound).sort((a, b) => String(a.ts).localeCompare(String(b.ts)))) {
     const key = `${r.stage}|${r.story}|${r.step ?? ''}`;
     if (!groups.has(key)) groups.set(key, []);
     const sittings = groups.get(key);
@@ -1703,6 +1924,9 @@ export function councilReviewSection(records) {
       const runs = adj.reduce((n, a) => n + (a.members ?? []).reduce((k, m) => k + (m.attempts ?? 1), 0), 0);
       gaps.push(`${adj.length} adjudication sitting${adj.length > 1 ? 's' : ''} (${runs} member execution${runs === 1 ? '' : 's'}): ${adj.flatMap((a) => (a.items ?? []).map((it) => `round ${a.round}, ${it.file}:${it.line} against ${it.earlier}: ${it.outcome === 'covered' ? `covered (yes: ${it.acceptedBy.join(', ')})` : `stands (${[it.rejectedBy?.length ? `no: ${it.rejectedBy.join(', ')}` : '', it.missing?.length ? `no answer: ${it.missing.join(', ')}` : '', it.ambiguous?.length ? `unclear: ${it.ambiguous.join(', ')}` : ''].filter(Boolean).join('; ')})`}`)).join('; ') || 'no item recorded'}`);
     }
+    // What a worth-it checkpoint of this stage dropped, so a person can see what a judge threw away.
+    const dropped = rulingsInForce(records).filter(({ outcome, record: a }) => outcome === 'drop' && `${a.stage}|${a.story}|${a.step ?? ''}` === key);
+    if (dropped.length) gaps.push(`${dropped.length} problem${dropped.length > 1 ? 's' : ''} dropped at the worth-it checkpoint, as not worth fixing: ${dropped.map((r) => `${r.title} (${r.reason})`).join('; ')}`);
     const notes = [...gaps, ...(judged ? ['the critics\' scores are inputs: the judge rules each finding, and the PR check passes on that ruling, not on every critic reaching the council\'s passScore'] : [])];
     blocks.push([...heading, summary, ...(notes.length ? ['', ...notes.map((n) => `- ${n[0].toUpperCase()}${n.slice(1)}.`)] : []), '', `| Member | ${cols.map((c) => c.label[0].toUpperCase() + c.label.slice(1)).join(' | ')} |`, `| --- | ${cols.map(() => '---').join(' | ')} |`, ...rows, `| ${judged ? 'Judge\'s ruling' : 'Result'} | ${passes.join(' | ')} |`].join('\n'));
   }
@@ -1860,6 +2084,7 @@ export function guardProtectedTests({ cwd, from, keys = [], cases = [], restore 
 // The finding an agent gets for a protected test it deleted (the harness restored it).
 export const protectedTestFinding = (v) => ({
   severity: 'blocking',
+  harness: true,
   category: 'tests',
   file: v.file,
   line: null,

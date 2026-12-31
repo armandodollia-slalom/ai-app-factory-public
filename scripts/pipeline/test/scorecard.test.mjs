@@ -83,6 +83,12 @@ test('each number of a row, against a hand-computed fixture; the retro writes th
   assert.equal(scorecardFor(config).version, doc.version, 'selection quotes the version it read');
 });
 
+test('a record of another kind adds no seat, whatever it carries', (t) => {
+  const config = setup(t);
+  write(config, 'council-rounds.jsonl', [round('T-1', 1, true), ...['adjudication', 'gate', 'checkpoint'].map((kind) => ({ ...round('T-2', 1, true), kind }))]);
+  assert.deepEqual(scorecardRecords(config).rounds.map((r) => r.story), ['T-1']);
+});
+
 test('the retro run writes the scorecard beside the lessons, and a second run writes the same one', (t) => {
   const config = setup(t);
   fixture(config);

@@ -35,12 +35,12 @@ import { boardEvent } from './board-events.mjs';
 import { OUTCOMES_FILE, attributeEscaped, storyOutcomeRecord } from './decisions.mjs';
 import { changedLineLint, parityGate, paritySection } from './ci-parity.mjs';
 import { analysisFindings, analysisGate, analysisGateSection, remedyRedBranch } from './analysis-gate.mjs';
-import { answerComments, commentRound, openBotComments, startedRound, unreadComments, withoutCommentLines } from './bot-comments.mjs';
+import { answerComments, commentRound, died, openBotComments, recheckLeft, recheckRound, startedRound, unreadComments, withoutCommentLines, withoutRecheckLine } from './bot-comments.mjs';
 import { ciFixBudget, ciGate, ciLine, commentsToFix, deliveryDecision, withComments } from './ci-wait.mjs';
 import { sideEffectsSection } from './side-effects.mjs';
 import { councilFor, councilRecords, councilReviewSection, fixDeclarationText, fixesFile, recordRunStart, sealPendingFixes, withCouncilReview } from '../../pipeline/lib/council.mjs';
 import { freeReroute, returnSettings, returnTask, routeFindings, unaddressed } from './pr-check-return.mjs';
-import { followUpsSection, prCheckFollowUps, refreshLeftToPeople } from './follow-ups.mjs';
+import { correctTicketNotes, followUpsSection, prCheckFollowUps, refreshLeftToPeople } from './follow-ups.mjs';
 
 import { changedInWorktree, commitAll, commitEnv, commitRecords, filesChanged, formattingOnlyHunks, headSha, listSubtaskWorktrees, removeUnpushed, removeWorktree, stackedRef, workStart } from './gitops.mjs';
 import { LSP_RECORD, formatDiagnostics, lspAdapter } from './lsp.mjs';
@@ -244,12 +244,12 @@ export function startResolvedReruns(config, stories, { event = boardEvent, pr = 
 // A ticket waiting for a person: the board's needs-human label without escalation-resolved.
 export const waitingForPerson = (config, s) => (s.labels ?? []).includes(setting(config, 'board.blockedLabel')) && !(s.labels ?? []).includes(setting(config, 'board.resolvedLabel'));
 
-// What sends a delivered PR through the wait after its open again (`implement run <KEY> --comments`): a person asked, so
-// its bot comments and its CI get their rounds anew.
-const SENT_BACK = { phase: 'ci-wait', ciFixSpent: 0, comments: null };
+// What sends a delivered PR through the wait after its open again (`implement run <KEY> --recheck`): a person asked for a
+// new PR check, so its bot comments and its CI get their rounds anew too.
+const SENT_BACK = { phase: 'ci-wait', ciFixSpent: 0, comments: null, recheck: { asked: true } };
 
-// `comments`: only delivered tickets go, each to that wait (`sentBack`); any other is skipped with why, never implemented.
-export function plan(config, inputs, { base = config.baseRef, force = false, placeReopenedRuns = true, reopenDeps = {}, resumeStopped = false, checkPrState = true, comments = false } = {}) {
+// `recheck`: only delivered tickets go, each to that wait (`sentBack`); any other is skipped with why, never implemented.
+export function plan(config, inputs, { base = config.baseRef, force = false, placeReopenedRuns = true, reopenDeps = {}, resumeStopped = false, checkPrState = true, recheck = false } = {}) {
   const prState = reopenDeps.prIsOpen ?? ((u) => prIsOpen(config, u));
   const stories = orderStories(collectStories(inputs));
   const byKey = new Map(stories.map((s) => [s.key, s]));
@@ -295,7 +295,7 @@ export function plan(config, inputs, { base = config.baseRef, force = false, pla
     const resumable = (o) => !o || ['error', 'skipped', 'release-unconfirmed', 'hold-failed'].includes(o) || INTERRUPTED.has(o) || (resumeStopped && o === 'stopped');
     const inWait = ['ci-wait', 'draft-back'].includes(ciRun?.phase) && ciRun.pr && resumable(ciRun.outcome);
     s.sentBack = false;
-    if (comments && !inWait && !waiting) {
+    if (recheck && !inWait && !waiting) {
       const open = ciRun?.outcome === 'done' && ciRun.pr && !ciRun.phase ? prState(ciRun.pr) : null;
       s.sentBack = open === true;
       s.skip = open === null ? 'not delivered from this checkout in a pull request of its own' : open === 'unknown' ? `the state of ${ciRun.pr} could not be read` : open ? null : `${ciRun.pr} is not open`;
@@ -1100,19 +1100,6 @@ async function implementStoryInner(config, opts, holder) {
     return { ...finish(outcome, reason, extra), finalSha: headSha(worktree) };
   };
 
-  // Test gaps the pair verifiers handed off (the first pairs and every later-change pair): required cases for the test
-  // plan and test automation, handed over once each, before feature verification runs next.
-  let requiredFlushed = 0;
-  const flushRequiredCases = () => {
-    const fresh = ctx.requiredCases.slice(requiredFlushed);
-    if (!fresh.length) return;
-    requiredFlushed = ctx.requiredCases.length;
-    const file = path.join(worktree, setting(wt, 'stateDir'), 'implement', `${key}-pair-required.json`);
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    writeText(file, JSON.stringify(fresh));
-    const r = run(process.execPath, [FV_CLI, 'require', key, `--file=${file}`, '--no-start'], { cwd: worktree, env: { ...process.env, PIPELINE_ROOT: worktree } });
-    log(`${key}: ${fresh.length} test gap(s) from the pair verifiers handed to feature verification as required case(s)${r.status === 0 ? '' : ` (fv require exited ${r.status})`}`);
-  };
   const runRecord = readJson(path.join(runsDir(config), `${key}.json`), {}) ?? {};
   const resumedReturn = opts.resume && runRecord.phase === 'pr-check-return' && Array.isArray(runRecord.prCheckReturns) ? runRecord.prCheckReturns.at(-1) ?? null : null;
   // The implementer's change that no verifier pair has judged yet: the commit it starts from and what it is for (a key of
@@ -1144,7 +1131,6 @@ async function implementStoryInner(config, opts, holder) {
   if (!o.ok) return stop(o.outcome, o.reason, { findings: o.findings });
   // Self mode: the verifier already approved the orchestrator's own work, so the review comes next.
   let skipNextRun = o.mode === 'self';
-  flushRequiredCases();
   // route: pairHandoff (the notes are the findings pairHandoff sent to integration)
   // The verifiers judged the whole story (self), or its subtasks: an earlier run's other commits (a stop after the subtasks
   // merged) are judged with the integration.
@@ -1279,9 +1265,9 @@ async function implementStoryInner(config, opts, holder) {
           // Test seam: a worker that dies once the return's change is committed and before its verifiers sit.
           if (process.env.PIPELINE_TEST_DIE_AT === 'pr-check-return-committed' && kind === 'pr-check-return' && !opts.resume) process.exit(137);
           fixingPrCheck = false;
-          const v = await verifyLaterChange(ctx, { base: since, label: `${kind}${kind === 'pr-check-return' ? `-${prCheckReturns.length}` : ''}-${metrics.implementerRuns}`, why: LATER_CHANGES[kind] });
+          // The change is named by the commit it starts from: a resumed run finds what its verifiers said so far.
+          const v = await verifyLaterChange(ctx, { base: since, label: `${kind}${kind === 'pr-check-return' ? `-${prCheckReturns.length}` : ''}-${(from ?? since).slice(0, 7)}`, why: LATER_CHANGES[kind] });
           if (!v.ok) return stop(v.outcome, v.reason, { findings: v.findings });
-          flushRequiredCases();
         }
         setUnverified(null);
         // CI's lint (`factory lint --base`) on the lines this story changed, implementation and tests (dogfood C4: CI
@@ -1895,6 +1881,7 @@ export function deliveryIo(wt) {
         // the body stays as it was; the PR is fine
       }
     },
+    correctTickets: (keys) => correctTicketNotes(wt, keys),
     hold: (pr, { mode = po().afterOpen, why, at } = {}) => holdPr(host(), pr, { mode, label: po().wipLabel, why, at }),
     confirmHold: (pr, { mode = po().afterOpen, label = po().wipLabel } = {}) => confirmPrState(host(), pr, { mode, label, held: true }),
     release: (pr, { mode, label }) => releasePr(host(), pr, { mode, label }),
@@ -2009,8 +1996,12 @@ export async function afterOpen(config, wt, o) {
   // build starts no loop, and none while a person has something to decide. `noCommentRound`: why they get none.
   let noCommentRound = null;
   for (;;) {
-    const fixComments = !deliveryDecision(ci) && commentsToFix(ci).length > 0 && !load()?.comments && !noCommentRound && budget.left() > 0;
-    if (ci.state === 'success' && holds.some((h) => !h.to) && !fixComments) {
+    const roundOnGreen = !deliveryDecision(ci) && !noCommentRound && budget.left() > 0;
+    // A person sent the delivered PR back: one whole check, and the comments are part of it.
+    const recheck = roundOnGreen && Boolean(load()?.recheck?.asked);
+    const fixComments = roundOnGreen && commentsToFix(ci).length > 0 && !load()?.comments;
+    const onGreen = recheck || fixComments;
+    if (ci.state === 'success' && holds.some((h) => !h.to) && !onGreen) {
       // A fixing round (or a person's push) gave the PR a head that was not rated: its rating, or the explicit "needs a
       // person" result, is published and shown on the host while it is still held; a failure keeps it held and stops.
       const current = isBug ? (io.prDiffKey ? io.prDiffKey(prUrl) : localDiffKey(worktree, base)) : null;
@@ -2023,13 +2014,13 @@ export async function afterOpen(config, wt, o) {
       saveWait();
       break;
     }
-    if (!(fixComments || ['failure', 'flaky'].includes(ci.state)) || budget.left() < 1) break;
+    if (!(onGreen || ['failure', 'flaky'].includes(ci.state)) || budget.left() < 1) break;
     cycles += 1;
     // Agents work on an open PR only while it is confirmed on hold: a recorded hold is confirmed on the host again first
     // (a person may have released it while the run was stopped); one that is not is closed and the PR held again.
     if (held() && !confirmedNow(holds.at(-1))) Object.assign(holds.at(-1), { to: nowIso(), unconfirmed: true });
     if (!held()) {
-      const why = fixComments ? 'a bot\'s comments on it are open' : `the PR's CI is not green: ${ciLine(ci)}`;
+      const why = recheck ? 'a new check of it was asked for' : fixComments ? 'a bot\'s comments on it are open' : `the PR's CI is not green: ${ciLine(ci)}`;
       let h;
       try {
         h = io.hold(prUrl, { mode: po.afterOpen, why });
@@ -2038,7 +2029,7 @@ export async function afterOpen(config, wt, o) {
       }
       const confirmed = Boolean(h && h.ok !== false);
       holds.push({ ...(h && typeof h === 'object' ? h : { mode: po.afterOpen, label: po.wipLabel, from: nowIso(), why }), ok: confirmed, cycle: cycles });
-      if (!confirmed && fixComments) {
+      if (!confirmed && onGreen) {
         noCommentRound = 'the pull request could not be put on hold for a fixing round';
         log(`${label}: ${prUrl}: ${noCommentRound}`);
         continue;
@@ -2052,7 +2043,7 @@ export async function afterOpen(config, wt, o) {
       }
     } else holds.at(-1).cycle = cycles;
     saveWait({ phase: 'draft-back' });
-    log(`${label}: ${prUrl} is on hold (${holds.at(-1).mode}); one ${fixComments ? 'fixing round for the bots\' comments' : 'CI fixing round'} on the branch`);
+    log(`${label}: ${prUrl} is on hold (${holds.at(-1).mode}); one ${recheck ? 'new PR check' : fixComments ? 'fixing round for the bots\' comments' : 'CI fixing round'} on the branch`);
     const before = headSha(worktree);
     let start = before;
     // The round is one of the ticket's from the moment it starts, whatever the gate then reports (a stop mid-round counts).
@@ -2061,24 +2052,26 @@ export async function afterOpen(config, wt, o) {
       ...common,
       fixRounds: 1,
       fixComments,
+      recheck,
       // What a resume goes by if the run dies in the round or in the wait after it: `deliveredHead` tells the run's own
       // commits from a person's push.
-      beforeFix: ({ comments }) => {
+      beforeFix: ({ comments, whole }) => {
         start = headSha(worktree);
-        save({ deliveredHead: start, ...(comments.length ? { comments: startedRound(comments) } : {}) });
+        save({ deliveredHead: start, ...(comments.length ? { comments: startedRound(comments) } : {}), ...(whole ? { recheck: died } : {}) });
       },
-      afterFix: (fixRun, { comments }) => {
+      afterFix: (fixRun, { comments, whole }) => {
         const head = headSha(worktree);
         const remote = remoteHead(worktree, branch);
         const pushed = head !== start && (fixRun.pushed || remote === head);
-        if (comments.length) {
-          const changed = (file) => git(worktree, ['diff', '--quiet', start, head, '--', file]).status === 1;
-          save({ comments: commentRound(comments, fixRun, { pushed, changed }) });
-          // A remote that does not answer may have the fix.
-          if (remote && !pushed) removeUnpushed(worktree, branch, start);
-        }
+        // On a PR that was green, only what the check accepted stays.
+        const acceptedOnly = whole || comments.length > 0;
+        const changed = (file) => git(worktree, ['diff', '--quiet', start, head, '--', file]).status === 1;
+        if (comments.length) save({ comments: commentRound(comments, fixRun, { pushed, changed }) });
+        if (whole) save({ recheck: recheckRound(fixRun, { pushed }) });
+        // A remote that does not answer may have the fix.
+        if (acceptedOnly && remote && !pushed) removeUnpushed(worktree, branch, start);
         // A CI fix the check did not accept is left to look like a person's push, so a resume runs the stages on it.
-        if (pushed && (comments.length || ['PASS', 'ACCEPTED'].includes(fixRun.verdict))) save({ deliveredHead: head });
+        if (pushed && (acceptedOnly || ['PASS', 'ACCEPTED'].includes(fixRun.verdict))) save({ deliveredHead: head });
       },
     });
     if (headSha(worktree) !== before) recordHeadActivity(wt, prUrl, headSha(worktree), 'synchronize');
@@ -2096,6 +2089,8 @@ export async function afterOpen(config, wt, o) {
   // Read on green only, for a round. One that ended red has its comments to list all the same.
   const read = round && !ci.comments && !ci.commentsUnread ? withComments(ci, common.commentsOf, common) : ci;
   if (read.comments || read.commentsUnread) settleComments(wt, { io, prUrl, keys: auditKeys, ci: read, round, noRound: noCommentRound ?? (ciDelivery ? 'the pull request waits for a person first' : 'no fixing round was left (implement.ci.maxFixRounds)'), accepted: !ciDelivery });
+  const { recheck } = load() ?? {};
+  if (recheck) settleRecheck(wt, { io, prUrl, keys: auditKeys, left: recheck.asked ? { left: `it did not run: ${noCommentRound ?? (ciDelivery ? 'the pull request waits for a person first' : 'no round was left (implement.ci.maxFixRounds)')}` } : recheck });
   // The property the owner asked for, checked from the records: no agent run of these tickets started after the PR was
   // ready, unless the PR was on hold at that moment.
   const audit = readyAudit({ keys: auditKeys, readyAt, holds }, io.usage());
@@ -2112,6 +2107,17 @@ export async function afterOpen(config, wt, o) {
   const out = { ...result, finalSha: headSha(worktree), pr: prUrl, ci: ci.state, phase: nextPhase, readyAt, holds, readyAudit: { ok: audit.ok, after: audit.after.length }, ...(releaseFailed ? { releaseConfirmed: false } : {}) };
   if (delivery) return { ...out, outcome: delivery.outcome, reason: delivery.reason, findings: delivery.findings, delivery };
   return out;
+}
+
+// Says on the PR why a new check of it changed nothing, or takes an earlier check's line away. The rulings of one that was
+// not accepted on the checks by hand reach the PR and the tickets here, now that its own work is off the branch.
+function settleRecheck(wt, { io, prUrl, keys, left }) {
+  if (left.left) io.correctTickets(keys);
+  log(`${prUrl}: the new check ${left.left ? `left the pull request as it was: ${left.left}` : 'was accepted'}`);
+  const body = io.prBody(prUrl);
+  const others = body == null ? null : withoutRecheckLine(body);
+  if (body == null || (!left.left && others === body)) return;
+  io.updateBody(prUrl, refreshLeftToPeople(wt, others, keys, recheckLeft(left)));
 }
 
 // Answers the named bots' comments whose code changed, and brings the PR's list of the ones left to a person up to date.

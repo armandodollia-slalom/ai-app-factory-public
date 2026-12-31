@@ -1,6 +1,6 @@
 ---
 name: council
-description: "Review a change as a council of independent verifiers from several models and CLIs, not one. USE FOR: \"council\", \"review this as a council\", \"get other models' opinions on this branch\", and every verification stage of the AI pipeline. Members come from the model pool (`models.pool` in `.factory/config.json`: CLI, model, effort), how many sit from `council.members` or the stage's `<stage>.councilMembers`, one entry per model family first; each stage's pass score and round limit from its own section (`<stage>.councilPassScore`, `<stage>.maxCouncilRounds`)."
+description: "Review a change as a council of independent verifiers from several models and CLIs, not one. USE FOR: \"council\", \"review this as a council\", \"get other models' opinions on this branch\", and every verification stage of the AI pipeline. Members come from the model pool (`models.pool` in `.factory/config.json`: CLI, model, effort), how many sit from `council.members` or the stage's `<stage>.councilMembers`, one entry per model family first; each stage's pass score and safety cap from its own section (`<stage>.councilPassScore`, `<stage>.maxCouncilRounds`)."
 ---
 
 # Council
@@ -141,8 +141,14 @@ score it low and name what stops you in a blocking finding.
 - The council passes when every blocking member scores the stage's pass
   score (`<stage>.councilPassScore`; one decimal place allowed) or more and no
   blocking finding stands.
-- At most the stage's round limit (`<stage>.maxCouncilRounds`). If the council has not passed by then, stop and
-  escalate to a person with the open findings. Do not keep going.
+- Go on while the fixes get somewhere: the last round's problems are gone, whatever the scores say. When a
+  problem comes back, or a fix changes nothing, allow one fresh attempt with another approach. The second time, stop
+  and escalate to a person with the open findings and one line per round. `<stage>.maxCouncilRounds` is only the
+  safety cap. In the pipeline the harness's progress gate decides this.
+- From round 2 a member's task lists the problems it raised. Say for each one whether it is gone or still open, from
+  the code as it is now. A reworded problem is the old one: keep its id.
+- A problem your task lists as already ruled on was put off by a worth-it checkpoint. Do not raise it again, and do
+  not lower your score for it, unless you have evidence that the ruling did not.
 - From round 2 a member's task lists the implementer's disputes: findings it
   did not act on because it calls them a nit or out of scope. Rule on each:
   `accepted` (drop it) or `reasserted` with new evidence. A finding

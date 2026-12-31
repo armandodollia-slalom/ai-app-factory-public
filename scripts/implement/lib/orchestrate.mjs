@@ -13,7 +13,10 @@ import { repoEnv } from '../../pipeline/lib/isolation.mjs';
 import { readDecisions } from '../../pipeline/lib/human-decisions.mjs';
 import { RUN_CONDITIONS_FILE, metricsFile } from '../../pipeline/lib/state.mjs';
 import { appendJsonl, extractResult, log as defaultLog, nowIso, readJson, runAsync, tail, writeJson } from '../../pipeline/lib/util.mjs';
-import { changedSince, councilReadOnly, contestedText, councilActionsText, councilFor, councilMemory, fixDeclarationText, fixesFile, memoryFile, nameFindings, memberRunEnv, councilRounds, disputesFor, guardProtectedTests, lateBox, protectedTestFinding, memberScore, memberTask, mergeCouncil, planCases, recordCouncilRound, rewriteText, runCouncil, testProtection, adjudicate } from '../../pipeline/lib/council.mjs';
+import { addRequired } from '../../feature-verification/lib/required.mjs';
+import { changedSince, treeSnapshot, withSettled, councilReadOnly, contestedText, councilActionsText, councilFor, councilMemory, fixDeclarationText, fixesFile, memoryFile, nameFindings, memberRunEnv, councilRounds, disputesFor, guardProtectedTests, lateBox, protectedTestFinding, memberScore, memberTask, mergeCouncil, planCases, recordCouncilRound, rewriteText, runCouncil, testProtection, adjudicate } from '../../pipeline/lib/council.mjs';
+import { openGate } from '../../pipeline/lib/progress-gate.mjs';
+import { runCheckpoint } from '../../pipeline/lib/checkpoint.mjs';
 import { ownerQuestionsText, runIntercomDiscussion } from '../../pipeline/lib/intercom.mjs';
 import { logDecision } from '../../pipeline/lib/decisions.mjs';
 import { runTags } from '../../pipeline/lib/run-tags.mjs';
@@ -85,8 +88,6 @@ export function createContext({ config, key, storyFile, branch, worktree, base, 
     sittings: new Set(),
     subtasks: new Map(), // id -> { status, branch, worktree, rounds }
     integrationNotes: [],
-    // Test gaps pair verifiers raised: required cases for feature verification (implement.mjs records them).
-    requiredCases: [],
     metrics: { agentRuns: 0, byRole: {}, pairRounds: 0, takeovers: 0, escalations: 0, limitHit: null, lspCalls: 0, signatureChangesWithoutReferences: false, leaseWaitSec: 0, usage: null, followUps: [], analysisBounces: 0, analysisFixed: 0 },
   };
   ctx.deps = {
@@ -342,12 +343,12 @@ async function agentFor(ctx, rec, slot, opts) {
 export const pairStage = (st) => (st.verify === 'ui' ? 'pairUiVerify' : 'pairVerify');
 export const pairRounds = (ctx, st) => councilRounds(ctx.config, pairStage(st));
 
-async function verifyCode(ctx, st, { worktree, base, round, checks, diagText, rec, pending }) {
-  const diff = diffSince(worktree, base);
+async function verifyCode(ctx, st, { worktree, base, round, checks, diagText, rec, pending, gate }) {
+  const diff = diffSince(worktree, base, { records: ctx.config.metricsDir });
   // The seats kept for the ticket (seatPairCouncil), not a fresh harness seating.
   const council = councilFor(ctx.config, 'pairVerify', { subject: ctx.key });
   const taskFor = (m) => codeVerifierTask({ key: ctx.key, st, round, maxRounds: council.maxCouncilRounds, diff, checks: checks.output, diagnostics: diagText, disputes: disputesFor(m, pending?.open ?? [], (open) => formatDisputes(open, pending?.overruled ?? [])) || formatDisputes([], pending?.overruled ?? []) || null, decisions: ctx.decisions, signatures: signatureChanges(diff) });
-  const v = await councilVerify(ctx, st, council, { worktree, base, round, rec, taskFor, role: 'verifier', name: 'pair-verifier', mode: 'read', timeoutSec: ctx.s.timeoutsSec.pairVerifier });
+  const v = await councilVerify(ctx, st, council, { gate, worktree, base, round, rec, taskFor, role: 'verifier', name: 'pair-verifier', mode: 'read', timeoutSec: ctx.s.timeoutsSec.pairVerifier });
   discardChanges(worktree, { keep: [ctx.config.metricsDir] });
   return v;
 }
@@ -384,7 +385,7 @@ async function releaseUi(ctx, rec, worktree) {
   await ctx.deps.stack.release(lease.slot);
 }
 
-async function verifyUi(ctx, st, { worktree, base, round, checks, diagText, rec, pending }) {
+async function verifyUi(ctx, st, { worktree, base, round, checks, diagText, rec, pending, gate }) {
   const shots = path.join(ctx.worktree, ctx.s.ui.screenshotsDir, ctx.key, st.id, `round-${round}`);
   fs.mkdirSync(shots, { recursive: true });
   const ui = await leaseUi(ctx, st, rec);
@@ -425,9 +426,9 @@ async function verifyUi(ctx, st, { worktree, base, round, checks, diagText, rec,
     const shotsOf = (m) => (m.sole ? shots : path.join(shots, m.name));
     const taskFor = (m) => {
       fs.mkdirSync(shotsOf(m), { recursive: true });
-      return uiVerifierTask({ key: ctx.key, st, round, maxRounds: council.maxCouncilRounds, diff: diffSince(worktree, base), checks: checks.output, diagnostics: diagText, webappUrl: lease.webappUrl, screenshotsDir: shotsOf(m), worktree, slot: lease.slot, mockups: mockupText(ctx), renders, implementerScreens: rec.mockupScreens ?? null, disputes: disputesFor(m, pending?.open ?? [], (open) => formatDisputes(open, pending?.overruled ?? [])) || formatDisputes([], pending?.overruled ?? []) || null, decisions: ctx.decisions, browser: m.cli !== 'codex' });
+      return uiVerifierTask({ key: ctx.key, st, round, maxRounds: council.maxCouncilRounds, diff: diffSince(worktree, base, { records: ctx.config.metricsDir }), checks: checks.output, diagnostics: diagText, webappUrl: lease.webappUrl, screenshotsDir: shotsOf(m), worktree, slot: lease.slot, mockups: mockupText(ctx), renders, implementerScreens: rec.mockupScreens ?? null, disputes: disputesFor(m, pending?.open ?? [], (open) => formatDisputes(open, pending?.overruled ?? [])) || formatDisputes([], pending?.overruled ?? []) || null, decisions: ctx.decisions, browser: m.cli !== 'codex' });
     };
-    const v = await councilVerify(ctx, st, council, { worktree, base, round, rec, taskFor, role: 'uiVerifier', name: 'pair-ui-verifier', mode: 'verify', ui: true, timeoutSec: ctx.s.timeoutsSec.pairUiVerifier, env: { TESTSTACK_SLOT: String(lease.slot), ...(lease.baseUrl ? { TESTSTACK_URL: lease.baseUrl } : {}) } });
+    const v = await councilVerify(ctx, st, council, { gate, worktree, base, round, rec, taskFor, role: 'uiVerifier', name: 'pair-ui-verifier', mode: 'verify', ui: true, timeoutSec: ctx.s.timeoutsSec.pairUiVerifier, env: { TESTSTACK_SLOT: String(lease.slot), ...(lease.baseUrl ? { TESTSTACK_URL: lease.baseUrl } : {}) } });
     const removed = discardChanges(worktree, { keep: [ctx.config.metricsDir] });
     if (removed.length) ctx.log(`discarded ${removed.length} file(s) the UI council left in ${path.basename(worktree)}`);
     const files = (dir) => (fs.existsSync(dir) ? fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() && e.name !== 'mockup' ? files(path.join(dir, e.name)) : e.isFile() ? [path.join(dir, e.name)] : [])) : []);
@@ -458,20 +459,28 @@ function seatPairCouncil(ctx, stage) {
   return ctx.selections[stage];
 }
 
+// A pair council member's answer in the council's terms, or null when it breaks the pair verifier's contract.
+export function parsePairAnswer(output, { ui = false } = {}) {
+  const v = parseVerdict(output, { ui });
+  if (!v) return null;
+  const raw = extractResult(output) ?? {};
+  return { score: memberScore(raw), verdict: v.verdict, summary: v.summary, findings: v.findings, disputes: v.disputes, earlierStatus: raw.earlierStatus, followUps: raw.followUps };
+}
+
 // One council round of a pair: the members run in parallel (each an agent run under the story's budget and the agent
 // semaphore), the harness merges them (council.mjs) and the result is a verdict in parseVerdict's shape, or null when
 // no verdict came (the round is spent, as when a single verifier gives none). An unavailable member under
 // council.onUnavailable "fail" stops the story like a provider outage.
-async function councilVerify(ctx, st, council, { worktree, base = null, round, rec, taskFor, role, name, mode, ui = false, timeoutSec, env = {} }) {
+async function councilVerify(ctx, st, council, { gate, worktree, base = null, round, rec, taskFor, role, name, mode, ui = false, timeoutSec, env = {} }) {
   rec.late ??= lateBox();
-  const memory = councilMemory({ file: memoryFile(ctx.config.root, ctx.config.stateDir, { stage: pairStage(st), story: ctx.key, step: st.id }), cwd: worktree, round, fixes: fixesFile(worktree, ctx.config.stateDir, { stage: pairStage(st), story: ctx.key, step: st.id }) });
+  const memory = councilMemory({ settled: gate.settles, file: memoryFile(ctx.config.root, ctx.config.stateDir, { stage: pairStage(st), story: ctx.key, step: st.id }), cwd: worktree, round, fixes: fixesFile(worktree, ctx.config.stateDir, { stage: pairStage(st), story: ctx.key, step: st.id }) });
   // A UI member's screenshots and traces are its own output, not a change to the checkout.
   const readOnly = councilReadOnly(ctx.config, worktree, ui ? uiArtifactDirs(ctx.config) : []);
   const out = await runCouncil({
     council,
     round,
     retries: ctx.config.agent.resultParseRetries,
-    taskFor: (m) => memberTask(taskFor(m), { council, member: m, round, earlier: memory.text }),
+    taskFor: (m) => memberTask(taskFor(m), { council, member: m, round, earlier: memory.text, asked: gate.askText(m) }),
     run: (m, task) => {
       const abort = new AbortController();
       // A council of one is the pair's own verifier, on the entry the orchestrator picked for the seat (else its agent's
@@ -479,12 +488,7 @@ async function councilVerify(ctx, st, council, { worktree, base = null, round, r
       const own = m.sole ? { member: null, ...(m.entry ? { entry: m.entry } : {}) } : { member: m };
       return agentFor(ctx, rec, 'verifier', { role, name, mode, ...own, signal: abort.signal, cwd: worktree, timeoutSec: m.timeoutSec ?? timeoutSec, task, env: { ...env, ...(m.sole ? {} : memberRunEnv(m)) }, ...(m.sole ? { seat: { name: m.name, lens: m.lens } } : {}) });
     },
-    parse: (output) => {
-      const v = parseVerdict(output, { ui });
-      if (!v) return null;
-      const raw = extractResult(output) ?? {};
-      return { score: memberScore(raw), verdict: v.verdict, summary: v.summary, findings: v.findings, disputes: v.disputes, followUps: raw.followUps };
-    },
+    parse: (output) => parsePairAnswer(output, { ui }),
     onLate: rec.late.push,
     // Every member is checked for an unchanged tree, the UI pair's too (council C10, Opus 2: its Codex member runs with
     // workspace-write and network to drive the browser, and nothing checked the tree). A UI member may write only into the
@@ -511,12 +515,13 @@ async function councilVerify(ctx, st, council, { worktree, base = null, round, r
     ruler: (task) => agentFor(ctx, rec, 'orchestrator', { role: 'orchestrator', name: 'implementer', mode: 'read', cwd: worktree, timeoutSec: 300, step: `${st.id}:intercom-ruling`, task }),
     log: ctx.log,
   });
-  const mergeOpts = { protect: (f) => testProtection(f, { keys, cases }), feedback: rec.late.take(), violation: out.violation, changed: changedSince(worktree, base, git), earlier: memory, root: worktree, ...(intercom ? { intercom } : {}) };
+  const mergeOpts = { protect: (f) => testProtection(f, { keys, cases }), feedback: rec.late.take(), violation: out.violation, changed: changedSince(worktree, base, git), earlier: memory, root: worktree, lastOpen: gate.open, settled: gate.settles, ...(intercom ? { intercom } : {}) };
+  let answers = null;
   const merged = await adjudicate({
     config: ctx.config,
     council,
     merged: mergeCouncil(council, out.results, mergeOpts),
-    remerge: (adjudications) => mergeCouncil(council, out.results, { ...mergeOpts, adjudications }),
+    remerge: (adjudications) => mergeCouncil(council, out.results, { ...mergeOpts, adjudications: (answers = adjudications) }),
     // Read-only, whatever the stage's own mode (a UI member drives a browser; adjudication only reads).
     run: (m, task) => agentFor(ctx, rec, 'verifier', { role, name: ui ? 'pair-verifier' : name, mode: 'read', member: m, cwd: worktree, timeoutSec: m.timeoutSec ?? timeoutSec, task, step: `${st.id}:adjudication`, env: { ...env, ...memberRunEnv(m) } }),
     stage: pairStage(st),
@@ -532,6 +537,7 @@ async function councilVerify(ctx, st, council, { worktree, base = null, round, r
   if (!merged.error) memory.remember(nameFindings(merged.findings, `${st.id}-r${round}`));
   recordCouncilRound(ctx.config, { stage: pairStage(st), story: ctx.key, step: st.id, round, council, merged });
   rec.council = merged;
+  rec.passesWithout = (findings) => mergeCouncil(council, out.results, { ...mergeOpts, adjudications: answers, settled: withSettled(findings, mergeOpts.settled) });
   if (merged.error) {
     ctx.log(`${st.id} round ${round}: ${merged.error}`);
     if (!out.violation && merged.unavailable.length && council.onUnavailable === 'fail') throw limit(ctx, 'agent-unavailable', merged.error);
@@ -572,10 +578,17 @@ export async function runPair(ctx, st, opts) {
 // The factory's own records (the metrics) on a branch are no change of the subtask: a pair approved a story on them alone.
 const isRecord = (config, file) => file.startsWith(`${config.metricsDir}/`);
 
-async function pairLoop(ctx, st, { worktree, branch, base, rec, others = [], implementer = 'pair-implementer', role = 'pairImplementer', startAtVerify = false }) {
+// The progress gate of a subtask's pair (progress-gate.mjs), whose records a resumed run goes on from.
+const pairGate = (ctx, st, { worktree, ...mode }) => openGate(ctx.config, { stage: pairStage(st), story: ctx.key, step: st.id, cwd: worktree, cap: pairRounds(ctx, st), ...mode, log: ctx.log });
+
+// `restart`: a delegated subtask's pair, whose worktree is new, begins at round 1. `escalates`: its fresh attempt is the
+// orchestrator's (runSubtask), so the first stall ends the pair.
+async function pairLoop(ctx, st, { worktree, branch, base, rec, others = [], implementer = 'pair-implementer', role = 'pairImplementer', startAtVerify = false, restart = false, escalates = false }) {
   const max = pairRounds(ctx, st);
-  const all = [];
-  let findings = [];
+  const gate = pairGate(ctx, st, { worktree, restart, escalates });
+  const first = gate.nextRound();
+  // What an earlier run left open, for the implementer and for the report of a pair that ends.
+  const all = gate.open.map((f) => ({ ...f, subtask: st.id, round: first - 1 }));
   let screenshots = [];
   let mockupRenders = [];
   let diagText = null;
@@ -583,7 +596,11 @@ async function pairLoop(ctx, st, { worktree, branch, base, rec, others = [], imp
   const disputeState = new Map();
   let pending = { open: [], overruled: [] };
   let roundFollowUps = [];
-  let skipImplementer = startAtVerify;
+  // What the implementer says of its last round.
+  let itsReason = null;
+  // Code the council already judged goes to the implementer first, and only the council answers for a round without a
+  // verdict.
+  let skipImplementer = gate.sitsAgain || (startAtVerify && !(gate.open.length && gate.unchanged()));
   const progress = (round, status) => {
     ctx.subtasks.set(st.id, { ...(ctx.subtasks.get(st.id) ?? {}), status, rounds: round, branch, worktree });
     ctx.progress();
@@ -593,15 +610,24 @@ async function pairLoop(ctx, st, { worktree, branch, base, rec, others = [], imp
   await seatPairCouncil(ctx, pairStage(st));
   const council = councilFor(ctx.config, pairStage(st), { subject: ctx.key });
   let protectedRound = [];
-  for (let round = 1; round <= max; round++) {
+  // Hands a round that did not pass to the gate; what a pair that ends returns, or null when it goes on.
+  const decide = (round, facts) => {
+    const { action, reason } = gate.after(facts);
+    ctx.log(`${st.id} round ${round}: ${reason}${action === 'fresh' ? '; a fresh attempt follows' : ''}`);
+    skipImplementer = gate.sitsAgain;
+    if (action !== 'stop' && !(action === 'fresh' && escalates)) return null;
+    progress(round, 'exhausted');
+    return { status: 'exhausted', reason, history: gate.history(), findings: all };
+  };
+  for (let round = first; ; round++) {
     ctx.metrics.pairRounds++;
     progress(round, 'implementing');
     if (!skipImplementer) {
       const before = headSha(worktree);
       const res = await agentFor(ctx, rec, 'implementer', {
         ...implementerRun(ctx, st, { worktree, implementer, role }),
-        // route: pairHandoff (findings = the last round's handoff.mine)
-        task: pairImplementerTask({ key: ctx.key, storyFile: path.join(worktree, path.relative(ctx.worktree, ctx.storyFile)), st, worktree, branch, base, round, maxRounds: max, findings, screenshots, diagnostics: diagText, self: Boolean(st.self), mockups: st.verify === 'ui' ? mockupText(ctx) : null, mockupRenders, decisions: ctx.decisions }) + (ctx.resume && st.self && round === 1 ? `\n\n${RESUME_NOTE}` : '') + (council ? `\n\n${councilActionsText()}` : '') + (council && findings?.length ? `\n\n${fixDeclarationText(fixesFile(worktree, ctx.config.stateDir, { stage: pairStage(st), story: ctx.key, step: st.id }), findings)}` : ''),
+        // route: pairHandoff (gate.open = the last rounds' handoff.mine)
+        task: pairImplementerTask({ key: ctx.key, storyFile: path.join(worktree, path.relative(ctx.worktree, ctx.storyFile)), st, worktree, branch, base, round, maxRounds: max, findings: gate.open, fresh: gate.freshText, screenshots, diagnostics: diagText, self: Boolean(st.self), mockups: st.verify === 'ui' ? mockupText(ctx) : null, mockupRenders, decisions: ctx.decisions }) + (ctx.resume && st.self && round === first ? `\n\n${RESUME_NOTE}` : '') + (council ? `\n\n${councilActionsText()}` : '') + (council && gate.open.length ? `\n\n${fixDeclarationText(fixesFile(worktree, ctx.config.stateDir, { stage: pairStage(st), story: ctx.key, step: st.id }), gate.open)}` : ''),
       });
       commitAll(worktree, `${ctx.key}: ${st.id} (round ${round})`);
       // With a council (which can ask for tests to be deleted), a protected test the round deleted is put back.
@@ -619,14 +645,16 @@ async function pairLoop(ctx, st, { worktree, branch, base, rec, others = [], imp
         }
       }
       const reported = extractResult(res.output);
+      itsReason = reported?.reason ?? null;
       if (Array.isArray(reported?.mockupScreens)) rec.mockupScreens = reported.mockupScreens.filter((x) => typeof x === 'string').slice(0, 20);
       // Nits and out-of-scope requests the implementer disputed go to the next verifier to rule on;
       // real problems outside the ticket are follow-ups for the story's run record.
-      const report = parseImplementerReport(reported, findings);
+      const given = gate.open;
+      const report = parseImplementerReport(reported, given);
       // Static analysis findings are facts a tool proves: they are not disputed to a model (analysis/report.mjs).
-      report.disputes = report.disputes.filter((d) => !isToolFinding(findings.find((f) => f.id === d.id) ?? { id: d.id }));
+      report.disputes = report.disputes.filter((d) => !isToolFinding(given.find((f) => f.id === d.id) ?? { id: d.id }));
       // With a council, each dispute goes to the members that raised the finding (council.mjs disputesFor).
-      for (const d of report.disputes) d.members = findings.find((f) => f.id === d.id)?.members;
+      for (const d of report.disputes) d.members = given.find((f) => f.id === d.id)?.members;
       pending = openDisputes(report.disputes, disputeState);
       roundFollowUps = report.followUps.map((u) => ({ ...u, subtask: st.id, round }));
       rec.followUps.push(...roundFollowUps);
@@ -641,7 +669,7 @@ async function pairLoop(ctx, st, { worktree, branch, base, rec, others = [], imp
     } else {
       commitAll(worktree, `${ctx.key}: ${st.id} (round ${round})`);
     }
-    skipImplementer = false;
+    const fixed = !skipImplementer;
     progress(round, 'verifying');
 
     let files = filesChanged(worktree, base);
@@ -650,16 +678,28 @@ async function pairLoop(ctx, st, { worktree, branch, base, rec, others = [], imp
     let verdict;
     let rulings = [];
     let continuedBy = null;
+    // The council's result of this round, when one sat, and the code it judged; `noChange`: nobody has anything new to
+    // judge. A run that starts again gets its council even so: a person may have decided since that the code stays.
+    let sat = null;
+    let judgedTree;
+    let noChange = null;
+    if (round > first && fixed && !protectedRound.length && !pending.open.length && gate.unchanged()) {
+      rec.rounds.push(roundRecord({ round, verdict: 'NO_CHANGE' }));
+      const ended = decide(round, { noChange: { reason: itsReason } });
+      if (ended) return ended;
+      continue;
+    }
     if (protectedRound.length) {
       verdict = { verdict: 'CHANGES_REQUESTED', findings: protectedRound.map(protectedTestFinding) };
       protectedRound = [];
     } else if (!files.some((f) => !isRecord(ctx.config, f))) {
-      verdict = { verdict: 'CHANGES_REQUESTED', findings: [{ severity: 'blocking', category: 'scope', file: null, issue: 'no changes were committed for this subtask', fix: 'implement the subtask and commit it' }] };
+      noChange = { reason: itsReason };
+      verdict = { verdict: 'CHANGES_REQUESTED', findings: [{ severity: 'blocking', harness: true, category: 'scope', file: null, issue: 'no changes were committed for this subtask', fix: 'implement the subtask and commit it' }] };
     } else if (outside.length) {
       for (const f of outside) rec.outOfOwns.add(f);
       verdict = {
         verdict: 'CHANGES_REQUESTED',
-        findings: outside.map((f) => ({ severity: 'blocking', category: 'scope', file: f, line: null, issue: `${f} is outside this subtask's owns (${st.owns.join(', ')})`, fix: 'restore it to its content on the story branch and commit; if the subtask really needs it, report blocked and name the file' })),
+        findings: outside.map((f) => ({ severity: 'blocking', harness: true, category: 'scope', file: f, line: null, issue: `${f} is outside this subtask's owns (${st.owns.join(', ')})`, fix: 'restore it to its content on the story branch and commit; if the subtask really needs it, report blocked and name the file' })),
       };
     } else {
       // The implementer changed signatures without running find-references on them (council C1: a feature recorded the
@@ -690,9 +730,12 @@ async function pairLoop(ctx, st, { worktree, branch, base, rec, others = [], imp
       const checks = await runChecks(ctx, worktree, files);
       if (analysis) checks.output = `${checks.output}\n\n${evidenceText(analysis)}`;
       if (!checks.ok) {
-        verdict = { verdict: 'CHANGES_REQUESTED', findings: [...diagnosticFindings(diag), ...blockingTool, { severity: 'blocking', category: 'build', file: null, issue: 'a harness check (the build, or the generated test stack drift check) or the existing unit tests failed', detail: checks.output }] };
+        verdict = { verdict: 'CHANGES_REQUESTED', findings: [...diagnosticFindings(diag), ...blockingTool, { severity: 'blocking', harness: true, category: 'build', file: null, issue: 'a harness check (the build, or the generated test stack drift check) or the existing unit tests failed', detail: checks.output }] };
       } else {
-        const raw = st.verify === 'ui' ? await verifyUi(ctx, st, { worktree, base, round, checks, diagText, rec, pending }) : await verifyCode(ctx, st, { worktree, base, round, checks, diagText, rec, pending });
+        rec.council = null;
+        const raw = await (st.verify === 'ui' ? verifyUi : verifyCode)(ctx, st, { worktree, base, round, checks, diagText, rec, pending, gate });
+        sat = rec.council?.error ? null : rec.council;
+        judgedTree = treeSnapshot(worktree);
         let v = raw;
         // Disputes are ruled on by a verifier. When the harness itself failed (the stack did not come up), no
         // verifier ran: its finding stands, and the open disputes wait for the next verifier.
@@ -705,7 +748,8 @@ async function pairLoop(ctx, st, { worktree, branch, base, rec, others = [], imp
         if (!v) {
           // No parsable verdict: the round is spent, and the next one verifies again without asking the implementer for changes.
           rec.rounds.push(roundRecord({ round, verdict: 'VERIFIER_ERROR', diagnostics: diag }));
-          skipImplementer = true;
+          const ended = decide(round, { council: sat });
+          if (ended) return ended;
           continue;
         }
         // Council members who contradict each other on the same subject two rounds running: no evidence settled it, so
@@ -749,10 +793,6 @@ async function pairLoop(ctx, st, { worktree, branch, base, rec, others = [], imp
     // Why the pair verifier (or the harness's own checks) approved or sent the subtask back, for the retro.
     logDecision(ctx.config, verdictDecisionLog({ key: ctx.key, decisionId: ctx.decisionId, st, round, verdict, verifier: rec.verifier, ui: st.verify === 'ui', disputes: rulings, followUps: roundFollowUps }));
     roundFollowUps = [];
-    if (verdict.verdict === 'APPROVED') {
-      progress(round, 'approved');
-      return { status: 'approved', findings: all };
-    }
     // Findings this pair cannot act on do not come back to it (pairHandoff): another subtask's files go to the
     // integration step, test gaps to feature verification as required cases. Nothing left: the round is approved.
     // Every pair kind routes, the self-mode and later-change pairs (bug fix, review fix, PR-check return, integration)
@@ -761,22 +801,59 @@ async function pairLoop(ctx, st, { worktree, branch, base, rec, others = [], imp
     const handoff = pairHandoff(blocking, { ownerOf: (file) => others.find((o) => matchesAny(file, o.owns ?? []))?.id ?? (matchesAny(file, st.owns ?? []) ? st.id : null), self: st.id });
     if (handoff.otherSide.length || handoff.tests.length) {
       for (const f of handoff.otherSide) ctx.integrationNotes.push(`The ${st.id} verifier raised a finding about ${f.file} (owned by ${f.owner}), which that pair could not change: ${f.issue}${f.fix ? ` Fix: ${f.fix}` : ''}`);
-      ctx.requiredCases.push(...handoff.tests.map((f) => ({ id: f.id ?? `${st.id}-r${round}`, source: `${st.id} verifier round ${round}`, title: String(f.issue ?? f.title ?? '').slice(0, 300), fix: f.fix ?? null })));
+      // Now, for a run that stops before feature verification.
+      const cases = handoff.tests.map((f) => ({ id: f.id ?? `${st.id}-r${round}`, source: `${st.id} verifier round ${round}`, title: String(f.issue ?? f.title ?? '').slice(0, 300), fix: f.fix ?? null }));
+      if (cases.length) addRequired(ctx.config, ctx.key, cases, { head: headSha(ctx.worktree) });
       rec.handedOff = [...(rec.handedOff ?? []), ...handoff.otherSide.map((f) => ({ id: f.id, round, to: 'integration', why: f.why })), ...handoff.tests.map((f) => ({ id: f.id, round, to: 'feature-verification', why: f.why }))];
-      if (!handoff.mine.length) {
-        ctx.log(`${st.id} round ${round}: every blocking finding is for another stage (${rec.handedOff.filter((h) => h.round === round).map((h) => `${h.id} to ${h.to}`).join(', ')}); the pair's part is approved`);
-        progress(round, 'approved');
-        return { status: 'approved', findings: all, handedOff: rec.handedOff };
-      }
     }
-    all.push(...handoff.mine.map((f) => ({ ...f, subtask: st.id, round })));
-    findings = handoff.mine;
+    let mine = handoff.mine.filter((f) => !f.unexplained);
+    const elsewhere = [...handoff.otherSide, ...handoff.tests];
+    let putOff = [];
+    if (sat && mine.some((f) => !f.harness) && gate.checkpointDue()) {
+      ({ fixNow: mine, putOff } = await pairCheckpoint(ctx, st, { gate, round, open: mine, base, worktree, rec, implementer, role }));
+      if (putOff.length) rec.rounds.at(-1).putOff = putOff.length;
+    }
+    // One way to pass: nothing is left to fix, and the council passes without what is settled. A member that gave no answer
+    // or no score, or a low one without a finding, still fails it: then only the council sits again.
+    let unexplained = handoff.mine.filter((f) => f.unexplained);
+    if (sat && !mine.length) {
+      const settled = [...verdict.findings.filter((f) => f.disputeAccepted), ...elsewhere, ...putOff];
+      const result = settled.length ? rec.passesWithout(settled) : sat;
+      if (result.pass) {
+        gate.passed(round, putOff.length ? 'checkpoint' : elsewhere.length ? 'handed-off' : 'council');
+        if (settled.length) ctx.log(`${st.id} round ${round}: approved without ${settled.map((f) => f.id).join(', ')} (settled, put off or for another stage)`);
+        progress(round, 'approved');
+        return { status: 'approved', findings: all, ...(rec.handedOff ? { handedOff: rec.handedOff } : {}) };
+      }
+      unexplained = result.findings.filter((f) => f.unexplained);
+      if (verdict.verdict === 'APPROVED') rec.rounds.at(-1).continuedBy = ['council-incomplete'];
+    }
+    all.push(...mine.map((f) => ({ ...f, subtask: st.id, round })));
     screenshots = verdict.screenshots ?? [];
     mockupRenders = verdict.mockupRenders ?? [];
+    const ended = decide(round, { council: sat, tree: judgedTree, open: [...mine, ...unexplained], elsewhere: [...elsewhere, ...putOff], rulings, noChange });
+    if (ended) return ended;
   }
-  progress(max, 'exhausted');
-  return { status: 'exhausted', findings: all };
 }
+
+// A worth-it checkpoint of the pair (checkpoint.mjs): the case is the pair's own implementer's, the ruling the judge's. Each
+// is one run of the story's budget.
+const pairCheckpoint = (ctx, st, { gate, round, open, base, worktree, rec, implementer, role }) => runCheckpoint(ctx.config, {
+  gate,
+  stage: pairStage(st),
+  story: ctx.key,
+  round,
+  open,
+  ticket: st.acceptance.map((a) => `- ${a}`).join('\n'),
+  diff: diffSince(worktree, base, { records: ctx.config.metricsDir }),
+  cwd: worktree,
+  log: ctx.log,
+  run: async (o) => {
+    const agent = o.role === 'case' ? { name: implementer, entry: implementerRun(ctx, st, { worktree, implementer, role }).entry } : { name: 'checkpoint-judge' };
+    const res = await agentFor(ctx, rec, 'checkpoint', { ...agent, role: 'verifier', mode: 'read', cwd: worktree, timeoutSec: ctx.s.timeoutsSec.pairVerifier, step: `${st.id}:checkpoint-${o.role}`, task: o.task });
+    return { output: res.output, entry: res.model };
+  },
+});
 
 // The pair slot's static analysis for this round (null when analysis is off or the slot has no tool). A fix bounce is
 // one more run of the round's implementer with exactly the tool's findings; it counts against the story's agent runs
@@ -869,8 +946,10 @@ export async function runSubtask(ctx, st, others) {
   await ctx.deps.memoryGate(`${ctx.key}--${st.id}`);
   const rec = newRec(st);
   let wt = await openWorktree(ctx, st);
-  let r = await runPair(ctx, st, { worktree: wt.path, branch: wt.branch, base: wt.base, rec, others });
-  if (r.status !== 'approved') {
+  // A run stopped after the orchestrator answered has used the escalation.
+  const { escalated } = pairGate(ctx, st, { worktree: wt.path });
+  let r = await runPair(ctx, st, { worktree: wt.path, branch: wt.branch, base: wt.base, rec, others, restart: true, escalates: !escalated });
+  if (r.status !== 'approved' && !escalated) {
     ctx.metrics.escalations++;
     const takeoverAllowed = ctx.metrics.takeovers < ctx.s.maxTakeovers;
     ctx.log(`subtask ${st.id} ${r.status}; escalating to the orchestrator`);
@@ -881,8 +960,9 @@ export async function runSubtask(ctx, st, others) {
       cwd: wt.path,
       timeoutSec: ctx.s.timeoutsSec.orchestrator,
       // route: pairHandoff (r.findings are the rounds' handoff.mine)
-      task: escalationTask({ key: ctx.key, storyFile: path.join(wt.path, path.relative(ctx.worktree, ctx.storyFile)), st, worktree: wt.path, branch: wt.branch, outcome: r.status, findings: r.findings, takeoverAllowed, otherOwns: others.flatMap((o) => o.owns) }),
+      task: escalationTask({ key: ctx.key, storyFile: path.join(wt.path, path.relative(ctx.worktree, ctx.storyFile)), st, worktree: wt.path, branch: wt.branch, outcome: r.status, reason: r.history ?? r.reason, findings: r.findings, takeoverAllowed, otherOwns: others.flatMap((o) => o.owns) }),
     });
+    pairGate(ctx, st, { worktree: wt.path }).escalate(r.reason);
     const d = extractResult(res.output) ?? {};
     const priorFindings = r.findings;
     logDecision(ctx.config, {
@@ -910,12 +990,12 @@ export async function runSubtask(ctx, st, others) {
       await dropWorktree(ctx, wt);
       st = next;
       wt = await openWorktree(ctx, st);
-      r = await runPair(ctx, st, { worktree: wt.path, branch: wt.branch, base: wt.base, rec, others });
+      r = await runPair(ctx, st, { worktree: wt.path, branch: wt.branch, base: wt.base, rec, others, restart: true });
     } else if (next && d.action === 'takeover' && takeoverAllowed) {
       rec.escalation = 'takeover';
       ctx.metrics.takeovers++;
       st = next;
-      r = await runPair(ctx, st, { worktree: wt.path, branch: wt.branch, base: wt.base, rec, others, implementer: IMPLEMENTER, role: 'orchestrator', startAtVerify: true });
+      r = await runPair(ctx, st, { worktree: wt.path, branch: wt.branch, base: wt.base, rec, others, implementer: IMPLEMENTER, role: 'orchestrator', startAtVerify: true, restart: true });
     } else if (r.status !== 'failed') {
       r = { status: 'failed', reason: d.action === 'takeover' ? 'the orchestrator asked for a second takeover (maxTakeovers)' : d.reason ?? 'the orchestrator gave the subtask up', findings: priorFindings };
     }
@@ -1025,7 +1105,7 @@ export async function runSelf(ctx, plan) {
     const r = await runPair(ctx, st, { worktree: ctx.worktree, branch: ctx.branch, base, rec, implementer: IMPLEMENTER, role: 'orchestrator' });
     Object.assign(rec, { approved: r.status === 'approved', actual: numstat(ctx.worktree, base) });
     if (r.status === 'approved') return { ok: true, mode: 'self', plan };
-    return failure(r.status === 'blocked' ? 'blocked' : 'pair-exhausted', r.status === 'blocked' ? r.reason : `the story was not approved by its verifier after ${pairRounds(ctx, st)} rounds (self mode)${noVerdictNote(rec)}`, r.findings);
+    return failure(r.status === 'blocked' ? 'blocked' : 'pair-exhausted', r.status === 'blocked' ? r.reason : `the story was not approved by its verifier (self mode)${noVerdictNote(rec)}:\n${r.history}`, r.findings);
   } finally {
     rec.actual ??= numstat(ctx.worktree, base);
     writeSubtaskRun(ctx, rec);
@@ -1054,7 +1134,7 @@ export async function verifyLaterChange(ctx, { base, label, why }) {
     const r = await runPair(ctx, st, { worktree: ctx.worktree, branch: ctx.branch, base, rec, implementer: IMPLEMENTER, role: 'orchestrator', startAtVerify: true });
     Object.assign(rec, { approved: r.status === 'approved', actual: numstat(ctx.worktree, base) });
     if (r.status === 'approved') return { ok: true };
-    return failure(r.status === 'blocked' ? 'blocked' : 'pair-exhausted', r.status === 'blocked' ? r.reason : `the change (${label}) was not approved by its verifier after ${pairRounds(ctx, st)} rounds${noVerdictNote(rec)}`, r.findings);
+    return failure(r.status === 'blocked' ? 'blocked' : 'pair-exhausted', r.status === 'blocked' ? r.reason : `the change (${label}) was not approved by its verifier${noVerdictNote(rec)}:\n${r.history}`, r.findings);
   } catch (error) {
     // As in orchestrate: a spent budget ends the story at its limit, for a person; thrown on, it read as a crash to retry.
     if (error instanceof LimitError) return failure(error.outcome, error.message);
@@ -1122,7 +1202,7 @@ async function runDelegated(ctx, plan) {
     if (r.status !== 'approved') {
       state.set(st.id, 'failed');
       ctx.subtasks.set(st.id, { ...(ctx.subtasks.get(st.id) ?? {}), status: 'failed' });
-      fail(failure('pair-exhausted', `subtask ${st.id} was not approved${r.reason ? `: ${r.reason}` : ` after ${pairRounds(ctx, st)} rounds and an escalation`}`, r.findings));
+      fail(failure('pair-exhausted', `subtask ${st.id} was not approved: ${r.history ?? r.reason}`, r.findings));
       continue;
     }
     state.set(st.id, 'approved');

@@ -1211,14 +1211,17 @@ test('a foundation whose first run stopped is judged from where it started: what
     };
     const f = fakeDeps(note, { ...fakeWorker(), runAgent: agent });
     const r = await epicRun(env, f);
-    return { r, judged, state: loadEpicRun(env.config, 'epic-shop').foundation };
+    return { r, judged, state: loadEpicRun(env.config, 'epic-shop').foundation, prs: f.prs };
   };
   const first = await run((o) => write(o.cwd, 'src/Shared/Money.cs', '// money\n'), { score: 3, verdict: 'CHANGES_REQUESTED', summary: 'no', findings: [{ severity: 'blocking', resolves: 'code', category: 'correctness', file: 'src/Shared/Money.cs', line: 1, issue: 'no currency', fix: 'add it' }] });
   assert.equal(first.state.status, 'failed', JSON.stringify(first.r));
-  const second = await run(() => {}, { score: 10, verdict: 'APPROVED', summary: 'ok', findings: [] });
+  // What a checkpoint of the foundation dropped is recorded under the epic's own key.
+  const dropped = { ts: new Date().toISOString(), kind: 'checkpoint', stage: 'pairVerify', story: env.epic.key, step: 'foundation', round: 1, rulings: [{ id: 'LATER-0000000A', title: 'a cent lost in a rare currency', outcome: 'drop', reason: 'nobody pays in it', raised: [], problems: [] }] };
+  const second = await run((o) => appendJsonl(metricsFile({ ...env.config, root: o.cwd }, 'council-rounds.jsonl'), dropped), { score: 10, verdict: 'APPROVED', summary: 'ok', findings: [] });
   assert.equal(second.state.status, 'approved', JSON.stringify(second.state));
   assert.equal(second.judged.length, 1);
   assert.match(second.judged[0], /src\/Shared\/Money\.cs/);
+  assert.match(second.prs[0].body, /a cent lost in a rare currency/);
 });
 
 test('feature epic, prs grouped: a group over the cap, or a foundation, is rejected; a grouping rejected twice falls back to one PR per story', async () => {

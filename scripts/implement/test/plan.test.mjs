@@ -120,6 +120,8 @@ test('verdicts are strict: blocking findings need a file (code) or a screenshot 
   const v = (o) => `x\nAGENT_RESULT: ${JSON.stringify(o)}`;
   assert.deepEqual(parseVerdict(v({ verdict: 'APPROVED', summary: 'ok', findings: [] })), { verdict: 'APPROVED', summary: 'ok', findings: [] });
   assert.equal(parseVerdict(v({ verdict: 'APPROVED', findings: [{ severity: 'blocking', file: 'a.cs', line: 1, issue: 'x' }] })).verdict, 'CHANGES_REQUESTED', 'blocking findings win');
+  assert.equal(parseVerdict(v({ verdict: 'CHANGES_REQUESTED', findings: [], earlierStatus: [{ id: 'a-1', status: 'open' }] })).verdict, 'CHANGES_REQUESTED', 'an earlier problem still open is what must change');
+  assert.equal(parseVerdict(v({ verdict: 'CHANGES_REQUESTED', findings: [], earlierStatus: [{ id: 'a-1', status: 'gone' }] })), null);
   assert.equal(parseVerdict(v({ verdict: 'CHANGES_REQUESTED', findings: [] })), null, 'changes requested with nothing to change');
   assert.equal(parseVerdict(v({ verdict: 'CHANGES_REQUESTED', findings: [{ severity: 'blocking', issue: 'no file' }] })), null);
   assert.equal(parseVerdict(v({ verdict: 'CHANGES_REQUESTED', findings: [{ severity: 'blocking', screenshot: '/s/1.png', issue: 'hidden' }] }), { ui: true }).verdict, 'CHANGES_REQUESTED');

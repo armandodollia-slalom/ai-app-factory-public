@@ -7,7 +7,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { followUpsFromPrBody } from '../../board/lib/pr-lists.mjs';
+import { followUpsFromPrBody, handChecksFromPrBody } from '../../board/lib/pr-lists.mjs';
+import { metricsFile } from '../../pipeline/lib/state.mjs';
+import { appendJsonl } from '../../pipeline/lib/util.mjs';
+import { seedVerifiedCase } from '../../pipeline/test/fixtures/tickets.mjs';
 import { openBotComments } from '../lib/bot-comments.mjs';
 import { ciGate } from '../lib/ci-wait.mjs';
 import { afterOpen, implementStory, saveRun } from '../lib/implement.mjs';
@@ -78,12 +81,13 @@ function delivery(t, { threads = [EMPTY_SPEC, LOOSE_ASSERT], accounts = [BOT], m
   // `pr-check run --fix-first <seed>`: its fixer commits, the check sits, and only then is anything pushed (a comment fix
   // only once the check accepts it). Then what it says on stdout.
   const prCheck = (cmd, args) => {
-    const seed = JSON.parse(fs.readFileSync(args[args.indexOf('--fix-first') + 1], 'utf8')).upheldFindings;
+    const at = args.indexOf('--fix-first');
+    const seed = at < 0 ? [] : JSON.parse(fs.readFileSync(args[at + 1], 'utf8')).upheldFindings;
     s.seeds.push(seed);
     step('fixer');
     const out = { verdict: 'PASS', commits: [], fixedFindings: [], fixerNotes: [], pushed: true, ...fixer(seed, s) };
     step('committed');
-    if (!['PASS', 'ACCEPTED'].includes(out.verdict) && seed[0].id.startsWith('CI-COMMENT-')) Object.assign(out, { commits: [], pushed: false });
+    if (!['PASS', 'ACCEPTED'].includes(out.verdict) && (args.includes('--accepted-only') || seed[0].id.startsWith('CI-COMMENT-'))) Object.assign(out, { commits: [], pushed: false });
     if (out.pushed && out.commits.length) git('push', '-q', 'origin', 'HEAD:feat/x-1');
     step('fixed');
     return out.status ? out : { status: 0, stdout: JSON.stringify(out) };
@@ -93,6 +97,7 @@ function delivery(t, { threads = [EMPTY_SPEC, LOOSE_ASSERT], accounts = [BOT], m
     repo: () => 'acme/shop', ownsPr: () => true, regate: () => {}, stateDecision: async () => {}, usage: () => [],
     prBody: () => s.body,
     updateBody: (pr, body) => { s.body = body; },
+    correctTickets: (keys) => { s.corrected = keys; },
     hold: () => {
       did.push('hold');
       const ok = hold();
@@ -106,6 +111,7 @@ function delivery(t, { threads = [EMPTY_SPEC, LOOSE_ASSERT], accounts = [BOT], m
     resolveComment: (pr, id, reply) => s.host.pr.resolveThread(pr, id, { reply }),
   };
   const config = { root, stateDir: '.factory/state', metricsDir: '.factory/metrics', implement: { ci: { maxFixRounds, commentAccounts: accounts } }, project: { languages: [] }, host: { type: 'github', repo: 'acme/shop' }, ci: { provider: 'github-actions' } };
+  s.config = config;
   s.run = () => afterOpen(config, config, { id: 'X-1', keys: ['X-1'], label: 'X-1', prUrl: PR, branch: 'feat/x-1', worktree: root, base: 'main', isBug: false, result: { outcome: 'done' }, readyAt: s.rec.readyAt ?? readyAt, holds: s.rec.holds ?? s.holds, save: (p) => Object.assign(s.rec, structuredClone(p)), load: () => s.rec, io, env: {} });
   s.thread = (id) => s.threads.find((x) => x.id === id);
   s.replies = (id) => s.thread(id).comments.filter((c) => c.author !== BOT).map((c) => c.body);
@@ -490,4 +496,68 @@ test('a comment that is resolved later leaves the PR\'s list', async (t) => {
   s.thread('71').open = false;
   await s.run();
   assert.equal(s.body, 'Implements X-1.', 'nor is the list, once it is empty');
+});
+
+// `implement run <KEY> --recheck`: a person sent the delivered PR back for a whole PR check.
+const ASKED = { recheck: { asked: true } };
+
+test('a delivered PR sent back gets one whole check while it is held, with no account named and no comment open', async (t) => {
+  const s = delivery(t, { accounts: [], rec: ASKED, fixer: () => ({}) });
+  delivered(await s.run(), s);
+  assert.deepEqual([s.seeds, s.did, s.left()], [[[]], ['wait', 'hold', 'wait', 'fixer', 'committed', 'fixed', 'wait', 'release'], []]);
+  await s.run();
+  assert.equal(s.count('fixer'), 1, 'once, also when the run is resumed');
+});
+
+test('the bots\' open comments are part of that one check', async (t) => {
+  const s = delivery(t, { rec: ASKED });
+  delivered(await s.run(), s);
+  assert.deepEqual([s.count('fixer'), s.seeds[0].length, s.thread('71').open, s.thread('72').open, s.remote()], [1, 2, false, false, s.git('rev-parse', 'HEAD')]);
+});
+
+test('a check that does not accept its fix, or never ran, leaves the PR ready as it was, and the PR says why', async (t) => {
+  const refused = delivery(t, { accounts: [], rec: ASKED, fixer: (seed, x) => ({ verdict: 'ESCALATED', reason: '1 problem came back', commits: [x.commit([LOOSE_ASSERT.path])], openFindings: [{ title: 'Any buyer reads every order' }] }) });
+  const was = refused.remote();
+  delivered(await refused.run(), refused);
+  assert.deepEqual([refused.git('rev-parse', 'HEAD'), refused.remote()], [was, was]);
+  assert.match(refused.left().join('\n'), /^- New check of this pull request \(.*1 problem came back.*Any buyer reads every order.*\)$/);
+  const none = delivery(t, { accounts: [], maxFixRounds: 0, rec: ASKED });
+  delivered(await none.run(), none);
+  assert.deepEqual([none.count('fixer'), none.count('hold')], [0, 0]);
+  assert.match(none.left().join('\n'), /implement\.ci\.maxFixRounds/);
+  // A person sends it back again, and this time it passes: the line goes.
+  const later = delivery(t, { accounts: [], rec: ASKED, fixer: () => ({ verdict: 'ACCEPTED' }) });
+  later.body = refused.body;
+  delivered(await later.run(), later);
+  assert.deepEqual(later.left(), []);
+});
+
+test('a check that was not accepted still corrects the checks by hand, on the PR and the tickets, by a case the branch keeps', async (t) => {
+  const s = delivery(t, { accounts: [], rec: ASKED, fixer: (seed, x) => {
+    const commits = [x.commit([LOOSE_ASSERT.path])];
+    x.record({ kind: 'hand-checks', check: 'c2', refused: true, hand: [['Print one', 'TC-X-1-01'], ['Sign out', 'TC-X-1-02']].map(([was, id]) => ({ was: [was], now: null, cases: [id] })) });
+    return { verdict: 'ESCALATED', reason: '1 problem came back', commits };
+  } });
+  Object.assign(s.config, { ...seedVerifiedCase(s.root, { key: 'X-1', slug: 'X-1-files', text: '# X-1 Files\n\nRule: files open.\n' }).config, ...s.config });
+  s.record = (rec) => appendJsonl(metricsFile(s.config, 'council-rounds.jsonl'), [{ ts: new Date().toISOString(), story: 'X-1', stage: 'prCheck', ...rec }]);
+  s.record({ ruled: { settled: [], upheld: [], followUps: [], handChecks: ['Print one', 'Sign out'] } });
+  s.commit([EMPTY_SPEC.path]);
+  s.git('push', '-q', 'origin', 'HEAD:feat/x-1');
+  delivered(await s.run(), s);
+  assert.deepEqual([handChecksFromPrBody(s.body), s.corrected], ['- [ ] Sign out', ['X-1']]);
+  assert.match(s.left().join('\n'), /^- New check of this pull request \([^\n]*1 problem came back[^\n]*$/);
+});
+
+test('a check that dies is not run a second time by the resume, which says so', async (t) => {
+  const s = delivery(t, { accounts: [], rec: ASKED, fixer: () => ({}), die: { fixer: true } });
+  await assert.rejects(s.run(), /the run died/);
+  delivered(await s.run(), s);
+  assert.equal(s.count('fixer'), 1);
+  assert.match(s.left().join('\n'), /New check of this pull request \(.*the run stopped/);
+});
+
+test('checks that turn red before the new check starts get their ordinary round, and the new check comes after it', async (t) => {
+  const s = delivery(t, { accounts: [], rec: ASKED, ci: [GREEN, RED], fixer: (seed, x) => (seed.length ? fixAll(seed, x) : {}) });
+  delivered(await s.run(), s);
+  assert.deepEqual([s.seeds.map((seed) => seed.map((f) => f.id)), s.rec.recheck, s.left()], [[['CI-1'], []], { left: null }, []]);
 });

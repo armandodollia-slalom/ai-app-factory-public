@@ -183,7 +183,7 @@
       "orchestratorFix": 5400,
       "epicPlanner": 1800
     },
-    "maxCouncilRounds": 3,
+    "maxCouncilRounds": 12,
     "councilPassScore": 9.5,
     "councilMembers": null,
     "orchestrator": {

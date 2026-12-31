@@ -4,8 +4,8 @@
 import { writeText } from '../../pipeline/lib/redact.mjs';
 import { recordAnalysis, reportFor } from '../../pipeline/lib/analysis/fixloop.mjs';
 import { evidenceText } from '../../pipeline/lib/analysis/report.mjs';
-import { listedHandChecks } from '../../implement/lib/follow-ups.mjs';
-import { handChecksTask, openSetAside, rulesOnAll, setAsideFindings, setAsideRulings, setAsideTask, withoutSetAside } from '../../pipeline/lib/set-aside.mjs';
+import { listedHandChecks, ownHandChecks } from '../../implement/lib/follow-ups.mjs';
+import { handChecksTask, handRulings, openSetAside, rulesOnAll, setAsideFindings, setAsideRulings, setAsideTask, withoutSetAside } from '../../pipeline/lib/set-aside.mjs';
 import { describesUserError, describesWeakerAuthz } from '../../pipeline/lib/user-errors.mjs';
 import { wantsSlot, withAgentSlot } from '../../feature-verification/lib/slots.mjs';
 import { harnessLoadsScenario, scenarioLoadCommand } from '../../feature-verification/lib/workflows.mjs';
@@ -19,6 +19,8 @@ import { CRITIC_LENS, recordMisses, recordPrCheckRound, seatFacts } from '../../
 import { entryFor } from '../../pipeline/lib/pool.mjs';
 import { councilReadOnly, changedSince, cleanCodeEvidenceProblem, holdCleanCodeBlocking, isCleanCodeSeat, sameDefect, contestedText, councilActionsText, councilFor, councilMemory, fixDeclarationText, fixesFile, memoryFile, memberRunEnv, guardProtectedTests, lateBox, memberScore, memberTask, mergeCouncil, normalizeFinding as normalizeCouncilFinding, adjudicate, planCases, recordCouncilRound, rewriteText, testProtection, unavailableReason, followUpsGiven } from '../../pipeline/lib/council.mjs';
 import { runIntercomDiscussion } from '../../pipeline/lib/intercom.mjs';
+import { resolvesGiven } from '../../pipeline/lib/finding-route.mjs';
+import { openGate } from '../../pipeline/lib/progress-gate.mjs';
 import { escalate, metricsFile } from '../../pipeline/lib/state.mjs';
 import { appendJsonl, escapeRe, extractResult, log, nowIso, sha, writeJson } from '../../pipeline/lib/util.mjs';
 import { git } from '../../pipeline/lib/git.mjs';
@@ -381,7 +383,7 @@ export function normalizeFinding(raw, lens, id) {
     thread: [],
     // A council member's finding keeps the council's fields (council.mjs): who raised it, its action and what it targets.
     // A clean-code finding keeps its rule, its copies, each raiser's item and its mark through the debate and the ruling.
-    ...Object.fromEntries(['action', 'test', 'deletes', 'approach', 'why', 'covers', 'members', 'upheldBy', 'notUpheld', 'protected', 'supersededBy', 'contested', 'adjudication', 'file', 'line', 'rule', 'copies', 'cleanCode', 'memberEvidence'].filter((k) => raw[k] !== undefined && raw[k] !== null).map((k) => [k, raw[k]])),
+    ...Object.fromEntries(['action', 'test', 'deletes', 'approach', 'why', 'covers', 'members', 'upheldBy', 'notUpheld', 'protected', 'supersededBy', 'contested', 'adjudication', 'file', 'line', 'rule', 'copies', 'cleanCode', 'memberEvidence', 'sameAs', 'newEvidence'].filter((k) => raw[k] !== undefined && raw[k] !== null).map((k) => [k, raw[k]])),
   };
 }
 
@@ -408,6 +410,8 @@ function header(config, ctx, round, files) {
   if (ctx.video.unreadable.length) lines.push(`- Videos that could not be read: ${ctx.video.unreadable.map((u) => `${u.source} (${u.reason})`).join('; ')}`);
   if (files.previousRulings) lines.push(`- Upheld findings from the previous round: ${files.previousRulings}`);
   lines.push(...ticketsBlock(ctx));
+  const ruled = ctx.gate.askText({});
+  if (ruled) lines.push('', ruled);
   // The lint and format check, run by the harness on the PR's changed lines (council C6: a read-only critic could not
   // run the formatter and marked formatting unverifiable). Critics use this result; they do not run formatters.
   // Static analysis of the PR's head (the report the pipeline wrote for that commit, or one run now): evidence for the
@@ -603,7 +607,7 @@ async function debate(config, ctx, files, round, findings, lenses) {
   }
 }
 
-async function judge(config, ctx, files, round, lenses, findings, coverage, failedLenses, previousUpheld, setAside) {
+async function judge(config, ctx, files, round, lenses, findings, coverage, failedLenses, previousUpheld, setAside, own) {
   writeJson(path.join(files.roundAbs, 'coverage.json'), coverage);
   const openGaps = previousUpheld.filter((f) => /-coverage-/.test(f.id)).map((f) => `${f.id} (${f.title})`);
   const task = [
@@ -618,7 +622,7 @@ async function judge(config, ctx, files, round, lenses, findings, coverage, fail
     '',
     findings.length ? json(findings.map(({ thread, ...f }) => ({ ...f, exchanges: thread.length }))) : 'No findings were raised. Check the coverage tables before you award 10.',
     ...setAsideTask(setAside),
-    ...handChecksTask(listedHandChecks(config, ctx.pr?.body, checkStories(ctx))),
+    ...handChecksTask(listedHandChecks(config, ctx.pr?.body, checkStories(ctx)), own),
   ].join('\n');
   return callAgent(config, ctx, files, {
     role: 'judge',
@@ -661,13 +665,14 @@ export function fixerStackLines(config, story, env) {
   return load.length ? ['', ...load] : [];
 }
 
-async function fixRound(config, ctx, files, round, upheld, { onGuidance = () => {} } = {}) {
+async function fixRound(config, ctx, files, round, upheld, { fresh = '', onGuidance = () => {} } = {}) {
   writeJson(files.rulingsAbs, { round, upheld });
   const before = git(ctx.workRoot, ['rev-parse', 'HEAD']).stdout.trim();
   await fixHandoff(config, ctx, round, upheld);
   // Saved before the fixer runs: a check interrupted after the fix commits resumes with the guidance the fix had.
   onGuidance();
-  const selfDo = ctx.orchestrator.decision === 'self' ? ctx.orchestrator : null;
+  // A fresh attempt is the fixer's: whoever fixed so far did not get there.
+  const selfDo = ctx.orchestrator.decision === 'self' && !fresh ? ctx.orchestrator : null;
   const guidance = guidanceText(ctx.guidance);
   const slotConfig = { ...config, root: ctx.workRoot };
   const fixer = (env) => callAgent(config, ctx, files, {
@@ -678,7 +683,7 @@ async function fixRound(config, ctx, files, round, upheld, { onGuidance = () => 
     timeoutSec: config.prCheck.fixTimeoutSec,
     env,
     selfDo,
-    task: [header(config, ctx, round, files), '', '## Fix these upheld findings', '', `Also in ${files.rulingsFile}.`, '', json(upheld), ...(guidance ? ['', guidance] : []), ...fixerStackLines(slotConfig, ctx.story, env), ...(ctx.council ? ['', councilActionsText({ refuse: 'put the finding in `notFixed`', owns: false }), '', fixDeclarationText(fixesFile(ctx.workRoot, config.stateDir, { stage: 'prCheck', story: ctx.story?.key ?? 'pr' }), upheld)] : [])].join('\n'),
+    task: [header(config, ctx, round, files), '', '## Fix these upheld findings', '', `Also in ${files.rulingsFile}.`, '', json(upheld), ...(fresh ? ['', fresh] : []), ...(guidance ? ['', guidance] : []), ...fixerStackLines(slotConfig, ctx.story, env), ...(ctx.council ? ['', councilActionsText({ refuse: 'put the finding in `notFixed`', owns: false }), '', fixDeclarationText(fixesFile(ctx.workRoot, config.stateDir, { stage: 'prCheck', story: ctx.story?.key ?? 'pr' }), upheld)] : [])].join('\n'),
     validate: (r) => Array.isArray(r.fixed),
   });
   const leased = await withAgentSlot(slotConfig, ctx.story.key, fixer, undefined, { stage: 'pr-check fixer', owner: `pr-check-fixer-${ctx.id}`, waitSec: 300 });
@@ -864,7 +869,7 @@ async function councilFindings(config, ctx, round, lenses, reviews, ids, lateMem
     // A split in the members' discussion is ruled by the stage's orchestrator, not by the judge.
     ruler: (task) => runAgentAsync(config, { ...orchestratorRun(config, 'prCheck'), task, mode: 'read', cwd: ctx.workRoot, timeoutSec: Math.min(300, setting(config, 'prCheck.timeoutSec')), usage: { stage: 'pr-check', story: ctx.story?.key ?? null, round, step: 'intercom-ruling' } }),
   });
-  const mergeOpts = { protect: (f) => testProtection(f, { keys, cases }), feedback: ctx.councilLate?.take() ?? [], changed: changedSince(ctx.workRoot, ctx.baseRev, git), earlier: ctx.councilMemory ?? null, root: ctx.workRoot, ...(intercom ? { intercom } : {}) };
+  const mergeOpts = { protect: (f) => testProtection(f, { keys, cases }), feedback: ctx.councilLate?.take() ?? [], changed: changedSince(ctx.workRoot, ctx.baseRev, git), earlier: ctx.councilMemory ?? null, root: ctx.workRoot, settled: ctx.gate.settles, ...(intercom ? { intercom } : {}) };
   // A scope objection on lines declared for an earlier upheld finding stands unless every blocking member accepts, asked
   // fresh and read-only, that the finding's agreed fix requires it (council.mjs adjudicate).
   const merged = await adjudicate({
@@ -898,7 +903,7 @@ async function councilFindings(config, ctx, round, lenses, reviews, ids, lateMem
     const lens = lenses.find((l) => lensInfo(ctx, l).member?.name === f.member) ?? lenses.find((l) => lensInfo(ctx, l).member?.blocking !== false) ?? lenses[0];
     const fix = f.action === 'rewrite' ? rewriteText(f) : f.action === 'delete-test' ? `Delete the test ${f.test || '(named in the evidence)'}${f.file ? ` in ${f.file}` : ''}: it adds no protection.` : f.fix;
     const why = f.protected ? ` Not acted on: ${f.protected}.` : f.notUpheld ? ` Not upheld: ${f.notUpheld}.` : f.feedback ? ` Feedback from non-blocking council member ${f.member}.` : '';
-    findings.push(normalizeFinding({ ...f, title: f.title || f.text, detail: `${f.detail ?? ''}${contestedText(f)}${why}${f.members?.length > 1 ? ` Raised by ${f.members.join(', ')}.` : ''}`.trim(), fix }, lens, ids.ofCritic(lensInfo(ctx, lens).code, f)));
+    findings.push(normalizeFinding({ ...f, title: f.title || f.text, detail: `${f.detail || f.text || ''}${contestedText(f)}${why}${f.members?.length > 1 ? ` Raised by ${f.members.join(', ')}.` : ''}`.trim(), fix }, lens, ids.ofCritic(lensInfo(ctx, lens).code, f)));
   }
   return { findings, failedLenses, merged, results, feedback };
 }
@@ -999,6 +1004,35 @@ export const prCheckAccepted = (result, { mustFix }) => result.judged !== false 
 // A clean-code critic's raw finding carries the mark that holds it blocking on every path (GEN-16).
 const markCleanCode = (ctx, lens, raw) => (lensInfo(ctx, lens) === LENSES[CLEAN_CODE_LENS] ? { ...raw, cleanCode: true } : raw);
 
+// The judge's rulings without what this check leaves alone, and those findings (`settled`):
+// - A problem a worth-it checkpoint put off, which the judge names (`ruledAs`), or whose words say it. It stands only for
+//   what may never be put off or for new evidence, and the judge says which: its severity does not count, because it calls
+//   every visible error blocking. A harm it does not name stands too. No follow-up: the ruling is one.
+// - A minor finding that only a change to the app's code resolves. The councils passed that code, and polish is not worth
+//   the risk of changing it now: a follow-up. Not an error a user hits, nor one on a line of the ticket.
+function settleRuled(ctx, findings, rulings) {
+  const settled = [];
+  const whyLeft = (r, f) => {
+    if (String(r.harm ?? '').trim().toLowerCase() === 'other') {
+      const why = [f.title, f.detail].map((text) => ctx.gate.settles({ ...f, sameAs: r.ruledAs || f.sameAs, text, harm: r.harm, newEvidence: r.newEvidence })).find(Boolean)?.why;
+      if (why) return { harm: r.harm, reason: `${why}; the judge would have upheld it: ${r.reason ?? ''}` };
+    }
+    const text = [f.title, f.detail, r.reason].join(' ');
+    const polish = (r.severity ?? f.severity) === 'minor' && resolvesGiven(r).join() === 'code' && !f.cleanCode && !describesUserError(text) && !describesWeakerAuthz(text);
+    return polish && !ctx.fixesMinor(f) && !acceptanceLensesOf(ctx).includes(f.lens) ? { followUp: f.title, reason: `minor, and only a change to the app's code resolves it: ${r.reason ?? ''}` } : null;
+  };
+  return {
+    settled,
+    rulings: rulings.map((r) => {
+      const f = r?.ruling === 'upheld' ? findings.find((x) => x.id === String(r.id)) : null;
+      const left = f && whyLeft(r, f);
+      if (!left) return r;
+      settled.push(f);
+      return { id: r.id, ruling: 'dismissed', ...left };
+    }),
+  };
+}
+
 export async function runRound(config, ctx, round, previousUpheld, { carry = {} } = {}) {
   const files = roundFiles(ctx, round);
   try {
@@ -1019,7 +1053,7 @@ export async function runRound(config, ctx, round, previousUpheld, { carry = {} 
   log(`round ${round}: critics ${seated.join(', ')}${Object.keys(carry).length ? `; carried over: ${Object.keys(carry).join(', ')} (nothing they judge changed)` : ''}`);
 
   // What earlier rounds of this check upheld, for every member and for the merge (council.mjs councilMemory).
-  if (ctx.council) ctx.councilMemory = councilMemory({ file: memoryFile(config.root, config.stateDir, { stage: 'prCheck', story: ctx.story?.key ?? 'pr' }), cwd: ctx.workRoot, round, fixes: fixesFile(ctx.workRoot, config.stateDir, { stage: 'prCheck', story: ctx.story?.key ?? 'pr' }) });
+  if (ctx.council) ctx.councilMemory = councilMemory({ file: memoryFile(config.root, config.stateDir, { stage: 'prCheck', story: ctx.story?.key ?? 'pr' }), cwd: ctx.workRoot, round, fixes: fixesFile(ctx.workRoot, config.stateDir, { stage: 'prCheck', story: ctx.story?.key ?? 'pr' }), settled: ctx.gate.settles });
   const all = await critiques(config, ctx, files, round, seated, previousUpheld);
   // A non-blocking council member still running when the blocking critics have answered is not waited for (its result
   // is feedback for the next round): this round goes on without its lens.
@@ -1058,12 +1092,13 @@ export async function runRound(config, ctx, round, previousUpheld, { carry = {} 
   const saidAside = [...reviews.flatMap((review, i) => followUpsGiven(review).map((u) => ({ ...u, by: lenses[i] }))), ...demoted];
   // One a critic raised again as a finding is ruled on as that finding.
   const setAside = asideLenses.length ? openSetAside(config, (ctx.tickets ?? [ctx.story]).filter(Boolean).map((t) => t.key), saidAside).filter((x) => !findings.some((f) => f.id === x.id)) : [];
-  const verdict = await judge(config, ctx, files, round, lenses, findings, coverage, failedLenses, previousUpheld, setAside);
+  const ownHand = ownHandChecks(config, ctx.pr?.body, checkStories(ctx));
+  const verdict = await judge(config, ctx, files, round, lenses, findings, coverage, failedLenses, previousUpheld, setAside, ownHand);
   // One that is upheld goes on as a finding.
   if (verdict) findings.push(...setAsideFindings(setAside, asideLenses));
   if (!verdict) log(`round ${round}: the judge gave no ruling; every finding not withdrawn stands`);
   const raised = new Set(findings.map((f) => f.id));
-  const rulings = (verdict?.rulings ?? []).map((r) => (r?.id && !raised.has(String(r.id)) ? { ...r, id: ids.ofGap(String(r.id)) } : r));
+  const { rulings, settled } = settleRuled(ctx, findings, (verdict?.rulings ?? []).map((r) => (r?.id && !raised.has(String(r.id)) ? { ...r, id: ids.ofGap(String(r.id)) } : r)));
   // Findings, rulings and coverage rows about the CI checks a CI fixing round is waiting on are the CI wait's to verify.
   const aboutCi = (x) => (ctx.ciFixIds ?? []).some((id) => new RegExp(`\\b${id}\\b`).test([x?.title, x?.detail, x?.requirement, x?.reason, x?.ref].filter(Boolean).join(' ')));
   const keptFindings = ctx.ciFixIds?.length ? findings.filter((f) => !aboutCi(f)) : findings;
@@ -1071,6 +1106,8 @@ export async function runRound(config, ctx, round, previousUpheld, { carry = {} 
   // The lenses of what the CI wait took out: its findings', and its rulings' (a coverage gap's id names its lens).
   const filteredLenses = ctx.ciFixIds?.length ? [...new Set([...findings.filter(aboutCi).map((f) => f.lens), ...rulings.filter(aboutCi).map((r) => findings.find((f) => f.id === String(r.id))?.lens ?? /^(.+)-coverage-/.exec(String(r.id))?.[1]).filter(Boolean)])] : [];
   if (ctx.ciFixIds?.length) for (const c of Object.values(coverage)) c.coverage = (c.coverage ?? []).filter((row) => !aboutCi(row));
+  // The judge's scores describe what is left alone too.
+  filteredLenses.push(...settled.map((f) => f.lens));
   const scored = scoreRound({ lenses, findings: keptFindings, rulings: keptRulings, judgeLensScores: verdict?.lensScores ?? {}, judgeScore: verdict ? verdict.score : null, overallCaps: keptRulings.length === rulings.length, gapId: ids.ofGap, filteredLenses, judged: Boolean(verdict), failedLenses, coverage, acceptanceLenses: acceptanceLensesOf(ctx) });
   const setAsideSaid = saidAside.map(({ by, ...u }) => ({ ...u, member: by }));
   // What the panel's shadow said so far: follow-ups of the round, never part of its verdict.
@@ -1101,6 +1138,7 @@ export async function runRound(config, ctx, round, previousUpheld, { carry = {} 
     pass: scored.pass,
     ...(council ? { councilError: council.merged.error ?? null } : {}),
     rulings,
+    hand: verdict ? handRulings(ownHand, Array.isArray(verdict.handChecks) ? verdict.handChecks : []) : null,
     summary: verdict?.summary ?? (failedLenses.length ? `critics failed: ${failedLenses.join(', ')}` : ''),
     diffHash: sha(ctx.diff.diff),
     // Behaviour the diff changes outside the ticket's lines, as the critics list it (council C7), and the shared test,
@@ -1137,8 +1175,8 @@ export function lessonFields(result, previousUpheld = []) {
   };
 }
 
-// Runs rounds until 10/10, the round limit, or a stall (the fixer changes nothing, or the same finding
-// survives three rounds in a row). Without fixing, one round is the whole check. `onProgress` gets the
+// Runs rounds until one passes or the progress gate ends the check (progress-gate.mjs): a finding that comes back or a
+// fixer that changes nothing gets one fresh attempt. Without fixing, one round is the whole check. `onProgress` gets the
 // loop state after each critique and each fix; passing it back as `resume` continues an interrupted
 // check from there (a fix that was cut short runs again, unless it was already committed).
 // `until` (a severity: 'blocking' or 'major') also ends a fixing loop as ACCEPTED once a round upholds nothing at
@@ -1156,9 +1194,21 @@ function seatPanel(ctx, council) {
   Object.assign(ctx, { council: panel ? null : council, panelCouncil: panel ? council : null, panelEntry: seat((m) => m.sole)?.entry ?? null, panelShadow: seat((m) => m.shadow), panelCleanCode: seat(isCleanCodeSeat) });
 }
 
-export async function runPrCheck(config, ctx, { fix, resume = null, onProgress = () => {}, afterFix = null, afterNotes = null, until = null, fixLenses = [] }) {
+// A round's result as the progress gate takes it. The judge ruled on every finding, so what it upheld is what stands, on the
+// lens that raised it; a critic that failed said nothing of its earlier ones. What `--until` accepts (`mustFix`) uses up
+// nobody's fresh attempt.
+const gateFacts = ({ upheld, lensScores = {}, failedLenses = [] }, mustFix) => ({
+  council: { members: Object.entries(lensScores).map(([name, score]) => (failedLenses.includes(name) ? { name, blocking: true, status: 'failed', score: null } : { name, blocking: true, status: 'ok', score })) },
+  open: upheld.filter(mustFix).map((f) => ({ ...f, member: f.member ?? f.lens, text: `${f.title} ${f.detail ?? ''}`.trim() })),
+});
+
+export async function runPrCheck(config, ctx, { fix, resume = null, onProgress = () => {}, afterFix = null, afterNotes = null, until = null, fixLenses = [], delivered = false }) {
   // A finding about an open ticket line is always fixed, whatever --until says (council C7).
-  const mustFix = (f) => f.criterion || severityAtLeast(f.severity, until) || fixLenses.includes(f.lens);
+  const mustFix = (f) => !until || f.criterion || severityAtLeast(f.severity, until) || fixLenses.includes(f.lens);
+  // Minor findings in the app's code are fixed where somebody asks for them: a bug fix merges by itself only at 10/10.
+  const { bugFixMinSeverity, fixMinSeverity } = config.prCheck;
+  const asksForMinor = [until, ctx.story?.type === 'bug' ? bugFixMinSeverity : fixMinSeverity].includes('minor');
+  ctx.fixesMinor = (f) => asksForMinor || fixLenses.includes(f.lens);
   // The PR check's council: its members replace the critics (councilLenses). A council of one is the stage's own critic
   // panel (the critics, the defender and the judge), which reviews every lens; it passes at prCheck.councilPassScore.
   // Its critics run on the entry the orchestrator picked for the seat (else each on its own), and a shadow seat beside
@@ -1175,21 +1225,26 @@ export async function runPrCheck(config, ctx, { fix, resume = null, onProgress =
   const maxRounds = config.prCheck.maxCouncilRounds;
   const history = resume?.history ?? [];
   let previousUpheld = resume?.previousUpheld ?? (ctx.openBefore ?? []).filter((f) => !isCiFinding(f));
-  const streak = new Map(resume?.streak ?? []);
   // One check run, kept across a resume: the next check of the ticket starts at round 1 again, so its council records
   // carry the run (council-findings.jsonl `check`; the scorecard joins on it).
   ctx.checkRun = resume?.checkRun ?? ctx.checkRun ?? `${Date.now().toString(36)}-${process.pid.toString(36)}`;
+  // Each check is a loop of its own, so what a check before the PR opened went through says nothing about a CI round. What
+  // the tickets' checkpoints put off holds in every one, and in a report round, which is no loop. The cap is this loop's to
+  // keep: a fix that changed nothing is a round of the gate and none of the critics.
+  const gate = openGate(config, { stage: 'prCheck', story: subject, stories: [...checkStories(ctx), ctx.epic?.key].filter(Boolean), step: ctx.checkRun, cwd: ctx.workRoot, cap: Infinity, log });
+  ctx.gate = gate;
   let verdict = 'FAIL';
   let reason = '';
   const head = () => git(ctx.workRoot, ['rev-parse', '--short', 'HEAD']).stdout.trim();
   // The last fix's guidance is saved with the round (council r3, sol-07): a resumed check's critics judge that fix against
   // what its writer was told, as an uninterrupted one's do.
   if (resume?.guidance) ctx.guidance = resume.guidance;
-  const save = (round, phase) => onProgress({ round, phase, history, previousUpheld, streak: [...streak], head: head(), checkRun: ctx.checkRun, guidance: ctx.guidance ?? [] });
+  const save = (round, phase) => onProgress({ round, phase, history, previousUpheld, head: head(), checkRun: ctx.checkRun, guidance: ctx.guidance ?? [] });
 
-  // Fixes the round's upheld findings; returns why the loop must stop, if it must.
-  const applyFix = async (entry, files, round) => {
-    entry.fix = await fixRound(config, ctx, files, round, entry.upheld, { onGuidance: () => save(round, 'fix') });
+  // Fixes the round's upheld findings; returns why the loop must stop, if it must. `gated`: a fixer that changes nothing
+  // gets the fresh attempt at once, as no critic has anything new to judge.
+  const applyFix = async (entry, files, round, { gated = true } = {}) => {
+    entry.fix = await fixRound(config, ctx, files, round, entry.upheld, { fresh: gate.freshText, onGuidance: () => save(round, 'fix') });
     log(`round ${round}: fixer ${entry.fix.commit ? `committed ${entry.fix.commit}` : 'changed nothing'}`);
     // The next round judges the fixed code with fresh evidence: feature verification verifies (and records
     // again) what the fix made stale, and the video frames are extracted again from those recordings.
@@ -1202,10 +1257,10 @@ export async function runPrCheck(config, ctx, { fix, resume = null, onProgress =
       await afterNotes(entry);
       return null;
     }
-    const humanNeeded = entry.fix.notFixed.length >= entry.upheld.length;
-    const previousNoop = history.length > 1 && history[history.length - 2].fix && !history[history.length - 2].fix.commit;
-    if (humanNeeded) return 'the fixer could not fix the upheld findings without a human decision';
-    return previousNoop ? 'the fixer changed nothing two rounds in a row' : null;
+    if (entry.fix.notFixed.length >= entry.upheld.length) return 'the fixer could not fix the upheld findings without a human decision';
+    if (!gated) return null;
+    const { action, reason: why } = gate.after({ noChange: { reason: entry.fix.summary } });
+    return action === 'stop' ? why : applyFix(entry, files, round);
   };
 
   let start = 1;
@@ -1218,13 +1273,19 @@ export async function runPrCheck(config, ctx, { fix, resume = null, onProgress =
       if (now !== resume.head) entry.fix = { fixed: [], notFixed: [], summary: 'committed before the check was interrupted', commit: now };
       else {
         ctx.diff = prDiff(config, ctx);
-        reason = (await applyFix(entry, roundFiles(ctx, resume.round, { clean: false }), resume.round)) ?? '';
+        // A report round is this check's first, so the gate hears of it. CI's findings and a bot's comments are no critic's:
+        // their one fixing round is followed by a check of the change, whatever the fixer did.
+        const gated = entry.upheld.some((f) => !isCiFinding(f));
+        if (gated && gate.nextRound() === 1) gate.after(gateFacts(entry, mustFix));
+        reason = (await applyFix(entry, roundFiles(ctx, resume.round, { clean: false }), resume.round, { gated })) ?? '';
       }
       if (reason) verdict = 'ESCALATED';
       // A bot's comments the fixer changed nothing for: the PR is what its last check passed, so none sits now, and the
       // comments are for a person to read.
-      const stands = !entry.fix.commit && isCommentRound(history);
-      if (stands) [verdict, reason] = ['ACCEPTED', 'the fixer changed nothing for the bot\'s comments'];
+      // In a whole check of a delivered PR the critics sit all the same.
+      const declined = !entry.fix.commit && isCommentRound(history);
+      const stands = declined && !delivered;
+      if (declined) [verdict, reason] = stands ? ['ACCEPTED', 'the fixer changed nothing for the bot\'s comments'] : ['FAIL', ''];
       // A CI finding (a red or retried check, seeded by the CI gate) is verified by the CI wait after the push, never by a
       // critic, who cannot see CI (council C8 proof: the check after a CI fix re-raised CI-1 and every CI fix escalated).
       previousUpheld = entry.upheld.filter((f) => !isCiFinding(f));
@@ -1263,7 +1324,7 @@ export async function runPrCheck(config, ctx, { fix, resume = null, onProgress =
     const memberNames = new Set((ctx.council?.members ?? []).map((m) => m.name));
     const carry = ctx.council ? Object.fromEntries(Object.entries(own).filter(([lens]) => memberNames.has(lens) || stageCritic(ctx, lens, 'design') || stageCritic(ctx, lens, 'video'))) : own;
     const result = await runRound(config, ctx, round, previousUpheld, { carry });
-    const entry = { round, score: result.score, pass: result.pass, lensScores: result.lensScores, raised: result.findings.length, upheld: result.upheld, followUps: result.followUps ?? [], handChecks: result.handChecks ?? [], questions: result.questions ?? [], failedLenses: result.failedLenses, summary: result.summary, videoKey: ctx.videoKey ?? null, sideEffects: result.sideEffects ?? [] };
+    const entry = { round, score: result.score, pass: result.pass, lensScores: result.lensScores, raised: result.findings.length, upheld: result.upheld, followUps: result.followUps ?? [], handChecks: result.handChecks ?? [], hand: result.hand, questions: result.questions ?? [], failedLenses: result.failedLenses, summary: result.summary, videoKey: ctx.videoKey ?? null, sideEffects: result.sideEffects ?? [] };
     history.push(entry);
     appendJsonl(metricsFile(config, PR_CHECKS_FILE), {
       ...checkRecordOf(ctx),
@@ -1294,6 +1355,7 @@ export async function runPrCheck(config, ctx, { fix, resume = null, onProgress =
     }
     if (prCheckPassed(config, result)) {
       verdict = 'PASS';
+      if (fix) gate.passed(gate.nextRound(), 'council');
       break;
     }
     if (!fix) break;
@@ -1302,17 +1364,11 @@ export async function runPrCheck(config, ctx, { fix, resume = null, onProgress =
       reason = `nothing ${until} or worse${fixLenses.length ? ` and nothing on ${fixLenses.join(', ')}` : ''} is upheld; ${result.upheld.length} lesser finding(s) reported`;
       break;
     }
-    if (round === maxRounds) {
+    const decided = gate.after(gateFacts(entry, mustFix));
+    log(`round ${round}: ${decided.reason}${decided.action === 'fresh' ? '; a fresh attempt follows' : ''}`);
+    if (decided.action === 'stop' || round === maxRounds) {
       verdict = 'ESCALATED';
-      reason = `the council did not pass (${config.prCheck.councilPassScore}/10 with no blocking finding) after ${maxRounds} rounds`;
-      break;
-    }
-    for (const id of [...streak.keys()]) if (!result.upheld.some((f) => f.id === id)) streak.delete(id);
-    for (const f of result.upheld) streak.set(f.id, (streak.get(f.id) ?? 0) + 1);
-    const stuck = [...streak].filter(([, n]) => n >= 3).map(([id]) => id);
-    if (stuck.length) {
-      verdict = 'ESCALATED';
-      reason = `findings upheld three rounds in a row: ${stuck.join(', ')}`;
+      reason = decided.action === 'stop' ? decided.reason : `the council did not pass (${config.prCheck.councilPassScore}/10 with no blocking finding) after ${maxRounds} rounds`;
       break;
     }
     if (result.upheld.length) {
@@ -1323,10 +1379,11 @@ export async function runPrCheck(config, ctx, { fix, resume = null, onProgress =
     previousUpheld = result.upheld;
     if (!reason) save(round, 'done');
   }
-  // A round for a bot's comments leaves nothing for a person to settle: a fix it did not accept never reaches the PR.
-  if (verdict === 'ESCALATED' && !isCommentRound(history)) {
+  // A round for a bot's comments, or a check of a delivered PR (`delivered`), leaves nothing for a person to settle here: a
+  // fix it did not accept never reaches the PR.
+  if (verdict === 'ESCALATED' && !isCommentRound(history) && !delivered) {
     const last = history[history.length - 1];
-    escalate(config, { key: ctx.id }, 'pr-check', reason, last.upheld.map((f) => `- [${f.severity}] ${f.id} (${f.lens}) ${f.title}: ${f.fix}`).join('\n'));
+    escalate(config, { key: ctx.id }, 'pr-check', reason, [gate.history(), '', ...last.upheld.map((f) => `- [${f.severity}] ${f.id} (${f.lens}) ${f.title}: ${f.fix}`)].join('\n').trim());
   }
   // The panel's shadow is never waited for: stopped if still running, what it already said becomes follow-ups.
   if (ctx.panelShadow) {

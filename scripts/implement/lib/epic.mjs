@@ -992,7 +992,8 @@ async function deliverUnit(env, unit, units, epicWt) {
   const followUps = [...withoutResolved(results.flatMap((r) => (r.followUps ?? []).map((u) => ({ ...u, ticket: r.key }))), Object.values(prChecks)), ...prCheckFollowUps(Object.values(prChecks))];
   if (followUps.length) saveUnit(config, epic.key, unit.id, { followUps });
   const conditions = runConditionsSection(runConditions(wtConfig, [...unit.keys, ...(fv?.key ? [fv.key] : [])]), deps.lsp?.unavailable?.(unit.worktree) ?? []);
-  const councilSection = councilReviewSection(councilRecords(wtConfig, [...unit.keys, ...(fv?.key ? [fv.key] : [])]));
+  // The foundation's reviews are under the epic's own key.
+  const councilSection = councilReviewSection(councilRecords(wtConfig, [...unit.keys, ...(fv?.key ? [fv.key] : []), ...(feature ? [epic.key] : [])]));
   const plainBody = ownerDecisionBlock(unitQuestions(prChecks)) + epicPrBody({ followUps, conditions, parity: paritySection(parity?.results), fullProjects: fullProjectsSection(fullProjectRuns(wtConfig, [...unit.keys, ...(fv?.key ? [fv.key] : [])])), epic, branch: unit.branch, stories: uenv.stories, results: runs, fv, prChecks, foundation: feature ? loadEpicRun(config, epic.key).foundation : null, noteFile: path.relative(config.root, env.noteFile), group: feature ? null : unit.group });
   // The council's results, when a stage seated one for these tickets; nothing without a council.
   const councilBody = councilSection ? withCouncilReview(plainBody, councilSection) : plainBody;

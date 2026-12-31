@@ -1,7 +1,7 @@
 {
   "$comment": "Single source of truth for docs/pipeline-explorer.html and the Mermaid spine (scripts/docs/build-explorer.mjs). It models what the runner's rules say will happen for a configuration; it does not run anything. Settings name their real config path or CLI flag and say where the code keeps their default and allowed values (`checks`, verified by scripts/docs/test/pipeline-flow.test.mjs). Conditions are data: {\"eq\":[ref,value]}, {\"in\":[ref,[values]]}, {\"is\":ref}, {\"not\":c}, {\"all\":[c]}, {\"any\":[c]}, {\"gt\":[ref,n]}; a ref is a setting id or a fact id. A fact is a condition (\"is\"), a lookup (\"select\") or the first value that is set ({\"first\":[refs]}: a stage's council members, else council.members). Every node sits in one of the ordered phases, every exit names the stopAction it asks of the owner, and todo lists what the owner does per moment (scripts/docs/lib/flow-eval.mjs: phaseView, stopsByAction, todoFor). A fact with \"walk\": true starts false and is set by the edges the walk takes ({\"set\":{fact:true}}). A result is what a path achieves, apart from what the settings allow: it holds only when the walk visits one of its \"by\" steps with one of that step's success outcomes (and its \"when\" holds right after that visit), and is listed only when its \"applies\" holds at the end of the walk, so \"the route in full\" never reports a result the path did not reach (flow-eval.mjs routeFacts). An outcome with cyclesLeft or cyclesUsed (a setting id) is offered only before, or once, that many visits of its step. Doc links are relative to docs/.",
   "version": 1,
-  "factoryVersion": "0.2.127",
+  "factoryVersion": "0.2.128",
   "kinds": {
     "agent": {
       "label": "Agent",
@@ -668,8 +668,8 @@
       "type": "integer",
       "min": 1,
       "max": 50,
-      "default": 3,
-      "help": "Rounds a pair gets before it escalates to the orchestrator (rewrite or takeover, once).",
+      "default": 12,
+      "help": "The safety cap on one pair's council rounds. The progress gate usually ends a pair that gets nowhere before it; then it escalates to the orchestrator (rewrite or takeover, once).",
       "doc": "ai-pipeline/implement-reference.md#limits",
       "checks": [
         {
@@ -742,8 +742,8 @@
       "type": "integer",
       "min": 1,
       "max": 50,
-      "default": 5,
-      "help": "Architecture review rounds before the review escalates.",
+      "default": 12,
+      "help": "The safety cap on the architecture review's rounds. The progress gate usually ends a review that gets nowhere before it.",
       "doc": "ai-pipeline/review.md#the-policy-step-engine-and-policy",
       "checks": [
         {
@@ -816,8 +816,8 @@
       "type": "integer",
       "min": 1,
       "max": 50,
-      "default": 5,
-      "help": "How many rounds the test plan council gets before the stage escalates to a person (any council size).",
+      "default": 12,
+      "help": "The safety cap on the test plan's rounds. The progress gate usually ends a loop that gets nowhere before it.",
       "doc": "ai-pipeline/council.md#configuration",
       "checks": [
         {
@@ -890,8 +890,8 @@
       "type": "integer",
       "min": 1,
       "max": 50,
-      "default": 5,
-      "help": "How many rounds the test automation council gets before the stage escalates to a person (any council size).",
+      "default": 12,
+      "help": "The safety cap on the rounds of test automation. The progress gate usually ends a loop that gets nowhere before it.",
       "doc": "ai-pipeline/council.md#configuration",
       "checks": [
         {
@@ -964,8 +964,8 @@
       "type": "integer",
       "min": 1,
       "max": 50,
-      "default": 3,
-      "help": "How many rounds the PR check gets, in delivery, in an epic, in a CI fix and by hand (--max-rounds overrides it for a run by hand), before it escalates.",
+      "default": 12,
+      "help": "The safety cap on one PR check's rounds, in delivery, in an epic, in a CI fix and by hand (--max-rounds overrides it for a run by hand). The progress gate usually ends a check that gets nowhere before it.",
       "doc": "ai-pipeline/council.md#configuration",
       "checks": [
         {
@@ -1071,6 +1071,72 @@
         },
         {
           "described": "storyWriting.councilPassScore"
+        }
+      ]
+    },
+    {
+      "id": "council.gate.churnRounds",
+      "group": "council",
+      "label": "Churning rounds that are a stall",
+      "kind": "config",
+      "config": "council.gate.churnRounds",
+      "type": "integer",
+      "min": 1,
+      "max": 10,
+      "default": 2,
+      "help": "After every round that did not pass, the progress gate asks whether the loop gets anywhere. This many rounds in a row that only find new problems in the lines the last fix changed, with no better lowest score, are a stall: one fresh attempt, then a person.",
+      "doc": "ai-pipeline/council.md#the-progress-gate-and-the-worth-it-checkpoint",
+      "checks": [
+        {
+          "json": "scripts/pipeline/config.json",
+          "path": "council.gate.churnRounds"
+        },
+        {
+          "described": "council.gate.churnRounds"
+        }
+      ]
+    },
+    {
+      "id": "council.checkpoint.firstRound",
+      "group": "council",
+      "label": "First worth-it checkpoint",
+      "kind": "config",
+      "config": "council.checkpoint.firstRound",
+      "type": "integer",
+      "min": 0,
+      "max": 50,
+      "default": 2,
+      "help": "The council round after which a pair or an architecture review that did not pass asks a judge which open problems are worth fixing now. The rest become follow-ups or are dropped. Lost data, security, crashes and what the ticket asks for are never put off. 0 turns it off.",
+      "doc": "ai-pipeline/council.md#the-progress-gate-and-the-worth-it-checkpoint",
+      "checks": [
+        {
+          "json": "scripts/pipeline/config.json",
+          "path": "council.checkpoint.firstRound"
+        },
+        {
+          "described": "council.checkpoint.firstRound"
+        }
+      ]
+    },
+    {
+      "id": "council.checkpoint.everyRounds",
+      "group": "council",
+      "label": "Rounds between checkpoints",
+      "kind": "config",
+      "config": "council.checkpoint.everyRounds",
+      "type": "integer",
+      "min": 1,
+      "max": 50,
+      "default": 2,
+      "help": "The council rounds from one worth-it checkpoint to the next.",
+      "doc": "ai-pipeline/council.md#the-progress-gate-and-the-worth-it-checkpoint",
+      "checks": [
+        {
+          "json": "scripts/pipeline/config.json",
+          "path": "council.checkpoint.everyRounds"
+        },
+        {
+          "described": "council.checkpoint.everyRounds"
         }
       ]
     },
@@ -2815,7 +2881,7 @@
         "col": 0
       },
       "decision": "resume",
-      "desc": "Continues a run that stopped, from its saved phase, or (requeue) runs again a ticket a person resolved or reopened. A PR that did not open (pr-refused, gate-assessment-failed), or a held PR whose rating failed, replays the delivery from the analysis gate and push, even under needs-human, while the branch is at the head CI proved. A rating or demo media saved for that head is reused. A stopped CI wait resumes there, and implement run <KEY> --comments sends a delivered ticket back to it for a bot's comments. When a hold is still recorded (hold-failed, release-unconfirmed, a held or draft PR) it is released once green, with the CI wait off too.",
+      "desc": "Continues a run that stopped, from its saved phase, or (requeue) runs again a ticket a person resolved or reopened. A PR that did not open (pr-refused, gate-assessment-failed), or a held PR whose rating failed, replays the delivery from the analysis gate and push, even under needs-human, while the branch is at the head CI proved. A rating or demo media saved for that head is reused. A stopped CI wait resumes there, and implement run <KEY> --recheck sends a delivered ticket back to it for one whole PR check, whose fixes are pushed only when it accepts them. When a hold is still recorded (hold-failed, release-unconfirmed, a held or draft PR) it is released once green, with the CI wait off too.",
       "settings": [
         "entry"
       ],
@@ -3054,7 +3120,8 @@
       "kind": "agent",
       "agents": [
         "pair-verifier",
-        "pair-ui-verifier"
+        "pair-ui-verifier",
+        "checkpoint-judge"
       ],
       "councilStages": [
         "pairVerify",
@@ -3123,7 +3190,8 @@
       "label": "Architecture review",
       "kind": "agent",
       "agents": [
-        "architecture-reviewer"
+        "architecture-reviewer",
+        "checkpoint-judge"
       ],
       "councilStages": [
         "architectureReview"
@@ -5676,7 +5744,7 @@
       "outcome": "changes",
       "loop": {
         "budget": "implement.maxCouncilRounds",
-        "text": "loop, at most {implement.maxCouncilRounds} pair rounds"
+        "text": "loop until it passes or stalls twice, at most {implement.maxCouncilRounds} pair rounds"
       }
     },
     {
@@ -5695,7 +5763,7 @@
       "outcome": "block",
       "loop": {
         "budget": "architectureReview.maxCouncilRounds",
-        "text": "loop, a review round"
+        "text": "loop, a review round, at most {architectureReview.maxCouncilRounds}"
       }
     },
     {
@@ -5710,7 +5778,7 @@
       "outcome": "changes",
       "loop": {
         "budget": "architectureReview.maxCouncilRounds",
-        "text": "loop, at most {architectureReview.maxCouncilRounds} review rounds"
+        "text": "loop until it passes or stalls twice, at most {architectureReview.maxCouncilRounds} review rounds"
       }
     },
     {

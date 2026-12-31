@@ -2,7 +2,7 @@ import { writeText } from '../../pipeline/lib/redact.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fsReader } from '../../pipeline/lib/git.mjs';
-import { caseIdsIn, storyMatches, ticketSha } from '../../pipeline/lib/stories.mjs';
+import { caseIdsIn, listStories, storyMatches, ticketSha } from '../../pipeline/lib/stories.mjs';
 import { ticketText } from '../../pipeline/lib/tickets.mjs';
 import { parseFrontMatter, sha, stringifyFrontMatter } from '../../pipeline/lib/util.mjs';
 import { isTestFile, testRoots, testRunners } from './runners.mjs';
@@ -219,3 +219,6 @@ export function automationStatus(config, story, reader = fsReader(config.root)) 
   }
   return { state: 'verified', reasons: [] };
 }
+
+// Whether `id` is a case of one of these tickets with a test that passed as it is in this checkout.
+export const hasPassed = (config, keys, id) => listStories(config).filter((s) => keys.includes(s.key)).some((s) => automationStatus(config, s).state === 'verified' && [...automationFiles(config, s).tests.values()].some((ids) => ids.has(id)));

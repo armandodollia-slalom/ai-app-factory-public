@@ -236,3 +236,12 @@ test('attack 12, the task carries nothing of the fixer\'s argument beyond the de
   assert.match(text, /A behaviour that is merely near the fix, in the same file, convenient, or a reasonable extra is `no`/);
   assert.doesNotMatch(text, /dispute|implementer says|because the fixer/i);
 });
+
+test('two objections on one line are asked and settled apart: the behaviour every member called required stays, the other goes', async () => {
+  const { memory } = sitting({ after: { 1: PARSE }, hunks: [{ file: FILE, start: 1, end: 1 }] });
+  const objection = (member, id, text) => ({ id, severity: 'blocking', action: 'fix', lens: 'acceptance', kind: 'scope', file: FILE, line: 1, text, fix: 'remove it', evidence: `${FILE}:1`, member });
+  const results = [{ member: OPUS, status: 'ok', score: 6, findings: [objection('opus', 'o-1', 'Adds an InvalidArgument response no ticket line asks for')] }, { member: SOL, status: 'ok', score: 6, findings: [objection('sol', 's-1', 'Writes a log message nobody requested')] }];
+  const firstOnly = (task, keys) => keys.map((key, i) => ({ key, answer: i ? 'no' : 'yes', evidence: EVIDENCE }));
+  const { merged } = await settle(results, memory, { opus: firstOnly, sol: firstOnly });
+  assert.deepEqual([merged.findings.map((f) => f.id), merged.earlierRound.map((f) => f.id)], [['s-1'], ['o-1']]);
+});

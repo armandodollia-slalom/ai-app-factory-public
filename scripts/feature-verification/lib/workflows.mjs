@@ -33,12 +33,13 @@ import { storyVersion } from '../../board/lib/source.mjs';
 import { acquireLock, appendJsonl, extractResult, lockHolder, log, nowIso, releaseLock, run, runAsync, selfProcess, sleep, tail } from '../../pipeline/lib/util.mjs';
 import { coveringUnits, expandArgv as expand, fenceLang, planRuns, runnerFor, sharedFixtureErrors, tagError, taggingLines, testRunners } from './runners.mjs';
 import { servicesOfFile } from '../../implement/lib/project.mjs';
-import { PRODUCER, formatGaps, stagePassScore, verifyRound } from './verify.mjs';
+import { COUNCIL_STAGE, PRODUCER, formatGaps, forWriters, stagePassScore, verifyRound } from './verify.mjs';
 import { ownerQuestionsText } from '../../pipeline/lib/intercom.mjs';
 import { decide, guide, producerRun } from '../../pipeline/lib/orchestrator.mjs';
 import { addRequired, requiredFor, requiredProducerText, unmetRequired } from './required.mjs';
 import { resolvesGiven, routeToRole } from '../../pipeline/lib/finding-route.mjs';
 import { councilActionsText, councilFor, councilRounds, fixDeclarationText, fixesFile, guardProtectedTests, lateBox, planCases, protectedTestFinding } from '../../pipeline/lib/council.mjs';
+import { openGate } from '../../pipeline/lib/progress-gate.mjs';
 import { guidanceText, reviewerGuidance } from '../../pipeline/lib/clean-code.mjs';
 import { cleanCodeEvidence } from '../../pipeline/lib/analysis/report.mjs';
 
@@ -249,6 +250,30 @@ export function ownerEscalation(config, story, stage, verdict) {
   return { status: 'escalated', reason: 'owner question' };
 }
 
+// The progress gate of a test loop (progress-gate.mjs), which keeps no cap: a check before the first round, and a round in
+// which the writer changed nothing, are rounds of the gate and not of the loop. `over(facts)` hands it a round that did not
+// pass, `failed(errors)` one the harness's checks ended; true when a person decides, who reads what each round left.
+// `task(feedback)` is what the writer must address, with every round so far when it makes the fresh attempt.
+function testLoop(config, story, kind, { step = null, restart }) {
+  const gate = openGate(config, { stage: COUNCIL_STAGE[kind], story: story.key, step, cwd: config.root, cap: Infinity, restart, log });
+  const rounds = () => `${gate.history()}\n\n${gate.open.map((f) => `- ${f.text ?? f.issue}`).join('\n')}`.trim();
+  const over = (facts) => {
+    const { action, reason } = gate.after(facts);
+    log(`${story.key}: ${reason}${action === 'fresh' ? '; a fresh attempt follows' : ''}`);
+    // not-an-agent: an escalation to a person
+    if (action === 'stop') escalate(config, story, kind, reason, rounds());
+    return action === 'stop';
+  };
+  return {
+    gate,
+    rounds,
+    over,
+    failed: (errors) => over({ open: [{ id: 'harness-check', harness: true, severity: 'blocking', text: errors.join('\n') }] }),
+    judged: (verdict) => over({ council: verdict.council, open: verdict.open }),
+    task: (feedback) => [feedback, gate.freshText].filter(Boolean).join('\n\n') || null,
+  };
+}
+
 export function notPassed(config, score, gaps = [], stage = 'plan') {
   const open = gaps.length;
   return `last round: lowest score ${score ?? 'none'}/10, ${open} open gap(s); passing needs ${stagePassScore(config, stage)}/10 and no open gap`;
@@ -277,22 +302,32 @@ export async function planLoop(config, story, { force = false, resume = false, s
     let firstFeedback = null;
     const late = lateBox();
     const contested = new Set();
-    if (verifyFirst && !force && !resume && initial.state === 'unverified' && !precheckPlan(config, story).errors.length) {
-      const verdict = await verifyRound(config, { stage: 'plan', story, round: 0, producerVersion: 'unchanged', task: planVerifierTask(config, story, readPlan(config, story)), late });
+    const loop = testLoop(config, story, 'plan', { restart: !resume });
+    const { gate } = loop;
+    const stopped = () => (finished('escalated'), { status: 'escalated' });
+    // A resumed plan that is as its verifier last saw it, and only not passed: the council judges it before a planner
+    // writes it again, unless it did that already in this loop.
+    const onlyUnpassed = resume && !seedFeedback && !gate.unchanged() && initial.plan.index?.data['plan-sha'] === planContentSha(initial.plan);
+    if ((onlyUnpassed || (verifyFirst && !resume)) && !force && initial.state === 'unverified' && !precheckPlan(config, story).errors.length) {
+      const verdict = await verifyRound(config, { stage: 'plan', story, round: 0, producerVersion: 'unchanged', task: planVerifierTask(config, story, readPlan(config, story)), late, gate });
       if (verdict.passed) {
         stampIndex(config, story, { 'plan-sha': planContentSha(readPlan(config, story)), 'verified-score': verdict.score, 'verified-bar': stagePassScore(config, 'plan'), 'verified-at': nowIso(), 'verified-by': `as-is/${verdict.verifierVersion}` });
+        gate.passed(gate.nextRound(), 'council');
         clearEscalation(config, story, 'plan');
         finished('verified', { rounds: 0 });
         log(`${story.key}: the edited plan verified ${verdict.score}/10 as it is (no planner run).`);
         return { status: 'verified', rounds: 0 };
       }
       // route: resolvesGiven (the plan verifier's gaps of a changed plan are the planner's)
-      if (!verdict.error) firstFeedback = `The plan was edited after verification (by a PR check fix) and the verifier found gaps. Fix only these; keep everything else as it is:\n${formatGaps(verdict.gaps)}`;
+      const gaps = forWriters(verdict.gaps);
+      if (gaps.length) firstFeedback = `The verifier judged the plan as it is and found gaps. Fix only these; keep everything else as it is:\n${formatGaps(gaps)}`;
+      if (!verdict.ownerQuestions?.length && loop.judged(verdict)) return stopped();
     }
     const keptSnapshot = new Map(keptCases(readPlan(config, story)).map((c) => [c.file, fs.readFileSync(path.join(config.root, c.file), 'utf8')]));
     const mode = initial.state === 'missing' ? 'create' : 'update';
     const storyDiff = mode === 'update' ? storyDiffSince(config, story, initial.plan.index?.data['story-sha']) : null;
-    let feedback = resume ? resumeFeedback('plan', saved?.feedback ?? seedFeedback) : (seedFeedback ?? firstFeedback);
+    let feedback = resume && !firstFeedback ? resumeFeedback('plan', saved?.feedback ?? seedFeedback) : (seedFeedback ?? firstFeedback);
+    let producerVersion = 'unchanged';
     let lastGaps = [];
     let lastScore = null;
     // The stage's orchestrator decides who writes the plan: the test planner, or itself (kept on resume).
@@ -306,29 +341,39 @@ export async function planLoop(config, story, { force = false, resume = false, s
       run: (o) => runAgent(config, { ...o, timeoutSec: config.featureVerification.timeoutsSec.plan }),
     });
     const selfDo = led.decision === 'self' ? led : null;
-    for (let round = Math.min(saved?.round ?? 1, maxRounds); round <= maxRounds; round++) {
+    const first = Math.min(saved?.round ?? 1, maxRounds);
+    for (let round = first; round <= maxRounds; round++) {
       updateState(config, story.key, (s) => (s.plan.progress = { round, feedback, orchestrator: led }));
-      log(`${story.key}: plan round ${round}/${maxRounds} (${mode})${selfDo ? ', written by the orchestrator' : ''}`);
-      const producer = runAgent(config, {
-        mode: 'write',
-        timeoutSec: config.featureVerification.timeoutsSec.plan,
-        usage: { stage: 'plan', story: story.key, round },
-        ...producerRun(config, { agent: PRODUCER.plan, selfDo, task: planTask(config, story, { mode: round === 1 ? mode : 'update', reasons: initial.reasons, storyDiff, feedback }) + declareFixes(config, story, 'testPlan', lastGaps) }),
-      });
-      if (!producer.ok) {
-        feedback = `The previous run ${producer.timedOut ? 'timed out' : `failed (exit ${producer.status})`}. Finish the plan.`;
-        continue;
-      }
-      stampIndex(config, story, { 'plan-sha': undefined, 'verified-score': undefined, 'verified-bar': undefined, 'verified-at': undefined, 'verified-by': undefined });
-      // A kept case the planner removed or rewrote is put back as it was.
-      for (const [file, text] of keptSnapshot) {
-        const abs = path.join(config.root, file);
-        // Removed or rewritten in any way (council C6: a rewrite that kept the marker escaped the old check).
-        if (!fs.existsSync(abs) || fs.readFileSync(abs, 'utf8') !== text) {
-          fs.mkdirSync(path.dirname(abs), { recursive: true });
-          writeText(abs, text);
-          log(`${story.key}: restored ${path.basename(file)}, a case kept for an upheld PR check finding, after the planner removed or changed it`);
+      // After a round without a verdict only the verifier runs again.
+      const writes = !gate.sitsAgain;
+      let said = null;
+      if (writes) {
+        const writer = gate.freshText ? null : selfDo;
+        log(`${story.key}: plan round ${round}/${maxRounds} (${mode})${writer ? ', written by the orchestrator' : ''}`);
+        const producer = runAgent(config, {
+          mode: 'write',
+          timeoutSec: config.featureVerification.timeoutsSec.plan,
+          usage: { stage: 'plan', story: story.key, round },
+          ...producerRun(config, { agent: PRODUCER.plan, selfDo: writer, task: planTask(config, story, { mode: round === 1 ? mode : 'update', reasons: initial.reasons, storyDiff, feedback: loop.task(feedback) }) + declareFixes(config, story, 'testPlan', lastGaps) }),
+        });
+        if (!producer.ok) {
+          feedback = `The previous run ${producer.timedOut ? 'timed out' : `failed (exit ${producer.status})`}. Finish the plan.`;
+          if (loop.failed([feedback])) return stopped();
+          continue;
         }
+        stampIndex(config, story, { 'plan-sha': undefined, 'verified-score': undefined, 'verified-bar': undefined, 'verified-at': undefined, 'verified-by': undefined });
+        // A kept case the planner removed or rewrote is put back as it was.
+        for (const [file, text] of keptSnapshot) {
+          const abs = path.join(config.root, file);
+          // Removed or rewritten in any way (council C6: a rewrite that kept the marker escaped the old check).
+          if (!fs.existsSync(abs) || fs.readFileSync(abs, 'utf8') !== text) {
+            fs.mkdirSync(path.dirname(abs), { recursive: true });
+            writeText(abs, text);
+            log(`${story.key}: restored ${path.basename(file)}, a case kept for an upheld PR check finding, after the planner removed or changed it`);
+          }
+        }
+        producerVersion = producer.version;
+        said = producer;
       }
       tidyPlan(config, story);
       const pre = precheckPlan(config, story);
@@ -339,20 +384,26 @@ export async function planLoop(config, story, { force = false, resume = false, s
         // (council C9 proof run: sad cases added for the check were rejected as invented, removed, and demanded again).
         // not-an-agent: harness checks; the gaps it repeats were routed in their round (resolvesGiven)
         feedback = `Structural check failed:\n${pre.errors.map((e) => `- ${e}`).join('\n')}${lastGaps.length ? `\n\nThe verifier's points from the last verified round still apply; do not undo them:\n${formatGaps(lastGaps)}` : ''}`;
+        if (loop.failed(pre.errors)) return stopped();
         continue;
       }
-      logPlanDecision(config, story, round, producer, feedback);
+      if (said && round > first && gate.unchanged()) {
+        if (loop.over({ noChange: { reason: extractResult(said.output)?.summary } })) return stopped();
+        continue;
+      }
+      if (said) logPlanDecision(config, story, round, said, feedback);
       // One council sitting a round: a council that passes once verifies the plan.
       const verdict = await verifyRound(config, {
         stage: 'plan',
         story,
         round,
-        producerVersion: producer.version,
+        producerVersion,
         task: planVerifierTask(config, story, readPlan(config, story)),
         late,
+        gate,
       });
       if (verdict.error) {
-        feedback = null;
+        if (loop.over({})) return stopped();
         continue;
       }
       const owner = ownerEscalation(config, story, 'plan', verdict);
@@ -367,14 +418,15 @@ export async function planLoop(config, story, { force = false, resume = false, s
           'verified-score': verdict.score,
           'verified-bar': stagePassScore(config, 'plan'),
           'verified-at': nowIso(),
-          'verified-by': `${PRODUCER.plan}@${producer.version}/${verdict.verifierVersion}`,
+          'verified-by': `${PRODUCER.plan}@${producerVersion}/${verdict.verifierVersion}`,
         });
+        gate.passed(gate.nextRound(), 'council');
         clearEscalation(config, story, 'plan');
         finished('verified', { rounds: round });
         log(`${story.key}: plan verified ${verdict.score}/10 after ${round} round(s).`);
         return { status: 'verified', rounds: round };
       }
-      lastGaps = verdict.gaps;
+      lastGaps = forWriters(verdict.gaps);
       lastScore = verdict.score;
       const repeated = repeatedContradictions(verdict, contested);
       if (repeated.length) {
@@ -386,14 +438,14 @@ export async function planLoop(config, story, { force = false, resume = false, s
       // The planner gets the gaps a plan change resolves; a gap its verifier says only production code resolves is named
       // as not the planner's (it stays in the verdict and the escalation).
       // route: resolvesGiven
-      const notPlan = verdict.gaps.filter((g) => { const r = resolvesGiven(g); return r.length > 0 && !r.includes('plan') && !r.includes('tests'); });
-      const planOwn = verdict.gaps.filter((g) => !notPlan.includes(g));
+      const notPlan = lastGaps.filter((g) => { const r = resolvesGiven(g); return r.length > 0 && !r.includes('plan') && !r.includes('tests'); });
+      const planOwn = lastGaps.filter((g) => !notPlan.includes(g));
       feedback = `The verifier scored the plan ${verdict.score}/10. Fix every gap:\n${formatGaps(planOwn)}${notPlan.length ? `\n\nNot for the plan (a production change resolves them; do not act on them): ${notPlan.map((g) => g.case ?? g.detail).join('; ')}` : ''}${councilNotes(verdict)}`;
+      if (loop.judged(verdict)) return stopped();
     }
     // not-an-agent: an escalation to a person
-    escalate(config, story, 'plan', `plan did not pass in ${maxRounds} rounds (${notPassed(config, lastScore, lastGaps)})`, lastGaps.length ? formatGaps(lastGaps) : feedback ?? '');
-    finished('escalated');
-    return { status: 'escalated' };
+    escalate(config, story, 'plan', `plan did not pass in ${maxRounds} rounds (${notPassed(config, lastScore, lastGaps)})`, loop.rounds());
+    return stopped();
   } finally {
     releaseLock(lock);
   }
@@ -477,7 +529,7 @@ async function testsAnalysis(config, base, testFiles) {
 export async function precheckAutomation(config, story, { skipTests = false, fix = true, fullProjects = true, e2e: runE2e = true, teststack = defaultSlotDeps.teststack } = {}) {
   const errors = [];
   const status = planStatus(config, story);
-  if (status.state !== 'verified') errors.push(`Plan for ${story.key} is ${status.state}: ${status.reasons.join('; ')}.`);
+  if (status.state !== 'verified') errors.push(`${planLine(story)} ${status.state}: ${status.reasons.join('; ')}.`);
   const planIds = new Set(status.plan.cases.map((c) => c.data.id).filter(Boolean));
   const { tests, scenarioDir, scenario } = automationFiles(config, story);
   const covered = new Set([...tests.values()].flatMap((ids) => [...ids]));
@@ -788,6 +840,9 @@ function markAutomationVerified(config, story, score) {
   clearEscalation(config, story, 'automation');
 }
 
+// How the tests' checks begin what they say of a plan that is not verified.
+const planLine = (story) => `Plan for ${story.key} is`;
+
 // What the stage's orchestrator is asked about the tests' work: the story, its cases, the tests so far and what they must
 // address now.
 const automationAsk = (config, story, feedback) => ({
@@ -832,7 +887,12 @@ async function automationPass(config, story, { skipTests, maxRounds, targetHash,
   const council = councilFor(config, 'testAutomation');
   const late = lateBox();
   const contested = new Set();
-  let feedback = resume ? resumeFeedback('automation', saved?.feedback) : null;
+  const loop = testLoop(config, story, 'automation', { step: targetHash, restart: !saved });
+  const { gate } = loop;
+  const stopped = { status: 'escalated' };
+  // The plan has passed (above), so what a check of the interrupted run said of it is not true any more.
+  const saidBefore = saved?.feedback?.replaceAll(new RegExp(`^- ${planLine(story)}.*\\n?`, 'gm'), '').replace(/^Deterministic checks failed:\n(?!- )/, '').trim();
+  let feedback = resume ? resumeFeedback('automation', saidBefore) : null;
   let lastGaps = [];
   let lastScore = null;
   // The last verifier round's gaps stay in the feedback until a verifier round runs again, so a
@@ -845,18 +905,20 @@ async function automationPass(config, story, { skipTests, maxRounds, targetHash,
   if (verifyFirst && !resume && automationFiles(config, story).tests.size) {
     const pre = await precheckAutomation(config, story, { skipTests, fullProjects: !scoped });
     if (!pre.errors.length) {
-      const verdict = await verifyRound(config, { stage: 'automation', story, round: 0, producerVersion: 'unchanged', task: automationVerifierTask(config, story, pre.tests, pre.evidence, pre.cleanCode), uiCases: uiCaseIds(pre.evidence, story.key), late });
+      const verdict = await verifyRound(config, { stage: 'automation', story, round: 0, producerVersion: 'unchanged', task: automationVerifierTask(config, story, pre.tests, pre.evidence, pre.cleanCode), uiCases: uiCaseIds(pre.evidence, story.key), late, gate });
       if (verdict.passed) {
+        gate.passed(gate.nextRound(), 'council');
         markAutomationVerified(config, story, verdict.score);
         log(`${story.key}: the changed tests verified ${verdict.score}/10 as they are (no automation agent run).`);
         return { status: 'verified', rounds: 0 };
       }
       if (!verdict.error) {
-        lastGaps = verdict.gaps;
+        lastGaps = forWriters(verdict.gaps);
         lastScore = verdict.score;
         // route: productGapsOf
-        feedback = `The tests were changed after verification and no longer pass the verifier:\n${formatGaps(verdict.gaps.filter((g) => g.root_stage !== 'plan' && !productGapsOf([g]).length))}`;
+        feedback = `The tests were changed after verification and no longer pass the verifier:\n${formatGaps(lastGaps.filter((g) => g.root_stage !== 'plan' && !productGapsOf([g]).length))}`;
       }
+      if (!verdict.ownerQuestions?.length && loop.judged(verdict)) return stopped;
     } else {
       logPrecheck(config, 'automation', story, 0, pre.errors);
       log(`${story.key}: the changed tests fail the deterministic checks as they are; the automation agent fixes them.`);
@@ -866,64 +928,77 @@ async function automationPass(config, story, { skipTests, maxRounds, targetHash,
   const led = saved?.orchestrator ?? await automationLead(config, story, feedback);
   const selfDo = led.decision === 'self' ? led : null;
   const first = Math.min(saved?.round ?? 1, maxRounds);
+  let producerVersion = 'unchanged';
+  let given = [];
   for (let round = first; round <= maxRounds; round++) {
-    const given = await roundGuidance(config, story, led, { fresh: decisionRound(round, first, saved), feedback });
-    const guidance = guidanceText(given);
     updateState(config, story.key, (s) => (s.automation.progress = { hash: targetHash, round, feedback, orchestrator: led }));
-    const mode = automationFiles(config, story).tests.size ? 'update' : 'create';
-    log(`${story.key}: automation round ${round}/${maxRounds} (${mode})${selfDo ? ', written by the orchestrator' : ''}`);
-    const roundStart = git(config.root, ['rev-parse', 'HEAD']).stdout.trim();
-    const producer = await withAgentSlot(config, story.key, (slotEnv) => runAgent(config, {
-      mode: 'write',
-      timeoutSec: config.featureVerification.timeoutsSec.automation,
-      usage: { stage: 'automation', story: story.key, round },
-      extraEnv: slotEnv,
-      ...producerRun(config, { agent: PRODUCER.automation, selfDo, task: automationTask(config, story, { mode, feedback, implFiles }) + (guidance ? `\n\n${guidance}` : '') + (council ? `\n\n${councilActionsText({ refuse: 'say so in your result', owns: false })}` : '') + declareFixes(config, story, 'testAutomation', lastGaps) }),
-    }));
-    // No stack slot came free in time: the stage stops and says why rather than test against another checkout's stack.
-    if (producer?.noSlot) {
-      escalate(config, story, 'automation', 'no free test-stack slot', producer.noSlot);
-      return { status: 'escalated', reason: producer.noSlot };
-    }
-    const reported = extractResult(producer.output);
-    // The test writer's own bug reports are routed too: a "bug" that a test resolves (it names a missing test) stays
-    // with test automation; only production defects go to the implementer.
-    // route: routeToRole
-    const claimed = reported?.status === 'product-bug' ? routeToRole((Array.isArray(reported.bugs) ? reported.bugs : []).map((b) => ({ ...b, issue: [b.case, b.reason].filter(Boolean).join(': ') })), 'implementer') : null;
-    if (claimed && !claimed.mine.length && claimed.elsewhere.length) {
-      log(`${story.key}: the test writer reported ${claimed.elsewhere.length} "bug(s)" that only a test resolves; they stay with test automation`);
-      feedback = `What you reported as implementation bugs is resolved by tests, which are yours to write:\n${formatBugs(claimed.elsewhere)}`;
-      continue;
-    }
-    if (reported?.status === 'product-bug') {
-      const bugs = claimed.mine.length ? claimed.mine.map(({ issue: _issue, resolves: _resolves, ...b }) => b) : Array.isArray(reported.bugs) ? reported.bugs : [];
-      logDecision(config, {
-        stage: 'automation',
-        story: story.key,
-        round,
-        agent: PRODUCER.automation,
-        agentVer: producer.version,
-        subject: 'implementer',
-        decision: 'product-bug',
-        reason: reported.summary ?? `${bugs.length} implementation bug(s)`,
-        items: normalizeBugs(bugs),
-      });
-      // not-an-agent: an escalation to a person
-      escalate(config, story, 'automation', 'tests found implementation bugs', formatBugs(bugs));
-      return { status: 'product-bug', bugs };
-    }
-    // With a council (which can ask for tests to be deleted), a protected test the agent deleted is put back and the round
-    // fails with a finding the agent answers next round.
-    const restored = council && roundStart ? guardProtectedTests({ cwd: config.root, from: roundStart, keys: [story.key], cases: planCases(config.root, config.featureVerification.plansDir, story.key) }) : [];
-    if (restored.length) {
-      log(`${story.key}: restored ${restored.length} protected test file(s) the automation agent changed: ${restored.map((v) => v.file).join(', ')}`);
-      logPrecheck(config, 'automation', story, round, restored.map((v) => protectedTestFinding(v).issue));
-      feedback = withOpenGaps(`Protected tests were deleted and have been restored:\n${restored.map((v) => `- ${protectedTestFinding(v).issue} ${protectedTestFinding(v).fix}`).join('\n')}`);
-      continue;
-    }
-    if (!producer.ok) {
-      feedback = withOpenGaps(`The previous run ${producer.timedOut ? 'timed out' : `failed (exit ${producer.status})`}. Finish the tests.`);
-      continue;
+    // After a round without a verdict only the verifier runs again.
+    let said = null;
+    if (!gate.sitsAgain) {
+      const writer = gate.freshText ? null : selfDo;
+      const told = loop.task(feedback);
+      given = await roundGuidance(config, story, led, { fresh: decisionRound(round, first, saved), feedback });
+      const guidance = guidanceText(given);
+      const mode = automationFiles(config, story).tests.size ? 'update' : 'create';
+      log(`${story.key}: automation round ${round}/${maxRounds} (${mode})${writer ? ', written by the orchestrator' : ''}`);
+      const roundStart = git(config.root, ['rev-parse', 'HEAD']).stdout.trim();
+      const producer = await withAgentSlot(config, story.key, (slotEnv) => runAgent(config, {
+        mode: 'write',
+        timeoutSec: config.featureVerification.timeoutsSec.automation,
+        usage: { stage: 'automation', story: story.key, round },
+        extraEnv: slotEnv,
+        ...producerRun(config, { agent: PRODUCER.automation, selfDo: writer, task: automationTask(config, story, { mode, feedback: told, implFiles }) + (guidance ? `\n\n${guidance}` : '') + (council ? `\n\n${councilActionsText({ refuse: 'say so in your result', owns: false })}` : '') + declareFixes(config, story, 'testAutomation', lastGaps) }),
+      }));
+      // No stack slot came free in time: the stage stops and says why rather than test against another checkout's stack.
+      if (producer?.noSlot) {
+        escalate(config, story, 'automation', 'no free test-stack slot', producer.noSlot);
+        return { status: 'escalated', reason: producer.noSlot };
+      }
+      const reported = extractResult(producer.output);
+      // The test writer's own bug reports are routed too: a "bug" that a test resolves (it names a missing test) stays
+      // with test automation; only production defects go to the implementer.
+      // route: routeToRole
+      const claimed = reported?.status === 'product-bug' ? routeToRole((Array.isArray(reported.bugs) ? reported.bugs : []).map((b) => ({ ...b, issue: [b.case, b.reason].filter(Boolean).join(': ') })), 'implementer') : null;
+      if (claimed && !claimed.mine.length && claimed.elsewhere.length) {
+        log(`${story.key}: the test writer reported ${claimed.elsewhere.length} "bug(s)" that only a test resolves; they stay with test automation`);
+        feedback = `What you reported as implementation bugs is resolved by tests, which are yours to write:\n${formatBugs(claimed.elsewhere)}`;
+        if (loop.failed([feedback])) return stopped;
+        continue;
+      }
+      if (reported?.status === 'product-bug') {
+        const bugs = claimed.mine.length ? claimed.mine.map(({ issue: _issue, resolves: _resolves, ...b }) => b) : Array.isArray(reported.bugs) ? reported.bugs : [];
+        logDecision(config, {
+          stage: 'automation',
+          story: story.key,
+          round,
+          agent: PRODUCER.automation,
+          agentVer: producer.version,
+          subject: 'implementer',
+          decision: 'product-bug',
+          reason: reported.summary ?? `${bugs.length} implementation bug(s)`,
+          items: normalizeBugs(bugs),
+        });
+        // not-an-agent: an escalation to a person
+        escalate(config, story, 'automation', 'tests found implementation bugs', formatBugs(bugs));
+        return { status: 'product-bug', bugs };
+      }
+      // With a council (which can ask for tests to be deleted), a protected test the agent deleted is put back and the round
+      // fails with a finding the agent answers next round.
+      const restored = council && roundStart ? guardProtectedTests({ cwd: config.root, from: roundStart, keys: [story.key], cases: planCases(config.root, config.featureVerification.plansDir, story.key) }) : [];
+      if (restored.length) {
+        log(`${story.key}: restored ${restored.length} protected test file(s) the automation agent changed: ${restored.map((v) => v.file).join(', ')}`);
+        logPrecheck(config, 'automation', story, round, restored.map((v) => protectedTestFinding(v).issue));
+        feedback = withOpenGaps(`Protected tests were deleted and have been restored:\n${restored.map((v) => `- ${protectedTestFinding(v).issue} ${protectedTestFinding(v).fix}`).join('\n')}`);
+        if (loop.failed(restored.map((v) => protectedTestFinding(v).issue))) return stopped;
+        continue;
+      }
+      if (!producer.ok) {
+        feedback = withOpenGaps(`The previous run ${producer.timedOut ? 'timed out' : `failed (exit ${producer.status})`}. Finish the tests.`);
+        if (loop.failed([`the test writer's run ${producer.timedOut ? 'timed out' : `failed (exit ${producer.status})`}`])) return stopped;
+        continue;
+      }
+      producerVersion = producer.version;
+      said = producer;
     }
     const pre = await precheckAutomation(config, story, { skipTests, fullProjects: fullEveryRound(config) });
     const noSlot = pre.errors.find((e) => e.startsWith(NO_SLOT));
@@ -935,11 +1010,19 @@ async function automationPass(config, story, { skipTests, maxRounds, targetHash,
     if (pre.errors.length) {
       logPrecheck(config, 'automation', story, round, pre.errors);
       feedback = withOpenGaps(`Deterministic checks failed:\n${pre.errors.map((e) => `- ${e}`).join('\n')}`);
+      if (loop.failed(pre.errors)) return stopped;
+      continue;
+    }
+    if (said && round > first && gate.unchanged()) {
+      if (loop.over({ noChange: { reason: extractResult(said.output)?.summary } })) return stopped;
       continue;
     }
     // One council sitting a round: a council that passes once verifies the tests.
-    const verdict = await verifyRound(config, { stage: 'automation', story, round, producerVersion: producer.version, task: automationVerifierTask(config, story, pre.tests, pre.evidence, pre.cleanCode, given), uiCases: uiCaseIds(pre.evidence, story.key), late });
-    if (verdict.error) continue;
+    const verdict = await verifyRound(config, { stage: 'automation', story, round, producerVersion, task: automationVerifierTask(config, story, pre.tests, pre.evidence, pre.cleanCode, given), uiCases: uiCaseIds(pre.evidence, story.key), late, gate });
+    if (verdict.error) {
+      if (loop.over({})) return stopped;
+      continue;
+    }
     const owner = ownerEscalation(config, story, 'automation', verdict);
     if (owner) return owner;
     if (verdict.passed && !fullEveryRound(config) && !skipTests && !scoped) {
@@ -948,15 +1031,17 @@ async function automationPass(config, story, { skipTests, maxRounds, targetHash,
       if (full.errors.length) {
         logPrecheck(config, 'automation', story, round, full.errors);
         feedback = `The verifier approved the tests, but the whole test projects fail as CI runs them:\n${full.errors.map((e) => `- ${e}`).join('\n')}`;
+        if (loop.failed(full.errors)) return stopped;
         continue;
       }
     }
     if (verdict.passed) {
+      gate.passed(gate.nextRound(), 'council');
       markAutomationVerified(config, story, verdict.score);
       log(`${story.key}: automated tests verified ${verdict.score}/10 after ${round} round(s).`);
       return { status: 'verified', rounds: round };
     }
-    lastGaps = verdict.gaps;
+    lastGaps = forWriters(verdict.gaps);
     lastScore = verdict.score;
     // A gap only a production change can close (the verifier says `resolves: code`: the test is right, the code is wrong)
     // does not go back to the test writer, who cannot change the code: it is a product bug for the implementer.
@@ -974,7 +1059,8 @@ async function automationPass(config, story, { skipTests, maxRounds, targetHash,
       escalate(config, story, 'automation', 'council members contradict each other', `The test automation verifier council disagrees on ${repeated.join('; ')} two rounds running, and the evidence has not settled it. The ticket's owner decides.\n\n${formatGaps(verdict.gaps)}`);
       return { status: 'escalated', reason: 'council members contradict each other' };
     }
-    const planGaps = verdict.gaps.filter((g) => g.root_stage === 'plan');
+    if (loop.judged(verdict)) return stopped;
+    const planGaps = lastGaps.filter((g) => g.root_stage === 'plan');
     if (planGaps.length) {
       log(`${story.key}: ${planGaps.length} gap(s) trace back to the plan; sending them to the plan agent.`);
       // route: productGapsOf (root_stage plan: the verifier traced them to the cases)
@@ -982,11 +1068,11 @@ async function automationPass(config, story, { skipTests, maxRounds, targetHash,
       if (plan.status !== 'verified') return { status: 'blocked-on-plan' };
     }
     // route: productGapsOf (above: gaps only production code closes went to the implementer as product bugs)
-    feedback = `The verifier scored the tests ${verdict.score}/10. Fix every gap:\n${formatGaps(verdict.gaps.filter((g) => g.root_stage !== 'plan'))}${planGaps.length ? '\n\nThe plan was also updated to fix case-level problems; re-read the case files.' : ''}${councilNotes(verdict)}`;
+    feedback = `The verifier scored the tests ${verdict.score}/10. Fix every gap:\n${formatGaps(lastGaps.filter((g) => g.root_stage !== 'plan'))}${planGaps.length ? '\n\nThe plan was also updated to fix case-level problems; re-read the case files.' : ''}${councilNotes(verdict)}`;
   }
   // not-an-agent: an escalation to a person
-  escalate(config, story, 'automation', `tests did not pass in ${maxRounds} rounds (${notPassed(config, lastScore, lastGaps, 'automation')})`, lastGaps.length ? formatGaps(lastGaps) : feedback ?? '');
-  return { status: 'escalated' };
+  escalate(config, story, 'automation', `tests did not pass in ${maxRounds} rounds (${notPassed(config, lastScore, lastGaps, 'automation')})`, loop.rounds());
+  return stopped;
 }
 
 // ---------------------------------------------------------------------------------------------

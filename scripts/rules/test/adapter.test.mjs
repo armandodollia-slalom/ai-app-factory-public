@@ -320,8 +320,17 @@ test('the adapter runs as the gate runs it before its council: one that does not
   assert.match(s.fake.prompts(), /Invalid field `trim`/, 'the writer\'s second round has the gate\'s words');
   assert.deepEqual(readMetricsLocal(s.config, 'council-rounds.jsonl').filter((x) => x.stage === 'testAutomation').map((x) => x.pass), [true], 'the council reviewed only the adapter that runs');
 
+  // A verifier that gives no score is no gap of the adapter: its writer hears nothing of it.
+  const u = boardRepo(t, { 'test-automation': [{ writeFiles: files }], 'test-automation-verifier': [{ result: { summary: 's', gaps: [] } }, { result: { score: 10, summary: 'ok', gaps: [] } }] });
+  assert.equal((await writeAdapter(u.config, findRule(u.config, 'RULE-1'), { trial: async () => null })).status, 'review');
+  assert.doesNotMatch(u.fake.prompts(), /The council's findings from round 1/);
+
   const n = boardRepo(t, ADAPTER_SCRIPT);
-  const never = await writeAdapter(n.config, findRule(n.config, 'RULE-1'), { trial: async () => broken });
+  // Its rounds are few whatever test automation's safety cap is: no progress gate watches them.
+  n.config.testAutomation = { ...n.config.testAutomation, maxCouncilRounds: 12 };
+  let tried = 0;
+  const never = await writeAdapter(n.config, findRule(n.config, 'RULE-1'), { trial: async () => (tried++, broken) });
+  assert.equal(tried, 5);
   assert.deepEqual([never.status, never.reason], ['not-passed', broken]);
   assert.equal(n.fake.calls()['test-automation-verifier'] ?? 0, 0, 'the council never reviews an adapter that does not run');
   assert.equal(Object.keys(n.gh().issues).length, 0, 'no review is opened');

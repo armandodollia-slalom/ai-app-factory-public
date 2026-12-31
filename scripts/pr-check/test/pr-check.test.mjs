@@ -7,12 +7,19 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, before, beforeEach, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { seedTicket } from '../../pipeline/test/fixtures/tickets.mjs';
+import { seedTicket, seedVerifiedCase } from '../../pipeline/test/fixtures/tickets.mjs';
 import { videoLinks } from '../lib/github.mjs';
 import { scoreRound } from '../lib/loop.mjs';
 import { leftToPeople } from '../../pipeline/lib/set-aside.mjs';
 import { subtitlesUrl, videoExtension } from '../lib/video.mjs';
+import { handChecksFromPrBody } from '../../board/lib/pr-lists.mjs';
+import { automationSha, hasPassed, stampIndex } from '../../feature-verification/lib/plans.mjs';
+import { refreshLeftToPeople } from '../../implement/lib/follow-ups.mjs';
+import { removeUnpushed } from '../../implement/lib/gitops.mjs';
+import { loadConfig } from '../../pipeline/lib/config.mjs';
+import { listStories } from '../../pipeline/lib/stories.mjs';
 import { trackedStreamFiles } from '../../pipeline/lib/state.mjs';
+import { sha } from '../../pipeline/lib/util.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const source = path.resolve(here, '..', '..', '..');
@@ -89,6 +96,8 @@ const clean = (lens) => ({ result: { lens, score: 10, summary: 'ok', coverage: l
 const expiredCoupon = { severity: 'blocking', title: 'Expired coupon is accepted', detail: 'AC 2 says 400', evidence: 'src/Basket/Coupons.cs:1', requirement: 'AC 2', fix: 'reject expired coupons' };
 const upheldRound = { result: { score: 6, lensScores: { acceptance: 6 }, summary: 'AC 2 unmet', rulings: [{ id: 'ACC-1-1', ruling: 'upheld', severity: 'blocking', reason: 'conceded', fix: 'reject expired coupons' }] } };
 
+const DEMO = { key: 'DEMO-1', slug: 'DEMO-1-apply-coupon', text: '# DEMO-1 Apply coupon\n\nAC 1: a valid coupon gives 10% off. AC 2: an expired coupon is rejected with 400.\n' };
+
 before(() => {
   repo = fs.mkdtempSync(path.join(os.tmpdir(), 'pr-check-e2e-'));
   scriptFile = path.join(repo, '..', `${path.basename(repo)}-agent.json`);
@@ -104,7 +113,7 @@ before(() => {
   // The clean-code skill the writers' and orchestrators' prompts are built from (it includes the council skill's lists).
   for (const skill of ['clean-code', 'council']) fs.cpSync(path.join(source, 'skills', skill), path.join(repo, 'skills', skill), { recursive: true });
   write('.gitignore', '.factory/state/\n.factory/metrics/\n');
-  seedTicket(repo, { key: 'DEMO-1', slug: 'DEMO-1-apply-coupon', text: '# DEMO-1 Apply coupon\n\nAC 1: a valid coupon gives 10% off. AC 2: an expired coupon is rejected with 400.\n' });
+  seedTicket(repo, DEMO);
   sh('git', ['init', '-q', '-b', 'main']);
   sh('git', ['config', 'user.email', 'fv@example.com']);
   sh('git', ['config', 'user.name', 'Feature verification Test']);
@@ -320,7 +329,7 @@ test('sol-07 r2: each PR check fix round gets its own guidance; the decision of 
     'pr-check-style': [clean('style')],
     'pr-check-defender': [{ result: { responses: [{ id: 'ACC-1-1', position: 'concede', argument: 'true' }] } }, { result: { responses: [{ id: 'FLOW-2-1', position: 'concede', argument: 'true' }] } }],
     'pr-check-judge': [upheldRound, { result: { score: 6, lensScores: { flow: 6 }, summary: 'tax', rulings: [{ id: 'FLOW-2-1', ruling: 'upheld', severity: 'blocking', reason: 'conceded', fix: 'use the configured tax rate' }] } }, { result: { score: 10, lensScores: {}, summary: 'ok', rulings: [] } }],
-    'pr-check-fixer': [{ writeImpl: 'src/Basket/Coupons.cs', result: { fixed: ['ACC-1-1'], notFixed: [], summary: 'reject expired' } }, { writeFiles: { 'src/Basket/Coupons.cs': '// coupons, expiry and tax\n' }, result: { fixed: ['FLOW-2-1'], notFixed: [], summary: 'tax from settings' } }],
+    'pr-check-fixer': [{ writeFiles: { 'src/Basket/Coupons.cs': '// coupons and expiry\n' }, result: { fixed: ['ACC-1-1'], notFixed: [], summary: 'reject expired' } }, { writeFiles: { 'src/Basket/Coupons.cs': '// coupons, expiry and tax\n' }, result: { fixed: ['FLOW-2-1'], notFixed: [], summary: 'tax from settings' } }],
     'stage-orchestrator': [
       { result: { decision: 'delegate', reason: 'the fixer has the context', guidance: [{ what: 'the coupon expiry check', where: 'src/Basket/Coupons.cs:1', do: 'change' }] } },
       { result: { guidance: [{ what: 'the configured tax rate', where: 'src/Basket/TaxOptions.cs:7', do: 'reuse' }] } },
@@ -380,6 +389,7 @@ test('every problem a reviewer sets aside is ruled on by the judge: fixed here, 
     assert.equal(next.verdict, 'PASS');
     // The judge sees the checks the PR lists already, so it adds only what is new.
     assert.match(judgePrompt(), /## Checks by hand already listed[^]*\n- \[ \] Print a coupon in TEST and look at the total\./);
+    assert.match(judgePrompt(), /\*\*dismissed\*\* with `handCheck`[^\n]*passing cases[^\n]*none of them reached[^]*## Checks by hand already listed[^]*no passing case/, 'and only for what the tests did not reach');
     assert.deepEqual([next.followUps, next.handChecks], [[], []]);
     // The PR is written from every check of the run, so what the first check left to people is still on it.
     const left = leftToPeople({ root: repo, stateDir: '.factory/state', metricsDir: '.factory/metrics' }, ['DEMO-1']);
@@ -393,7 +403,7 @@ test('every problem a reviewer sets aside is ruled on by the judge: fixed here, 
 // A CI fixing round's check runs after the PR opened: what it leaves to people must reach the open PR.
 test('a check pushed to an open PR writes what it leaves to people into the PR\'s body', () => {
   const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'gh-'));
-  const [prFile, sent] = ['pr.json', 'body.md'].map((f) => path.join(bin, f));
+  const [prFile, sent, commentFile] = ['pr.json', 'body.md', 'comment.md'].map((f) => path.join(bin, f));
   fs.writeFileSync(prFile, JSON.stringify({ number: 7, url: 'https://github.com/acme/shop/pull/7', title: 'DEMO-1', body: 'Implements DEMO-1.\n\n<!-- check-by-hand:start -->\n## Check by hand\n\n- [x] Scan one in PROD\n<!-- check-by-hand:end -->', state: 'OPEN', isDraft: true, headRefName: 'feature/DEMO-1', baseRefName: 'main', headRefOid: sh('git', ['rev-parse', 'HEAD']).trim(), labels: [], author: { login: 'me' }, isCrossRepository: false }));
   const gh = `#!${process.execPath}
 const fs = require('fs');
@@ -403,6 +413,9 @@ if (a[0] === 'pr' && a[1] === 'view') {
   if (fs.existsSync(${JSON.stringify(sent)})) pr.body = fs.readFileSync(${JSON.stringify(sent)}, 'utf8');
   console.log(JSON.stringify(pr));
 } else if (a[0] === 'pr' && a[1] === 'edit') fs.writeFileSync(${JSON.stringify(sent)}, fs.readFileSync(0, 'utf8'));
+else if (a[0] === 'issue' && a[1] === 'list') console.log(JSON.stringify([{ number: 12, title: 'DEMO-1: Coupon', url: 'https://github.com/acme/shop/issues/12' }]));
+else if (a[0] === 'issue' && a[1] === 'view') console.log(JSON.stringify({ number: 12, comments: fs.existsSync(${JSON.stringify(commentFile)}) ? [{ databaseId: 5, body: fs.readFileSync(${JSON.stringify(commentFile)}, 'utf8') }] : [] }));
+else if (a[0] === 'api' && a.includes('PATCH')) fs.writeFileSync(${JSON.stringify(commentFile)}, JSON.parse(fs.readFileSync(0, 'utf8')).body);
 else console.log('[]');
 `;
   fs.writeFileSync(path.join(bin, 'gh'), gh, { mode: 0o755 });
@@ -414,8 +427,19 @@ else console.log('[]');
     assert.ok(fs.existsSync(sent), r.stderr.slice(-1500));
     assert.match(fs.readFileSync(sent, 'utf8'), /^Implements DEMO-1\.[^]*- \[x\] Scan one in PROD\n- \[ \] [^]*Print one in TEST[^]*- Round totals to the cent/);
     assert.match(judgePrompt(), /already listed[^]*\n- \[x\] Scan one in PROD/, 'what a person ticked on the open PR too');
+    // The next check corrects its own line, on the PR and on the ticket.
+    fs.writeFileSync(commentFile, '## Ready for review\n\n### Check by hand\n\n- [ ] Print one in TEST\n');
+    const next = (...handChecks) => prCheck(['--no-fix', '--push', '--pr', '7', '--json'], { ...others, 'pr-check-flow': [clean('flow')], 'pr-check-judge': [{ result: { ...passes.result, handChecks } }] }, { PATH: `${bin}:${process.env.PATH}` });
+    next();
+    const [, id] = /"id": "(HAND-[0-9A-F]{8})",\s+"check": "[^"]*Print one in TEST/.exec(judgePrompt()) ?? [];
+    assert.ok(id, 'the judge rules on the line the factory wrote');
+    assert.doesNotMatch(judgePrompt(), /"check": "Scan one/, 'and on none a person ticked');
+    assert.match(judgePrompt(), /## Checks by hand the factory listed\n[^]*`shown`[^]*"handChecks": \[\{"id": "<HAND-/);
+    const said = next({ id, now: 'smaller', what: 'Print one', case: seedVerifiedCase(repo, DEMO).id }).stderr;
+    for (const file of [sent, commentFile]) assert.match(fs.readFileSync(file, 'utf8'), /\n- \[ \] Print one\n/, said.slice(-1500));
   } finally {
     sh('git', ['remote', 'remove', 'origin']);
+    sh('git', ['clean', '-qfd', 'e2e', '.factory/plans']);
   }
 });
 
@@ -537,6 +561,27 @@ test('a notes-only fix: the harness writes the corrected bullet, and the next ro
   assert.deepEqual([out.verdict, out.rounds, out.commits.length], ['PASS', 2, 0]);
   assert.match(story, /^\* \*\*Deviations:\*\* none: expired coupons are rejected\.$/m);
   assert.doesNotMatch(story, /accepted for a day/);
+});
+
+test('corrected notes are a fix in a whole check of a delivered PR too: the next round reads them, and they stay only when it accepts', () => {
+  const storyFile = path.join(repo, '.factory/state/board/DEMO-1/story.md');
+  const before = fs.readFileSync(storyFile, 'utf8');
+  const wrong = `${before.trimEnd()}\n\n## Implementation Notes\n\n* **Deviations:** expired coupons are accepted for a day.\n`;
+  const finds = flowFinds({ ...slowList, title: 'The notes say expired coupons are accepted' });
+  try {
+    for (const [verdict, flow, judge] of [['PASS', [finds, clean('flow')], [upholds(), passes]], ['ESCALATED', [finds], [upholds()]]]) {
+      fs.writeFileSync(storyFile, wrong);
+      const r = firstCheck(['--json', '--until', 'major', '--max-rounds', '2', '--accepted-only', '--debate-turns', '0'], { ...others, 'pr-check-flow': flow, 'pr-check-judge': judge, 'pr-check-fixer': [{ result: { fixed: ['FLOW-1-1'], notFixed: [], notes: [{ field: 'Deviations', text: 'none.' }], summary: 'notes only' } }] });
+      const out = JSON.parse(r.stdout);
+      assert.deepEqual([out.verdict, out.rounds], [verdict, 2], r.stderr.slice(-800));
+      assert.match(r.stderr, /Implementation Notes updated[^]*round 2: /);
+      const story = fs.readFileSync(storyFile, 'utf8');
+      if (verdict === 'PASS') assert.match(story, /^\* \*\*Deviations:\*\* none\.$/m);
+      else assert.equal(story, wrong);
+    }
+  } finally {
+    fs.writeFileSync(storyFile, before);
+  }
 });
 
 // Council C6: a ticket line the critic rates partial, which the ticket's owner must settle, ends the check QUESTION:
@@ -701,7 +746,7 @@ test('a finding upheld again in the next round of the same check is recorded as 
     'pr-check-style': [clean('style')],
     'pr-check-defender': [{ result: { responses: [{ id: 'ACC-1-1', position: 'concede', argument: 'true' }] } }],
     'pr-check-judge': [upheldRound],
-    'pr-check-fixer': [{ writeImpl: 'src/Basket/Coupons3.cs', result: { fixed: ['ACC-1-1'], notFixed: [], summary: 'tried' } }],
+    'pr-check-fixer': [{ writeImpl: 'src/Basket/Miss.cs', result: { fixed: ['ACC-1-1'], notFixed: [], summary: 'tried' } }],
   });
   const result = JSON.parse(r.stdout);
   assert.deepEqual([result.rounds, calls()['pr-check-judge']], [2, 2], r.stderr.slice(-1500));
@@ -1281,8 +1326,29 @@ console.log(a === 'pr' && b === 'view' ? ${JSON.stringify(JSON.stringify(pr))} :
       assert.doesNotMatch(fs.readFileSync(calledFile, 'utf8'), /pr (edit|comment)|issue/, 'nothing is written on the PR or the ticket');
       assert.deepEqual([fs.existsSync(notes), fs.readFileSync(story, 'utf8') === text], [false, true], `${verdict}: no escalation, and no note of a fix that is not there`);
     }
-    // The same fix, pushed: now the ticket's notes have it.
+    // The same rules for a whole check of a delivered PR (`--accepted-only`), which begins with the critics.
+    const again = () => {
+      forgetChecks();
+      for (const f of [notes, calledFile]) fs.rmSync(f, { recursive: true, force: true });
+    };
+    again();
+    const unpushed = prCheck(['--json', '--until', 'major', '--accepted-only', '--push', '--pr', '7', '--debate-turns', '0'], { 'pr-check-fixer': [{ writeImpl: 'src/Basket/Unpushed.cs', result: { fixed: ['FLOW-1-1'], notFixed: [], notes: [{ field: 'Deviations', text: 'lists come in pages.' }], summary: 'x' } }], ...others, 'pr-check-flow': [flowFinds(slowList), clean('flow')], 'pr-check-judge': [upholds(), passes] }, { PATH: `${dir}:${process.env.PATH}` });
+    assert.deepEqual([JSON.parse(unpushed.stdout).verdict, JSON.parse(unpushed.stdout).pushed, fs.readFileSync(story, 'utf8') === text], ['PASS', false, true], unpushed.stderr.slice(-800));
+    assert.doesNotMatch(fs.readFileSync(calledFile, 'utf8'), /pr (edit|comment)|issue/, 'the remote refused the fix');
     fs.rmSync(refuse);
+    again();
+    fs.appendFileSync(path.join(repo, '.factory/metrics/council-rounds.jsonl'), `${JSON.stringify({ ts: new Date().toISOString(), stage: 'prCheck', story: 'DEMO-1', ruled: { settled: [], upheld: [], followUps: [], handChecks: ['Scan it in TEST'] } })}\n`);
+    const whole = prCheck(['--json', '--until', 'major', '--max-rounds', '2', '--accepted-only', '--push', '--pr', '7', '--debate-turns', '0'], { 'pr-check-fixer': [{ writeImpl: 'src/Basket/Whole.cs', result: { fixed: ['FLOW-1-1'], notFixed: [], summary: 'x' } }], ...others, 'pr-check-flow': [flowFinds(slowList)], 'pr-check-judge': [{ result: { ...upholds().result, handChecks: [{ id: `HAND-${sha('- [ ] Scan it in TEST', 8).toUpperCase()}`, now: 'shown', case: 'TC-DEMO-1-01' }] } }] }, { PATH: `${dir}:${process.env.PATH}` });
+    const kept = JSON.parse(whole.stdout);
+    assert.deepEqual([kept.verdict, kept.commits, kept.pushed, sh('git', ['ls-remote', 'origin', 'refs/heads/feature/DEMO-1']).split('\t')[0], fs.existsSync(notes)], ['ESCALATED', [], false, start, false], whole.stderr.slice(-800));
+    assert.doesNotMatch(fs.readFileSync(calledFile, 'utf8'), /pr (edit|comment)|issue/);
+    const { refused, hand } = councilRecords().findLast((x) => x.kind === 'hand-checks');
+    assert.deepEqual([refused, hand], [true, [{ was: ['Scan it in TEST'], now: null, cases: ['TC-DEMO-1-01'] }]], 'its rulings on the listed checks are kept, marked as a refused check\'s');
+    // With the bots' comments in it: one the fixer declines ends nothing, the critics sit all the same.
+    forgetChecks();
+    const both = prCheck(['--json', '--until', 'major', '--accepted-only', '--fix-first', seed, '--debate-turns', '0'], { 'pr-check-fixer': [{ result: { fixed: [], notFixed: [1, 2].map((n) => ({ id: `CI-COMMENT-${n}`, reason: 'wrong here' })), summary: 'x' } }], ...others, 'pr-check-flow': [clean('flow')], 'pr-check-judge': [passes] });
+    assert.deepEqual([JSON.parse(both.stdout).verdict, calls()['pr-check-judge']], ['PASS', 1], both.stderr.slice(-800));
+    // The same fix, pushed: now the ticket's notes have it.
     forgetChecks();
     prCheck(['--json', '--until', 'major', '--max-rounds', '2', '--fix-first', seed, '--push', '--pr', '7', '--debate-turns', '0'], { 'pr-check-fixer': [{ writeImpl: 'src/Basket/Pushed.cs', result: { fixed: ['CI-COMMENT-1'], notFixed: [], summary: 'x' } }], 'pr-check-acceptance': [clean('acceptance')], 'pr-check-flow': [clean('flow')], 'pr-check-style': [clean('style')], 'pr-check-judge': [{ result: { score: 10, lensScores: {}, summary: 'ok', rulings: [] } }] }, { PATH: `${dir}:${process.env.PATH}` });
     assert.match(fs.readFileSync(story, 'utf8'), /Fixed CI-COMMENT-1/);
@@ -1292,6 +1358,78 @@ console.log(a === 'pr' && b === 'view' ? ${JSON.stringify(JSON.stringify(pr))} :
     if (had === null) fs.rmSync(settings);
     else fs.writeFileSync(settings, had);
     commitAll();
+  }
+});
+
+// Every workspace has its plans outside git: a fix's own commits do not take them back.
+test('a fix that comes off the branch leaves the test plan as it was, also outside git: the cases still count and the list is corrected', () => {
+  const exclude = path.join(repo, '.git/info/exclude');
+  const had = fs.readFileSync(exclude, 'utf8');
+  const origin = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'plan-')), 'origin.git');
+  const plans = path.join(repo, '.factory/plans/DEMO-1-apply-coupon');
+  const spec = 'e2e/DEMO-1.spec.ts';
+  fs.mkdirSync(path.join(repo, '.factory/metrics'), { recursive: true });
+  const record = (rec) => fs.appendFileSync(path.join(repo, '.factory/metrics/council-rounds.jsonl'), `${JSON.stringify({ ts: new Date().toISOString(), stage: 'prCheck', story: 'DEMO-1', ...rec })}\n`);
+  const listed = () => handChecksFromPrBody(refreshLeftToPeople(loadConfig(null, repo), '', ['DEMO-1'])).split('\n');
+  const read = (dir) => Object.fromEntries(fs.readdirSync(dir).sort().map((f) => [f, fs.readFileSync(path.join(dir, f), 'utf8')]));
+  try {
+    fs.appendFileSync(exclude, '\n.factory/\n');
+    const { config, id } = seedVerifiedCase(repo, DEMO);
+    sh('git', ['add', '-A']);
+    sh('git', ['commit', '-qm', 'verified']);
+    const start = sh('git', ['rev-parse', 'HEAD']).trim();
+    sh('git', ['init', '-q', '--bare', origin]);
+    sh('git', ['remote', 'add', 'origin', origin]);
+    sh('git', ['push', '-q', 'origin', 'feature/DEMO-1']);
+    fs.writeFileSync(path.join(origin, 'hooks/pre-receive'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+    // What a fix with a second case leaves: the case, its test, and the plan stamped for both.
+    const before = read(plans);
+    const story = listStories(config).find((s) => s.key === 'DEMO-1');
+    write(spec, `${fs.readFileSync(path.join(repo, spec), 'utf8')}test('TC-DEMO-1-02 pages', async () => {});\n`);
+    stampIndex(config, story, { 'automation-sha': automationSha(config, story) });
+    const fix = { [spec]: fs.readFileSync(path.join(repo, spec), 'utf8'), '.factory/plans/DEMO-1-apply-coupon/_index.md': read(plans)['_index.md'], '.factory/plans/DEMO-1-apply-coupon/TC-DEMO-1-02-pages.md': '---\nid: TC-DEMO-1-02\n---\n' };
+    write('.factory/plans/DEMO-1-apply-coupon/_index.md', before['_index.md']);
+    sh('git', ['checkout', '--', spec]);
+    // One line an earlier check made shorter, and one for this check.
+    record({ ruled: { settled: [], upheld: [], followUps: [], handChecks: ['Weigh it on a real scale', 'Fold paper twice'] } });
+    record({ kind: 'hand-checks', check: 'c0', hand: [{ was: ['Weigh it on a real scale'], now: 'Weigh it', cases: [id] }] });
+    const ruling = { handChecks: [{ id: `HAND-${sha('- [ ] Fold paper twice', 8).toUpperCase()}`, now: 'shown', case: id }] };
+    const check = (fixer, flow, judge, pr = []) => firstCheck(['--json', '--until', 'major', '--max-rounds', '2', '--accepted-only', '--push', '--debate-turns', '0', ...pr], { ...others, 'pr-check-fixer': [fixer], 'pr-check-flow': flow, 'pr-check-judge': judge });
+    const fixes = { writeFiles: fix, result: { fixed: ['FLOW-1-1'], notFixed: [], summary: 'pages' } };
+    const refusals = () => councilRecords().filter((x) => x.kind === 'hand-checks' && x.refused).length;
+    for (const [verdict, flow, judge] of [
+      ['ESCALATED', [flowFinds(slowList)], [{ result: { ...upholds().result, ...ruling } }]],
+      ['PASS', [flowFinds(slowList), clean('flow')], [upholds(), { result: { ...passes.result, ...ruling } }]],
+    ]) {
+      const earlier = refusals();
+      const r = check(fixes, flow, judge);
+      const out = JSON.parse(r.stdout);
+      assert.deepEqual([out.verdict, out.pushed], [verdict, false], r.stderr.slice(-1500));
+      assert.deepEqual(read(plans), before, `${verdict}: the plan is as it was`);
+      assert.equal(refusals(), earlier + 1, `${verdict}: nothing it settled counts`);
+      removeUnpushed(repo, 'feature/DEMO-1', start);
+      assert.equal(hasPassed(config, ['DEMO-1'], id), true, verdict);
+      const lines = listed();
+      assert.ok(lines.includes('- [ ] Weigh it') && !lines.some((l) => /Fold paper|real scale/.test(l)), lines.join('\n'));
+    }
+    // One killed in its fix: the resumed run takes the fix off, and the plan with it.
+    const killed = check({ ...fixes, killPidIn: '.factory/state/pr-check/DEMO-1/progress.json' }, [flowFinds(slowList)], [upholds()]);
+    assert.equal(killed.signal, 'SIGKILL');
+    assert.notDeepEqual(read(plans), before);
+    removeUnpushed(repo, 'feature/DEMO-1', start);
+    assert.deepEqual([read(plans), hasPassed(config, ['DEMO-1'], id)], [before, true]);
+    // What an accepted check kept is not put back later.
+    assert.equal(JSON.parse(check({}, [clean('flow')], [passes]).stdout).verdict, 'PASS');
+    write('.factory/plans/DEMO-1-apply-coupon/TC-DEMO-1-03-new.md', 'later\n');
+    removeUnpushed(repo, 'feature/DEMO-1', start);
+    assert.ok(read(plans)['TC-DEMO-1-03-new.md']);
+  } finally {
+    fs.writeFileSync(exclude, had);
+    sh('git', ['remote', 'remove', 'origin']);
+    fs.rmSync(plans, { recursive: true, force: true });
+    fs.rmSync(path.join(repo, spec), { force: true });
+    sh('git', ['add', '-A']);
+    sh('git', ['commit', '-qm', 'without the case', '--allow-empty']);
   }
 });
 
@@ -1355,24 +1493,142 @@ test('the PR check orchestrator fixes upheld findings itself, never through the 
   assert.match(sh('git', ['log', '-1', '--format=%s']), /DEMO-1: PR check round 1 fixes/);
 });
 
+// The progress gate of a check (progress-gate.mjs), and what a worth-it checkpoint ruled before it.
+const slowList = { severity: 'major', title: 'The order list answers slowly when a buyer has many orders', detail: 'it loads every order', evidence: 'src/Basket/Coupons.cs:1', requirement: '', fix: 'load a page of them' };
+const flowFinds = (f) => ({ result: { lens: 'flow', score: 8, summary: 'slow', coverage: [], findings: [f] } });
+const upholds = (over = {}, id = 'FLOW-1-1') => ({ result: { score: 6, lensScores: { acceptance: 10, flow: 6, style: 10, 'clean-code': 10 }, summary: 'slow', rulings: [{ id, ruling: 'upheld', severity: 'major', reason: 'seen', fix: 'load a page of them', ...over }] } });
+const passes = { result: { score: 10, lensScores: {}, summary: 'ok', rulings: [] } };
+const noFix = (summary) => ({ result: { fixed: [], notFixed: [], summary } });
+// Each run is the ticket's first check: a later one would mark its finding ids.
+const firstCheck = (...run) => (forgetChecks(), prCheck(...run));
+const others = { 'pr-check-acceptance': [clean('acceptance')], 'pr-check-style': [clean('style')], 'pr-check-defender': [{ result: { responses: [] } }] };
+const prompt = (agent, n) => fs.readFileSync(`${scriptFile}.prompts.log`, 'utf8').split(/^=== /m).find((p) => p.startsWith(`${agent} #${n}`)) ?? '';
+const councilRecords = () => trackedStreamFiles(path.join(repo, '.factory/metrics'), 'council-rounds.jsonl').filter((f) => fs.existsSync(f)).flatMap((f) => fs.readFileSync(f, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)));
+
+test('a fixer that changes nothing gets a fresh attempt, and no critic looks at the same code again; a second time a person decides', () => {
+  const script = (...fixes) => ({ ...others, 'pr-check-flow': [flowFinds(slowList), clean('flow')], 'pr-check-judge': [upholds(), passes], 'pr-check-fixer': fixes });
+  const never = JSON.parse(firstCheck(['--json'], script(noFix('it looks\nfine'))).stdout);
+  assert.deepEqual([never.verdict, never.rounds, calls()['pr-check-judge'], calls()['pr-check-fixer']], ['ESCALATED', 1, 1, 2]);
+  assert.match(never.reason, /changed nothing: "it looks fine"; the fresh attempt is already used/);
+  assert.match(fs.readFileSync(path.join(repo, '.factory/state/escalations/DEMO-1-pr-check.md'), 'utf8'), /Round 1, lowest score 6\/10: [^\n]*\nRound 2: the writer changed nothing[^\n]*\nRound 3: /);
+  const late = JSON.parse(firstCheck(['--json'], script(noFix('it looks fine'), { writeImpl: 'src/Basket/Late.cs', result: { fixed: ['FLOW-1-1'], notFixed: [], summary: 'pages' } })).stdout);
+  assert.deepEqual([late.verdict, late.rounds, late.commits.length, calls()['pr-check-judge']], ['PASS', 2, 1, 2]);
+  assert.match(prompt('pr-check-fixer', 2), /### Fresh attempt[\s\S]*answers slowly/);
+});
+
+test('a problem that comes back gets one fresh attempt, by the fixer although the orchestrator was fixing', () => {
+  const r = JSON.parse(firstCheck(['--json'], {
+    ...others,
+    'pr-check-flow': [flowFinds(slowList), flowFinds(slowList), clean('flow')],
+    'pr-check-judge': [upholds(), upholds({}, 'FLOW-2-1'), passes],
+    'stage-orchestrator': [{ result: { decision: 'self', reason: 'one line' } }, { writeImpl: 'src/Basket/Self.cs', result: { fixed: ['FLOW-1-1'], notFixed: [], summary: 'pages' } }, { result: { guidance: [] } }],
+    'pr-check-fixer': [{ writeImpl: 'src/Basket/Pages.cs', result: { fixed: ['FLOW-2-1'], notFixed: [], summary: 'other pages' } }],
+  }).stdout);
+  assert.deepEqual([r.verdict, r.rounds, calls()['pr-check-fixer']], ['PASS', 3, 1]);
+  assert.match(prompt('pr-check-fixer', 1), /### Fresh attempt[\s\S]*Round 1 \(the fix that followed: `git diff [\s\S]*Round 2/);
+});
+
+test('--fix-first counts the report round; a round for CI after delivery starts from nothing, and its empty fix still gets its check', () => {
+  const seed = (id, f) => {
+    const file = path.join(repo, '..', `${path.basename(repo)}-gate-seed.json`);
+    fs.writeFileSync(file, JSON.stringify({ score: 6, lensScores: { flow: 6 }, upheldFindings: [{ ...f, id, lens: 'flow' }] }));
+    return file;
+  };
+  const again = { ...others, 'pr-check-flow': [flowFinds({ ...slowList, id: 'FLOW-1-1' })], 'pr-check-judge': [upholds()], 'pr-check-fixer': [{ writeImpl: 'src/Basket/Seed.cs', result: { fixed: [], notFixed: [], summary: 'tried' } }] };
+  const report = JSON.parse(firstCheck(['--json', '--max-rounds', '6', '--fix-first', seed('FLOW-1-1', slowList)], again).stdout);
+  assert.deepEqual([report.verdict, report.rounds], ['ESCALATED', 3]);
+  const ci = JSON.parse(firstCheck(['--json', '--until', 'major', '--fix-first', seed('CI-1', { ...slowList, title: 'CI check failed: unit' })], { ...others, 'pr-check-flow': [clean('flow')], 'pr-check-judge': [passes], 'pr-check-fixer': [noFix('a flake')] }).stdout);
+  assert.deepEqual([ci.verdict, calls()['pr-check-fixer'], calls()['pr-check-judge']], ['PASS', 1, 1]);
+  assert.doesNotMatch(prompt('pr-check-fixer', 1), /### Fresh attempt/);
+});
+
+test('a problem a worth-it checkpoint put off is dismissed however severe the judge calls it, unless its harm or new evidence says otherwise', () => {
+  const file = path.join(repo, '.factory/metrics/council-rounds.jsonl');
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const before = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
+  fs.appendFileSync(file, `${JSON.stringify({ ts: new Date().toISOString(), kind: 'checkpoint', stage: 'pairVerify', step: 'self', story: 'DEMO-1', round: 3, rulings: [{ id: 'LATER-0000000A', title: 'loading the whole order list is slow', outcome: 'follow-up', harm: 'other', reason: 'nobody has that many', raised: [{ member: 'opus', id: 'o-1', file: 'src/Basket/Coupons.cs', line: 1, text: 'loading the whole order list is slow for a buyer with thousands of them' }], problems: [] }] })}\n`);
+  try {
+    const ruledAs = (over) => JSON.parse(firstCheck(['--json', '--no-fix'], { ...others, 'pr-check-flow': [flowFinds({ ...slowList, newEvidence: 'the largest shop has 90000 orders' })], 'pr-check-judge': [upholds({ severity: 'blocking', followUp: 'page the order list', ...over })] }).stdout);
+    // A pair's ruling has a file and other words, and a critic's finding names no file: the judge says which ruling it is.
+    const out = ruledAs({ harm: 'other', ruledAs: 'LATER-0000000A' });
+    assert.deepEqual([out.verdict, out.score, out.openFindings, out.followUps], ['PASS', 10, [], []]);
+    assert.match(prompt('pr-check-judge', 1), /### Already ruled on[\s\S]*`LATER-0000000A`[^\n]*nobody has that many/);
+    assert.match(prompt('pr-check-judge', 1), /never a follow-up\.\n[^]*"harm": "<for a problem already ruled on[^]*"ruledAs"[^]*"newEvidence"/);
+    assert.match(prompt('pr-check-judge', 1), /the largest shop has 90000 orders/, 'what the critic knows and the ruling did not');
+    for (const over of [{ harm: 'data', ruledAs: 'LATER-0000000A' }, { ruledAs: 'LATER-0000000A' }, { harm: 'other', ruledAs: 'LATER-0000000A', newEvidence: 'every shop has one such buyer' }]) assert.equal(ruledAs(over).verdict, 'FAIL', JSON.stringify(over));
+  } finally {
+    fs.writeFileSync(file, before);
+  }
+});
+
+test('a minor finding in the app\'s code of a feature is a follow-up and holds nothing down; in tests or records, on the ticket\'s lines, for a bug or where minors are asked for it is fixed', () => {
+  const nit = { ...slowList, severity: 'minor', title: 'The label of the total could be shorter', detail: 'it wraps' };
+  const minor = (over = {}, { finding = nit, args = ['--no-fix'], lens = 'flow', id = 'FLOW-1-1' } = {}) => JSON.parse(firstCheck(['--json', ...args], { ...others, [`pr-check-${lens}`]: [{ result: { ...clean(lens).result, score: 9, findings: [finding] } }], 'pr-check-judge': [{ result: { score: 9, lensScores: { acceptance: 10, flow: 9, style: 10, 'clean-code': 10 }, summary: 'nit', rulings: [{ id, ruling: 'upheld', severity: 'minor', reason: 'it wraps', fix: 'shorten it', resolves: 'code', ...over }] } }] }).stdout);
+  const left = minor();
+  assert.deepEqual([left.verdict, left.score, left.openFindings, left.followUps.map((u) => u.title)], ['PASS', 10, [], [nit.title]]);
+  const kept = (out) => assert.deepEqual([out.openFindings.length, out.followUps], [1, []], JSON.stringify(out));
+  for (const resolves of ['tests', 'records']) kept(minor({ resolves }));
+  kept(minor({}, { finding: { ...nit, title: 'Saving a coupon returns HTTP 500' } }));
+  kept(minor({ id: 'ACC-1-1' }, { lens: 'acceptance' }));
+  kept(minor({}, { args: ['--no-fix', '--until', 'minor'] }));
+  // A clean-code breach blocks, whatever the judge calls it.
+  const breach = minor({ id: 'CLN-1-1' }, { lens: 'clean-code', finding: { ...nit, rule: 'CC-1', copies: ['src/Basket/Coupons.cs:1', 'src/Basket/Settings.cs:4'] } });
+  kept(breach);
+  assert.deepEqual([breach.verdict, breach.openFindings[0].severity], ['FAIL', 'blocking']);
+  const file = path.join(repo, '.factory/state/board/DEMO-1/meta.json');
+  const meta = fs.readFileSync(file, 'utf8');
+  fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(meta), type: 'bug' }));
+  try {
+    kept(minor());
+  } finally {
+    fs.writeFileSync(file, meta);
+  }
+});
+
+test('with --until major a minor finding that comes back uses no fresh attempt up', () => {
+  const nit = { id: 'FLOW-1-2', severity: 'minor', title: 'The coupon test has a vague name', detail: 'works', evidence: 'src/Basket/Coupons.cs:1', requirement: '', fix: 'name it' };
+  const both = (i) => ({ result: { score: 6, lensScores: {}, summary: 's', rulings: [{ id: `FLOW-${i}-1`, ruling: 'upheld', severity: 'major', reason: 'r', fix: 'f' }, { id: 'FLOW-1-2', ruling: 'upheld', severity: 'minor', reason: 'r', fix: 'f', resolves: 'tests' }] } });
+  const major = (i) => ({ ...slowList, title: ['screen', 'button', 'answers', 'wrongly'].map((w) => `${w}${i}`).join(' '), detail: `detail${i}` });
+  const run = firstCheck(['--json', '--until', 'major'], { ...others, 'pr-check-flow': [1, 2, 3].map((i) => ({ result: { ...clean('flow').result, score: 6, findings: [major(i), nit] } })).concat(clean('flow')), 'pr-check-judge': [both(1), both(2), both(3), passes], 'pr-check-fixer': [{ writeImpl: 'src/Basket/Nits.cs', result: { fixed: [], notFixed: [], summary: 'x' } }] });
+  const out = JSON.parse(run.stdout);
+  assert.deepEqual([out.verdict, out.rounds], ['PASS', 4], run.stderr);
+  assert.doesNotMatch(prompt('pr-check-fixer', 2) + prompt('pr-check-fixer', 3), /### Fresh attempt/);
+});
+
+test('a check killed during the fresh attempt goes on with it, and gets no second one', async () => {
+  const progress = () => JSON.parse(fs.readFileSync(path.join(repo, '.factory/state/pr-check/DEMO-1/progress.json'), 'utf8'));
+  const r = prCheck(['--json'], {
+    ...others,
+    'pr-check-flow': [flowFinds(slowList), flowFinds(slowList)],
+    'pr-check-judge': [upholds(), upholds({}, 'FLOW-2-1')],
+    'pr-check-fixer': [noFix('fine'), { killPidIn: '.factory/state/pr-check/DEMO-1/progress.json' }, { writeImpl: 'src/Basket/Killed.cs', result: { fixed: ['FLOW-1-1'], notFixed: [], summary: 'pages' } }],
+  });
+  assert.equal(r.signal, 'SIGKILL');
+  const { checkRun } = progress().loop;
+  spawnSync(process.execPath, ['scripts/pr-check/pr-check.mjs', 'resume'], { cwd: repo, encoding: 'utf8', env: env() });
+  await waitFor(() => progress().finishedAt);
+  assert.match(prompt('pr-check-fixer', 3), /### Fresh attempt/);
+  assert.deepEqual(councilRecords().filter((x) => x.kind === 'gate' && x.step === checkRun).sort((a, b) => a.round - b.round).map((x) => x.action), ['go-on', 'fresh', 'stop']);
+});
+
 // Council r1 (T2): the loop itself stops at prCheck.maxCouncilRounds, and a run by hand's --max-rounds overrides it.
-test('a finding that is never fixed: the check stops at prCheck.maxCouncilRounds, or at --max-rounds by hand', async () => {
+test('a check that fixes each problem and meets a new one stops at prCheck.maxCouncilRounds, or at --max-rounds by hand; one that is never fixed stops after its fresh attempt', async () => {
   // The fixture repository sets no limit of its own: the default.
   const { defaultSettings } = await import('../../pipeline/lib/settings.mjs');
   const limit = defaultSettings().prCheck.maxCouncilRounds;
-  const script = (rounds) => ({
-    'pr-check-acceptance': [{ result: { lens: 'acceptance', score: 6, summary: 'AC 2', coverage: rowsAc2Unmet, findings: [expiredCoupon] } }],
-    'pr-check-flow': [clean('flow')],
-    'pr-check-style': [clean('style')],
-    'pr-check-defender': [{ result: { responses: [] } }],
-    // Each round's finding is new (no id carried over), so no "same finding three rounds running" stop comes first.
-    'pr-check-judge': Array.from({ length: rounds }, (_, i) => ({ result: { score: 6, lensScores: { acceptance: 6 }, summary: 'AC 2 unmet', rulings: [{ id: `ACC-${i + 1}-1`, ruling: 'upheld', severity: 'blocking', reason: 'still no expiry check', fix: 'reject expired coupons' }] } })),
-    'pr-check-fixer': [{ writeImpl: 'src/Basket/Coupons.cs', result: { fixed: [], notFixed: [], summary: 'tried' } }],
+  const numbered = (i) => ({ ...slowList, title: ['screen', 'button', 'answers', 'wrongly'].map((w) => `${w}${i}`).join(' '), detail: `detail${i}` });
+  const script = (rounds, problem) => ({
+    ...others,
+    'pr-check-flow': Array.from({ length: rounds }, (_, i) => flowFinds(problem(i + 1))),
+    'pr-check-judge': Array.from({ length: rounds }, (_, i) => upholds({}, `FLOW-${i + 1}-1`)),
+    'pr-check-fixer': [{ writeImpl: `src/Basket/Rounds${rounds}.cs`, result: { fixed: [], notFixed: [], summary: 'tried' } }],
   });
-  const byHand = JSON.parse(prCheck(['--json', '--max-rounds', '2'], script(2)).stdout);
+  const byHand = JSON.parse(firstCheck(['--json', '--max-rounds', '2'], script(2, numbered)).stdout);
   assert.deepEqual([byHand.verdict === 'PASS', byHand.rounds, calls()['pr-check-judge']], [false, 2, 2]);
-  const setting = JSON.parse(prCheck(['--json'], script(limit)).stdout);
+  const setting = JSON.parse(firstCheck(['--json'], script(limit, numbered)).stdout);
   assert.deepEqual([setting.verdict === 'PASS', setting.rounds, calls()['pr-check-judge']], [false, limit, limit]);
+  const same = JSON.parse(firstCheck(['--json', '--max-rounds', '6'], script(6, () => slowList)).stdout);
+  assert.deepEqual([same.verdict, same.rounds], ['ESCALATED', 3]);
 });
 
 test('a ticket line and a judge\'s gap open in every round are the same findings: stuck after three rounds, never listed as resolved', () => {

@@ -12,6 +12,7 @@ import { isResolvesQuestion, RESOLVES_ANSWER } from '../../pipeline/test/fixture
 import { loadConfig } from '../../pipeline/lib/config.mjs';
 import { readJsonl } from '../../pipeline/lib/util.mjs';
 import { LimitError, callAgent, createContext, orchestrate, runChecks, unitTestRuns, verifyLaterChange } from '../lib/orchestrate.mjs';
+import { requiredFor } from '../../feature-verification/lib/required.mjs';
 import { cleanCodeSeatAnswer } from '../../pipeline/test/fixtures/clean-code-seat.mjs';
 
 const sh = (cwd, ...args) => {
@@ -51,6 +52,8 @@ function makeConfig(repo, over = {}) {
     ...base,
     agent: { ...base.agent, cmd: null, cli: 'claude', models: { default: null, implementer: null } },
     implement: { ...base.implement, checks: [], unitTests: null, prepareCmd: null, lsp: { enabled: false }, ...over },
+    // No worth-it checkpoint, whatever the default: the tests that hold one say when.
+    council: { ...base.council, checkpoint: { firstRound: 0, everyRounds: 2 } },
   };
 }
 
@@ -77,9 +80,12 @@ function fakeAgents(script) {
     if (isResolvesQuestion(opts.task)) return { ok: true, status: 0, timedOut: false, output: RESOLVES_ANSWER, version: 'v1', seconds: 0 };
     const seat = cleanCodeSeatAnswer(opts, script);
     if (seat) return seat;
-    calls.push(opts);
-    const steps = script[opts.name] ?? [];
-    const n = calls.filter((c) => c.name === opts.name).length - 1;
+    // A council member with steps of its own is scripted as `<agent>@<member>`.
+    const own = `${opts.name}@${opts.extraEnv?.PIPELINE_COUNCIL_MEMBER}`;
+    const key = script[own] ? own : opts.name;
+    calls.push({ ...opts, key });
+    const steps = script[key] ?? [];
+    const n = calls.filter((c) => c.key === key).length - 1;
     const step = steps[Math.min(n, steps.length - 1)];
     if (opts.name === 'pair-implementer') peak.pairs = Math.max(peak.pairs, ++running);
     try {
@@ -171,8 +177,8 @@ test('changes requested go verbatim to the next round, then approval', async () 
   const r = await orchestrate(context(env, makeConfig(env.repo), agents));
   assert.ok(r.ok);
   const second = agents.calls.filter((c) => c.name === 'pair-implementer')[1];
-  assert.match(second.task, /Findings from round 1[\s\S]*src\/Catalog\.API\/Api\.cs:3 the owner check is missing\n {3}Fix: do it/);
-  assert.match(second.task, /Round 2 of at most 3/);
+  assert.match(second.task, /### Open findings \(address every blocking one\)[\s\S]*src\/Catalog\.API\/Api\.cs:3 the owner check is missing\n {3}Fix: do it/);
+  assert.match(second.task, /Round 2 of at most 12/);
 });
 
 test('edits outside owns fail the round without asking the verifier', async () => {
@@ -215,12 +221,12 @@ test('a pair that exhausts its rounds escalates; a takeover is verified and merg
       },
     ],
     'pair-implementer': [writeIn('src/Catalog.API/Api.cs', 'try')],
-    'pair-verifier': [async () => changes('src/Catalog.API/Api.cs', 'still broken'), async () => changes('src/Catalog.API/Api.cs', 'still broken'), async () => changes('src/Catalog.API/Api.cs', 'still broken'), async () => approve()],
+    'pair-verifier': [async () => changes('src/Catalog.API/Api.cs', 'still broken'), async () => approve()],
   });
   const ctx = context(env, makeConfig(env.repo), agents);
   const r = await orchestrate(ctx);
   assert.ok(r.ok, JSON.stringify(r));
-  assert.equal(agents.calls.filter((c) => c.name === 'pair-implementer').length, 3);
+  assert.equal(agents.calls.filter((c) => c.name === 'pair-implementer').length, 2, 'the second one wrote the same again');
   assert.equal(ctx.metrics.takeovers, 1);
   assert.equal(fs.readFileSync(path.join(env.repo, 'src/Catalog.API/Api.cs'), 'utf8'), 'fixed by orchestrator');
   assert.equal(readJsonl(path.join(env.repo, '.factory/metrics/subtask-runs.jsonl'))[0].escalation, 'takeover');
@@ -237,7 +243,7 @@ test('a second failure fails the story with every finding; the subtask worktree 
   assert.equal(r.ok, false);
   assert.equal(r.outcome, 'pair-exhausted');
   assert.match(r.reason, /subtask api was not approved: needs a split/);
-  assert.equal(r.findings.filter((f) => f.issue === 'wrong').length, 3);
+  assert.equal(r.findings.filter((f) => f.issue === 'wrong').length, 1, 'the pair wrote the same again, so nobody judged it a second time');
   assert.ok(r.findings.every((f) => f.subtask === 'api'));
   assert.ok(fs.existsSync(`${env.repo}--api`));
 });
@@ -622,7 +628,8 @@ test('a disputed nit the verifier raises again without evidence does not block',
   const agents = fakeAgents({
     implementer: [async () => plan([sub('api', ['src/Catalog.API/**'])])],
     'pair-implementer': [writeIn('src/Catalog.API/Api.cs', 'v1'), async (o) => (write(o.cwd, 'src/Catalog.API/Api.cs', 'v2'), result({ status: 'done', reason: 'ok', disputes: [{ finding: 'api-r1-1', kind: 'nit', reason: 'naming is not in any AC' }] }))],
-    'pair-verifier': [async () => result({ verdict: 'CHANGES_REQUESTED', summary: 'nit', findings: [nit] }), async () => result({ verdict: 'CHANGES_REQUESTED', summary: 'nit', findings: [{ ...nit, id: 'api-r1-1' }] })],
+    'pair-verifier': [async () => result({ verdict: 'CHANGES_REQUESTED', summary: 'nit', findings: [nit] }), // Its low score is explained by the dispute it lost.
+      async () => result({ score: 8, verdict: 'CHANGES_REQUESTED', summary: 'nit', findings: [{ ...nit, id: 'api-r1-1' }] })],
   });
   const r = await orchestrate(context(env, makeConfig(env.repo), agents));
   assert.ok(r.ok, JSON.stringify(r));
@@ -805,4 +812,385 @@ test('F9: the plan\'s own files go through the question round; a plan in an appr
   assert.deepEqual([r.ok, r.outcome, r.reason], [false, 'skipped', 'waits for its owner\'s review of the rules of its area (RULE-1) on #7']);
   assert.deepEqual(asked, [['src/Catalog.API/**']]);
   assert.deepEqual(agents.calls.map((c) => c.name), ['implementer'], 'no pair started');
+});
+
+// ---------------------------------------------------------------------------------------------
+// The progress gate in the pair loop
+// ---------------------------------------------------------------------------------------------
+
+const API = 'src/Catalog.API/Api.cs';
+const LINES = 60;
+// Round n's file: a line of its own changes in every round, so a fix is never "nothing changed".
+const version = (n, at = n) => Array.from({ length: LINES }, (_, i) => (i + 1 === at ? `line ${i + 1} v${n}` : `line ${i + 1}`)).join('\n');
+const selfPlan = async () => result({ mode: 'self', modeReason: 'small', subtasks: [{ ...sub('self', ['src/Catalog.API/**']), id: 'self' }] });
+const found = (issue, line, over = {}) => ({ severity: 'blocking', resolves: 'code', category: 'correctness', file: API, line, issue, fix: 'do it', ...over });
+const requested = (...findings) => async () => result({ score: 7, verdict: 'CHANGES_REQUESTED', summary: 'no', findings });
+const LEAK = found('any signed-in caller reads every order', 40);
+const ROUNDING = found('totals drop a cent when discounts apply', 20);
+const SPINNER = found('loading indicator covers the finished picture', 30);
+const EXPORT = found('spreadsheet download loses accented letters', 50);
+const callsOf = (agents, name) => agents.calls.filter((c) => c.key === name);
+// The implementer's runs of a self-mode story: the first call is the plan.
+const fixes = (agents) => callsOf(agents, 'implementer').slice(1);
+const writes = (n) => async (o) => (write(o.cwd, API, version(n)), done());
+const selfStory = async (implementer, verifier, { over = {}, env = makeRepo(), extra = {}, script = {}, checkpoint = null } = {}) => {
+  const agents = fakeAgents({ implementer: extra.resume ? implementer : [selfPlan, ...implementer], 'pair-verifier': verifier, ...script });
+  const config = makeConfig(env.repo, { maxCouncilRounds: 12, ...over });
+  if (checkpoint) config.council.checkpoint = checkpoint;
+  const ctx = context(env, config, agents, extra);
+  return { r: await orchestrate(ctx), agents, env, ctx };
+};
+
+test('the same problem every round: the third implementer is a fresh attempt that sees every round, and the third return ends the pair with a line per round', async () => {
+  const { r, agents } = await selfStory([writes(1), writes(2), writes(3), writes(4)], [requested(LEAK)]);
+  assert.equal(r.outcome, 'pair-exhausted');
+  assert.deepEqual(fixes(agents).map((c) => /### Fresh attempt/.test(c.task)), [false, false, true]);
+  assert.match(fixes(agents)[2].task, /### Fresh attempt[\s\S]*Round 1[\s\S]*every order[\s\S]*Round 2[\s\S]*every order/);
+  assert.match(r.reason, /Round 1, lowest score 7\/10: .*\nRound 2, .*came back.*\nRound 3, .*came back.*fresh attempt is already used/);
+});
+
+test('a pair that fixes the last problem and meets a new one elsewhere goes on as long as it takes', async () => {
+  const { r, agents } = await selfStory([1, 2, 3, 4, 5].map(writes), [requested(LEAK), requested(ROUNDING), requested(SPINNER), requested(EXPORT), async () => approve()]);
+  assert.ok(r.ok, JSON.stringify(r));
+  assert.equal(callsOf(agents, 'pair-verifier').length, 5);
+});
+
+test('an implementer that changes nothing gets no second verdict on the same code, unless it disputes', async () => {
+  const quiet = await selfStory([writes(1), async () => done(), writes(3)], [requested(LEAK), async () => approve()]);
+  assert.ok(quiet.r.ok, JSON.stringify(quiet.r));
+  assert.equal(callsOf(quiet.agents, 'pair-verifier').length, 2, 'rounds 1 and 3');
+  assert.match(fixes(quiet.agents)[2].task, /### Fresh attempt[\s\S]*changed nothing/);
+  assert.match(fixes(quiet.agents)[2].task, /\[id self-r1-1\]/, 'it still owes the problem');
+  const dispute = async () => result({ status: 'done', reason: 'no', disputes: [{ finding: 'self-r1-1', kind: 'out-of-scope', reason: 'no AC' }] });
+  const disputed = await selfStory([writes(1), dispute], [requested(LEAK), async () => approve()]);
+  assert.ok(disputed.r.ok, JSON.stringify(disputed.r));
+  assert.equal(callsOf(disputed.agents, 'pair-verifier').length, 2);
+});
+
+test('a build that fails between two council rounds hides nothing: the next fix gets the failure and the reviewers\' problems', async () => {
+  const over = { checks: [{ name: 'build', cmd: `! grep -q BROKEN ${API}` }] };
+  const broken = async (o) => (write(o.cwd, API, `${version(2)}\nBROKEN`), done());
+  const { r, agents } = await selfStory([writes(1), broken, writes(3)], [requested(LEAK), async () => approve()], { over });
+  assert.ok(r.ok, JSON.stringify(r));
+  assert.match(fixes(agents)[2].task, /harness check[\s\S]*any signed-in caller reads every order/);
+});
+
+test('a low score without a finding is the verifier\'s to explain: it sits again without an implementer run, is told why, and three in a row end the pair', async () => {
+  const low = async () => result({ score: 9.2, verdict: 'APPROVED', summary: 'hm', findings: [] });
+  const { r, agents } = await selfStory([writes(1)], [low, async () => approve()]);
+  assert.ok(r.ok, JSON.stringify(r));
+  assert.equal(fixes(agents).length, 1);
+  assert.match(callsOf(agents, 'pair-verifier')[1].task, /9\.2 without a finding that blocks/);
+  const never = await selfStory([writes(1)], [low]);
+  assert.equal(never.r.outcome, 'pair-exhausted');
+  assert.deepEqual([fixes(never.agents).length, callsOf(never.agents, 'pair-verifier').length], [1, 3]);
+  assert.match(never.r.reason, /9\.2/);
+});
+
+test('a problem its reviewer now only wants tested goes to feature verification and has not come back', async () => {
+  const testsOnly = { ...LEAK, id: 'self-r1-1', resolves: 'tests' };
+  const second = async () => result({ score: 7, verdict: 'CHANGES_REQUESTED', summary: 'no', findings: [testsOnly, ROUNDING], earlierStatus: [{ id: 'self-r1-1', status: 'open', why: 'no test holds it' }] });
+  const { r, agents, ctx } = await selfStory([1, 2, 3].map(writes), [requested(LEAK), second, async () => approve()]);
+  assert.ok(r.ok, JSON.stringify(r));
+  assert.doesNotMatch(fixes(agents)[2].task, /### Fresh attempt/);
+  assert.deepEqual(requiredFor(ctx.config, 'DEMO-1').map((c) => c.id), ['self-r1-1']);
+});
+
+// Runs a self-mode story until its agent budget ends it, then resumes it.
+const withMain = () => {
+  const env = makeRepo();
+  sh(env.repo, 'branch', 'main');
+  return env;
+};
+const stopped = async (budget, implementer, verifier) => {
+  const env = withMain();
+  const first = await selfStory(implementer, verifier, { env, over: { maxAgentRunsPerStory: budget } });
+  assert.equal(first.r.outcome, 'limit-agent-runs', JSON.stringify(first.r));
+  return first.env;
+};
+
+test('a resumed pair goes on at the next round, with the open problems in the implementer\'s task', async () => {
+  // The plan, the seat selection's two runs, then two rounds of an implementer and a sitting.
+  const env = await stopped(7, [writes(1), writes(2)], [requested(LEAK), requested(ROUNDING)]);
+  const { r, agents } = await selfStory([writes(3)], [async () => approve()], { env, extra: { resume: true } });
+  assert.ok(r.ok, JSON.stringify(r));
+  const [fix] = callsOf(agents, 'implementer');
+  assert.match(fix.task, /Round 3 of at most 12[\s\S]*totals drop a cent[\s\S]*A previous run of this story was interrupted/);
+  assert.match(callsOf(agents, 'pair-verifier')[0].task, /Is each of these gone\?[\s\S]*totals drop a cent/);
+});
+
+test('a resumed pair keeps its used fresh attempt: the next stall ends it', async () => {
+  const env = await stopped(7, [writes(1), writes(2)], [requested(LEAK)]);
+  const { r, agents } = await selfStory([writes(3)], [requested(LEAK)], { env, extra: { resume: true } });
+  assert.equal(r.outcome, 'pair-exhausted');
+  assert.equal(callsOf(agents, 'implementer').length, 1);
+  assert.match(callsOf(agents, 'implementer')[0].task, /### Fresh attempt/);
+});
+
+test('a run that starts again gets a council once, also when the implementer rightly changes nothing: a person\'s decision reaches the reviewers', async () => {
+  const kept = async () => done('the owner\ndecided it stays');
+  const decide = (env) => write(path.dirname(env.storyFile), 'decisions.md', '# Decisions\n\n- The reviewer is wrong about the orders. Leave it.\n');
+  const afterStop = withMain();
+  const ended = await selfStory([1, 2, 3].map(writes), [requested(LEAK)], { env: afterStop });
+  assert.equal(ended.r.outcome, 'pair-exhausted');
+  for (const [env, extra] of [[afterStop, {}], [await stopped(5, [writes(1)], [requested(LEAK)]), { resume: true }]]) {
+    decide(env);
+    const { r, agents } = await selfStory([kept], [async () => approve()], { env, extra });
+    assert.ok(r.ok, JSON.stringify(r));
+    assert.equal(callsOf(agents, 'pair-verifier').length, 1);
+    assert.match(callsOf(agents, 'pair-verifier')[0].task, /The reviewer is wrong about the orders/);
+  }
+  // One council: the next round without a change is a stall, and the person reads the implementer's reason.
+  const again = await selfStory([kept], [requested(LEAK)], { env: await stopped(5, [writes(1)], [requested(LEAK)]), extra: { resume: true } });
+  assert.equal(again.r.outcome, 'pair-exhausted');
+  assert.equal(callsOf(again.agents, 'pair-verifier').length, 1);
+  assert.match(again.r.reason, /changed nothing: "the owner decided it stays"/);
+});
+
+test('a test gap handed to feature verification is still there when the run stops before the pair ends', async () => {
+  const env = await stopped(5, [writes(1)], [requested(LEAK, { ...ROUNDING, resolves: 'tests' })]);
+  assert.deepEqual(requiredFor(makeConfig(env.repo), 'DEMO-1').map((c) => c.title), [ROUNDING.issue]);
+});
+
+test('a run resumed after a round without a verdict asks the council, not the implementer', async () => {
+  const low = async () => result({ score: 9.2, verdict: 'APPROVED', summary: 'hm', findings: [] });
+  // The plan, the seat selection's two runs, a round, and one whose sitting explains nothing.
+  const env = await stopped(7, [writes(1), writes(2)], [requested(LEAK), low]);
+  const { r, agents } = await selfStory([async () => assert.fail('the code is not the problem')], [async () => approve()], { env, extra: { resume: true } });
+  assert.ok(r.ok, JSON.stringify(r));
+  assert.equal(callsOf(agents, 'pair-verifier').length, 1);
+});
+
+test('a reviewer that only says its problem is still open keeps the pair open, whatever it scores', async () => {
+  const open = async () => result({ score: 10, verdict: 'APPROVED', summary: 'fine', findings: [], earlierStatus: [{ id: 'self-r1-1', status: 'open', why: 'the export route still leaks' }] });
+  const { r, agents } = await selfStory([1, 2, 3].map(writes), [requested(LEAK), open, async () => approve()]);
+  assert.ok(r.ok, JSON.stringify(r));
+  assert.match(fixes(agents)[2].task, /the export route still leaks/);
+});
+
+test('a protected test that was put back is told to the implementer, although the code is as the council judged it', async () => {
+  const env = withMain();
+  const spec = 'src/Catalog.API/Tests/DEMO-7.Api.spec.ts';
+  write(env.repo, spec, "test('TC-DEMO-7-01 another story', () => {});\n");
+  sh(env.repo, 'add', '-A');
+  sh(env.repo, 'commit', '-qm', 'another story');
+  const { r, agents } = await selfStory([writes(1), async (o) => (fs.rmSync(path.join(o.cwd, spec)), done()), writes(3)], [requested(LEAK), async () => approve()], { env });
+  assert.ok(r.ok, JSON.stringify(r));
+  assert.match(fixes(agents)[2].task, /which is protected[\s\S]*every order/);
+});
+
+test('a UI round whose stack did not start is the harness\'s, not the last council\'s', async () => {
+  let ups = 0;
+  const stack = {
+    leaseUntil: async () => ({ ok: true, slot: 2, webappUrl: 'http://localhost:5222' }),
+    teststack: async (wt, slot, args) => (args[0] === 'rebuild-changed' && ++ups === 2 ? { status: 3, stdout: '', stderr: 'no build' } : { status: 0, stdout: '{}', stderr: '' }),
+    release: async () => {},
+    renew: async () => true,
+  };
+  const page = 'src/WebApp/Page.razor';
+  const uiPlan = async () => result({ mode: 'self', modeReason: 'small', subtasks: [{ ...sub('self', ['src/WebApp/**'], { verify: 'ui' }), id: 'self' }] });
+  const draws = (n) => async (o) => (write(o.cwd, page, version(n)), done());
+  const env = makeRepo('# DEMO-1: [FE - WebApp] - Page\n');
+  const agents = fakeAgents({ implementer: [uiPlan, draws(1), draws(2), draws(3)], 'pair-ui-verifier': [requested({ ...LEAK, file: page }), async () => approve()] });
+  const r = await orchestrate(context(env, makeConfig(env.repo), agents, { stack }));
+  assert.ok(r.ok, JSON.stringify(r));
+  assert.deepEqual(readJsonl(path.join(env.repo, '.factory/metrics/council-rounds.jsonl')).filter((x) => x.kind === 'gate').map((x) => x.saw), ['council', 'harness', 'council']);
+  assert.match(fixes(agents)[2].task, /app stack command[\s\S]*every order/);
+});
+
+// A delegated subtask whose orchestrator answers the escalation with `answer`.
+const delegated = async ({ answer, pairs, verdicts, over = {}, extra = {}, env = makeRepo() }) => {
+  const agents = fakeAgents({ implementer: [...(extra.resume ? [] : [async () => plan([sub('api', ['src/Catalog.API/**'])])]), ...[answer].flat()], 'pair-implementer': pairs, 'pair-verifier': verdicts });
+  const ctx = context(env, makeConfig(env.repo, { maxCouncilRounds: 12, ...over }), agents, extra);
+  const r = await orchestrate(ctx);
+  return { r, agents, ctx, env, escalations: callsOf(agents, 'implementer').filter((c) => /^Escalation/.test(c.task)) };
+};
+const rewrite = async () => result({ action: 'rewrite', reason: 'too vague', subtask: sub('api', ['src/Catalog.API/**']) });
+const takeover = async (o) => (write(o.cwd, API, version(9)), result({ action: 'takeover', reason: 'mine' }));
+
+test('a delegated subtask escalates once, whatever ended its first pair: a stall, a block or the cap; the task says which', async () => {
+  const blocked = async () => result({ status: 'blocked', reason: 'needs src/Shared/Common.cs' });
+  const cases = [
+    [{ pairs: [1, 2, 3].map(writes), verdicts: [requested(LEAK), requested(LEAK), async () => approve()] }, /came back/],
+    [{ pairs: [blocked, writes(2)], verdicts: [async () => approve()] }, /needs src\/Shared/],
+    [{ pairs: [1, 2, 3].map(writes), verdicts: [requested(LEAK), requested(ROUNDING), async () => approve()], over: { maxCouncilRounds: 2 } }, /safety cap/],
+  ];
+  for (const [options, why] of cases) {
+    const { r, escalations, agents } = await delegated({ answer: rewrite, ...options });
+    assert.ok(r.ok, JSON.stringify(r));
+    assert.equal(escalations.length, 1);
+    assert.match(escalations[0].task, why);
+    const last = callsOf(agents, 'pair-implementer').at(-1);
+    assert.match(last.task, /Round 1 of/);
+    assert.doesNotMatch(last.task, /### (Open findings|Fresh attempt)/);
+  }
+});
+
+test('the second pair of a subtask starts at round 1 with nothing open, also after a takeover of a capped pair, and its stall ends the subtask', async () => {
+  const { r, escalations, agents } = await delegated({ answer: [takeover, async (o) => (write(o.cwd, API, version(10)), done())], pairs: [1, 2].map(writes), verdicts: [requested(LEAK), requested(ROUNDING), requested(LEAK), requested(LEAK)], over: { maxCouncilRounds: 2 } });
+  assert.equal(r.outcome, 'pair-exhausted');
+  assert.equal(escalations.length, 1);
+  const third = callsOf(agents, 'pair-verifier')[2];
+  assert.match(third.task, /round 1 of at most 2/i);
+  assert.doesNotMatch(third.task, /Is each of these gone/);
+  assert.match(r.reason, /subtask api was not approved/);
+});
+
+test('a resume inside the second pair starts it at round 1 and does not escalate again', async () => {
+  // The plan, the seat selection's two runs, two rounds, the escalation, and the second pair's implementer.
+  const first = await delegated({ answer: rewrite, pairs: [1, 2, 3].map(writes), verdicts: [requested(LEAK)], over: { maxAgentRunsPerStory: 9 } });
+  assert.deepEqual([first.r.outcome, first.escalations.length], ['limit-agent-runs', 1]);
+  sh(first.env.repo, 'worktree', 'remove', '--force', `${first.env.repo}--api`);
+  const again = await delegated({ answer: rewrite, pairs: [1, 2, 3].map(writes), verdicts: [requested(LEAK)], extra: { resume: true }, env: first.env });
+  assert.equal(again.r.outcome, 'pair-exhausted');
+  assert.equal(again.escalations.length, 0);
+  assert.match(callsOf(again.agents, 'pair-implementer')[0].task, /Round 1 of/);
+});
+
+test('a run that ends as the orchestrator is asked has not escalated: the resume does, once', async () => {
+  // The plan, the seat selection's two runs and two rounds: nothing is left for the orchestrator.
+  const first = await delegated({ answer: rewrite, pairs: [1, 2].map(writes), verdicts: [requested(LEAK)], over: { maxAgentRunsPerStory: 7 } });
+  assert.deepEqual([first.r.outcome, first.escalations.length], ['limit-agent-runs', 0]);
+  sh(first.env.repo, 'worktree', 'remove', '--force', `${first.env.repo}--api`);
+  const again = await delegated({ answer: rewrite, pairs: [1, 2, 3].map(writes), verdicts: [requested(LEAK), requested(LEAK), async () => approve()], extra: { resume: true }, env: first.env });
+  assert.ok(again.r.ok, JSON.stringify(again.r));
+  assert.equal(again.escalations.length, 1);
+  assert.doesNotMatch(again.escalations[0].task, /already used/);
+});
+
+test('a later change stopped with open problems hands them to the implementer first when its code is as the council judged it, and to the council first when it is not', async () => {
+  const env = makeRepo();
+  const change = async (implementer, verifier, budget) => {
+    const agents = fakeAgents({ implementer, 'pair-verifier': verifier });
+    const ctx = context(env, makeConfig(env.repo, { maxCouncilRounds: 12, maxAgentRunsPerStory: budget }), agents, { resume: true });
+    ctx.plan = { subtasks: [] };
+    const r = await verifyLaterChange(ctx, { base, label: 'review-fix-abc1234', why: 'fix' });
+    return { r, order: agents.calls.filter((c) => /implementer|pair-verifier/.test(c.name)).map((c) => c.name) };
+  };
+  const base = sh(env.repo, 'rev-parse', 'HEAD');
+  write(env.repo, API, version(1));
+  sh(env.repo, 'add', '-A');
+  sh(env.repo, 'commit', '-qm', 'fix');
+  // The seat selection's two runs and one sitting: the change is verified first.
+  const stop = await change([async () => assert.fail('no budget left')], [requested(LEAK)], 3);
+  assert.deepEqual([stop.r.outcome, stop.order], ['limit-agent-runs', ['pair-verifier']]);
+  const judged = await change([writes(2)], [requested(ROUNDING)], 2);
+  assert.deepEqual(judged.order, ['implementer', 'pair-verifier'].slice(0, judged.order.length));
+  assert.equal(judged.order[0], 'implementer');
+  write(env.repo, API, version(5));
+  const moved = await change([writes(6)], [async () => approve()], 20);
+  assert.deepEqual([moved.r.ok, moved.order], [true, ['pair-verifier']]);
+});
+
+// ---------------------------------------------------------------------------------------------
+// The worth-it checkpoint in the pair loop, and the one way to pass
+// ---------------------------------------------------------------------------------------------
+
+const AT_THREE = { firstRound: 3, everyRounds: 2 };
+const noCase = async (o) => (assert.match(o.task, /CASE mode/), result({ cases: [] }));
+const HINT = found('the hint stays when the pointer leaves', 45);
+const requestedAt = (score, ...findings) => async () => result({ score, verdict: 'CHANGES_REQUESTED', summary: 'no', findings });
+const LOW = 8.4;
+// A judge whose outcome for each problem is that of the first pattern its text matches.
+const judging = (outcomes) => async (o) => {
+  const listed = [...o.task.matchAll(/^#### `([^`]+)`[^\n]*\n\n- (.*)$/gm)];
+  assert.ok(listed.length, o.task);
+  return result({ rulings: listed.map(([, id, text]) => ({ id, outcome: outcomes.find(([re]) => re.test(text))[1], harm: 'other', likelihood: 'rare', effect: 'a nuisance', cost: '9 lines', reason: 'it can wait', sameAs: null })) });
+};
+const LATER = [[/./, 'follow-up']];
+const storyRecords = (env, kind) => readJsonl(path.join(env.repo, '.factory/metrics/council-rounds.jsonl')).filter((x) => x.kind === kind);
+// Rounds 1 and 2 each leave a problem the next fix solves; `third` is round 3's verdict and what follows it.
+const toRoundThree = (third, { implementer = [], outcomes = LATER, ...options } = {}) => selfStory([writes(1), writes(2), writes(3), noCase, ...implementer], [requested(LEAK), requested(ROUNDING), ...third], { script: { 'checkpoint-judge': [judging(outcomes)] }, checkpoint: AT_THREE, ...options });
+
+test('the checkpoint asks the implementer, then the judge, after the third council round; with everything put off the pair is approved on the code the council judged', async () => {
+  const { r, agents, ctx, env } = await toRoundThree([requestedAt(LOW, HINT)]);
+  assert.ok(r.ok, JSON.stringify(r));
+  assert.deepEqual(agents.calls.filter((c) => /implementer|judge|verifier/.test(c.name)).map((c) => c.name).slice(-3), ['pair-verifier', 'implementer', 'checkpoint-judge']);
+  assert.ok(agents.calls.slice(-2).every((c) => c.mode === 'read'));
+  assert.ok(agents.calls.slice(-3).every((c) => /line 3 v3/.test(c.task) && !/council-rounds\.jsonl/.test(c.task)), 'they read the change, not what the factory recorded of the rounds before');
+  // The plan, the seat selection's two runs, three rounds of two, and the checkpoint's two.
+  assert.equal(ctx.runsSpent, 11);
+  const last = storyRecords(env, 'gate').at(-1);
+  assert.deepEqual([last.decision, last.action, last.reason], ['passed', 'done', 'the worth-it checkpoint left nothing to fix now']);
+  assert.equal(readJsonl(path.join(env.repo, '.factory/metrics/council-rounds.jsonl')).filter((x) => !x.kind).at(-1).pass, false, 'the council\'s own record stays');
+  const run = readJsonl(path.join(env.repo, '.factory/metrics/subtask-runs.jsonl'))[0];
+  assert.deepEqual([run.approved, run.rounds.at(-1).putOff], [true, 1]);
+});
+
+test('what is fixed now goes to the implementer alone; what was put off is not raised by a low score again and is no stall', async () => {
+  const again = async (o) => (assert.match(o.task, /### Already ruled on[\s\S]*the hint stays/), result({ score: LOW, verdict: 'CHANGES_REQUESTED', summary: 'no', findings: [HINT] }));
+  const { r, agents } = await toRoundThree([requestedAt(LOW, SPINNER, HINT), again], { implementer: [writes(4)], outcomes: [[/indicator/, 'fix-now'], ...LATER] });
+  assert.ok(r.ok, JSON.stringify(r));
+  const fix = fixes(agents).at(-1);
+  assert.match(fix.task, /loading indicator covers/);
+  assert.doesNotMatch(fix.task, /the hint stays|### Fresh attempt/);
+  // The same beside a real problem: that one is new, and the put-off one has not come back.
+  const beside = await toRoundThree([requestedAt(LOW, SPINNER, HINT), requestedAt(LOW, EXPORT, HINT), async () => approve()], { implementer: [writes(4), writes(5)], outcomes: [[/indicator/, 'fix-now'], ...LATER] });
+  assert.ok(beside.r.ok, JSON.stringify(beside.r));
+  assert.doesNotMatch(fixes(beside.agents).at(-1).task, /### Fresh attempt|the hint stays/);
+});
+
+test('with nothing left to fix, a member that gave no score or no answer still keeps the pair open: the council sits again without a fix, and the rulings hold', async () => {
+  const silent = { 'pair-verifier@clean-code': [async () => approve(), async () => approve(), async () => 'no result', async () => 'no result', async () => approve()] };
+  for (const [third, seat] of [[requestedAt(undefined, HINT), {}], [requestedAt(LOW, HINT), silent]]) {
+    const { r, agents, env } = await toRoundThree([third, async () => approve()], { script: { 'checkpoint-judge': [judging(LATER)], ...seat } });
+    assert.ok(r.ok, JSON.stringify(r));
+    assert.equal(fixes(agents).filter((c) => c.mode === 'implement').length, 3, 'no fix between the two sittings');
+    assert.equal(storyRecords(env, 'checkpoint').length, 1);
+    assert.deepEqual(storyRecords(env, 'gate').slice(-2).map((x) => x.decision), ['no-verdict', 'passed']);
+  }
+});
+
+test('without any checkpoint: findings that all go elsewhere, or a dispute that was accepted, do not stand in for a member that gave no answer', async () => {
+  const silent = { 'pair-verifier@clean-code': [async () => 'no result', async () => 'no result', async () => approve()] };
+  const gap = await selfStory([writes(1)], [requestedAt(LOW, { ...LEAK, resolves: 'tests' })], { script: silent });
+  assert.ok(gap.r.ok, JSON.stringify(gap.r));
+  assert.deepEqual([fixes(gap.agents).length, callsOf(gap.agents, 'pair-verifier').length], [1, 2]);
+  assert.equal(requiredFor(gap.ctx.config, 'DEMO-1').length, 1, 'the gap both sittings found is one required case');
+  const nit = { ...HINT, category: 'style' };
+  const dispute = async (o) => (write(o.cwd, API, version(2)), result({ status: 'done', reason: 'ok', disputes: [{ finding: 'self-r1-1', kind: 'nit', reason: 'no AC' }] }));
+  const disputed = await selfStory([writes(1), dispute], [requested(nit), async () => result({ score: 10, verdict: 'APPROVED', summary: 'ok', findings: [], disputes: [{ finding: 'self-r1-1', decision: 'accepted' }] }), async () => approve()], { script: { 'pair-verifier@clean-code': [async () => approve(), ...silent['pair-verifier@clean-code']] } });
+  assert.ok(disputed.r.ok, JSON.stringify(disputed.r));
+  assert.deepEqual([fixes(disputed.agents).length, callsOf(disputed.agents, 'pair-verifier').length], [2, 3]);
+});
+
+test('a checkpoint puts off no compiler error: the pair goes on', async () => {
+  const diagnostics = async (wt) => (fs.readFileSync(path.join(wt, API), 'utf8').includes('v3') ? { available: true, errors: [{ file: API, line: 3, code: 'CS1', message: 'missing ;' }], warnings: [] } : { available: true, errors: [], warnings: [] });
+  const { r, agents } = await toRoundThree([requestedAt(LOW, HINT), async () => approve()], { implementer: [writes(4)], extra: { lsp: fakeLsp({ diagnostics }) } });
+  assert.ok(r.ok, JSON.stringify(r));
+  const fix = fixes(agents).at(-1);
+  assert.match(fix.task, /missing ;/);
+  assert.doesNotMatch(fix.task, /the hint stays/);
+});
+
+test('a run killed between a checkpoint and the gate\'s record judges the round again, with one ruling and no second checkpoint', async () => {
+  const { env } = await toRoundThree([requestedAt(LOW, SPINNER, HINT)], { implementer: [async () => assert.fail('no budget left')], outcomes: [[/indicator/, 'fix-now'], ...LATER], over: { maxAgentRunsPerStory: 11 }, env: withMain() });
+  const file = path.join(env.repo, '.factory/metrics/council-rounds.jsonl');
+  const kept = fs.readFileSync(file, 'utf8').trim().split('\n');
+  assert.equal(JSON.parse(kept.at(-1)).kind, 'gate');
+  fs.writeFileSync(file, `${kept.slice(0, -1).join('\n')}\n`);
+  const { r, agents } = await selfStory([async () => done()], [requestedAt(LOW, HINT)], { env, extra: { resume: true }, checkpoint: AT_THREE, script: { 'checkpoint-judge': [async () => assert.fail('held already')] } });
+  assert.ok(r.ok, JSON.stringify(r));
+  assert.match(callsOf(agents, 'pair-verifier')[0].task, /round 3 of at most 12/i);
+  assert.equal(storyRecords(env, 'checkpoint').length, 1);
+});
+
+test('a problem said to be open and put off in the same round has not come back', async () => {
+  const both = async () => result({ score: LOW, verdict: 'CHANGES_REQUESTED', summary: 'no', findings: [{ ...HINT, id: 'self-r1-1' }, SPINNER], earlierStatus: [{ id: 'self-r1-1', status: 'open', why: 'it stays' }] });
+  const { r, agents } = await selfStory([writes(1), writes(2), noCase, writes(3)], [requested(HINT), both, async () => approve()], { checkpoint: { firstRound: 2, everyRounds: 2 }, script: { 'checkpoint-judge': [judging([[/indicator/, 'fix-now'], ...LATER])] } });
+  assert.ok(r.ok, JSON.stringify(r));
+  assert.doesNotMatch(fixes(agents).at(-1).task, /### Fresh attempt|the hint stays/);
+});
+
+test('what an agent edited during a checkpoint is no judged code: the council sits on it, also when the implementer changes nothing', async () => {
+  const edits = async (o) => (write(o.cwd, API, version(8)), result({ cases: [] }));
+  const { r, agents } = await selfStory([writes(1), writes(2), edits, async () => done()], [requested(LEAK), requested(ROUNDING), async () => approve()], { checkpoint: { firstRound: 2, everyRounds: 2 }, script: { 'checkpoint-judge': [judging(LATER)] } });
+  assert.ok(r.ok, JSON.stringify(r));
+  assert.equal(callsOf(agents, 'pair-verifier').length, 3);
+});
+
+test('council.checkpoint.firstRound 0: neither agent ever runs', async () => {
+  const { r, agents } = await selfStory([1, 2, 3, 4].map(writes), [requested(LEAK), requested(ROUNDING), requestedAt(LOW, HINT), async () => approve()], { checkpoint: { firstRound: 0, everyRounds: 1 } });
+  assert.ok(r.ok, JSON.stringify(r));
+  assert.deepEqual([fixes(agents).filter((c) => c.mode === 'read'), callsOf(agents, 'checkpoint-judge')], [[], []]);
 });

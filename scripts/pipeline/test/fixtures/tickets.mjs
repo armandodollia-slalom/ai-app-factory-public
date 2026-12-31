@@ -4,7 +4,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { writeTicket } from '../../../board/lib/source.mjs';
 import { metaFor } from '../../../board/lib/ticket-format.mjs';
+import { automationSha, stampIndex } from '../../../feature-verification/lib/plans.mjs';
 import { blockersOf } from '../../../implement/lib/batch.mjs';
+import { loadConfig } from '../../lib/config.mjs';
+import { listStories } from '../../lib/stories.mjs';
 
 export const CACHE = '.factory/state/board';
 
@@ -19,4 +22,19 @@ export function seedTicket(root, { key, text, slug = null, type = 'story', paren
     fs.writeFileSync(file, content);
   }
   return `${CACHE}/${key}/story.md`;
+}
+
+// A seeded ticket with one test case whose test is verified as it is. `testIs(body)` writes that test again.
+export function seedVerifiedCase(root, { key, slug, text }) {
+  seedTicket(root, { key, slug, text });
+  const config = loadConfig(null, root);
+  const story = listStories(config).find((x) => x.key === key);
+  const id = `TC-${key}-01`;
+  const write = (file, content) => (fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true }), fs.writeFileSync(path.join(root, file), content));
+  write(`${story.planDir}/${id}-open.md`, `---\nid: ${id}\ntype: happy\n---\n\n# ${id}: opens\n`);
+  write(`${story.planDir}/_index.md`, `# Test plan: ${key}\n\n| ${id} |\n`);
+  const testIs = (body) => write(`e2e/${key}.spec.ts`, `test('${id} opens', async () => {${body}});\n`);
+  testIs('');
+  stampIndex(config, story, { 'plan-sha': 'p', 'automation-plan-sha': 'p', 'automation-sha': automationSha(config, story), 'automation-score': 10, 'automation-bar': 9 });
+  return { config, id, testIs };
 }

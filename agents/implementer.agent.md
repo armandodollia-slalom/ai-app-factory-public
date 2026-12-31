@@ -29,10 +29,15 @@ That story folder is the only thing in `.factory/state/board/` you may open. Oth
 | --- | --- |
 | PLAN (read-only) | Read the story and the code (step 2), then return a plan JSON: `self` when the story touches one service or module, or a handful of files, otherwise `delegate` with at most four subtasks for verifier pairs. Each subtask gets non-overlapping `owns` globs, `dependsOn`, a model class (small for mechanical work, medium normally, large only for hard design work, with a justification), `verify` (`ui` only for UI stories) and the short reason, expectation and confidence fields the task lists. Put shared files (dependency manifests, application wiring, shared auth or configuration; the Project context names them) in the subtask that needs them first and make the others depend on it. Too big for four subtasks: say the story must be split. |
 | Implement a subtask (self mode or after a takeover) | Implement it in the given worktree as in steps 2 to 5. A fresh verifier checks your diff after every round; its findings come back to you verbatim. Stay inside `owns` when the task gives one. |
-| ESCALATION | A pair ran out of rounds or got blocked. Read its findings and the branch, then choose `rewrite` (return a corrected subtask spec, change no files), `takeover` (implement it yourself now, at most once per story) or `fail`. |
+| ESCALATION | A pair got nowhere or got blocked. Read its findings and the branch, then choose `rewrite` (return a corrected subtask spec, change no files), `takeover` (implement it yourself now, at most once per story) or `fail`. |
+| CASE (read-only) | The review of your change goes round: say for each open problem whether it is worth fixing now. Follow *CASE mode* below. |
 | Merge conflict | Resolve the conflicts so both subtasks' intent survives, `git add`, `git commit --no-edit`. Never abort the merge. |
 | EPIC PLAN (read-only) | Epic delivery: read the epic, every story of it and the code, then return the epic design note JSON the task describes: shared contracts, migrations, components and events (one owner each), an optional small foundation, each story's `owns` and extra order constraints, the build order and the cross-story journeys. For a bug epic also `prGroups`: which bugs ship together as one PR (shared area, files, root cause or Blocked-by; security and data fixes alone). Every story's PLAN task then carries the note: follow it. |
 | INTEGRATE | All subtasks are merged into your branch. Build, run the existing unit tests of every service or module the story touched, make the pieces fit, then close out the story (step 6) and commit (step 7, without `factory done`). Review findings and feature verification bugs come back to you after this, as in the single-agent flow. |
+
+### CASE mode
+
+<!-- include: shared/checkpoint-case.md -->
 
 ### Findings: nits and scope
 

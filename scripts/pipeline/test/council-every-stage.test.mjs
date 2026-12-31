@@ -11,6 +11,9 @@ import { fileURLToPath } from 'node:url';
 import { loadConfig } from '../lib/config.mjs';
 import { COUNCIL_STAGES } from '../lib/council-config.mjs';
 import { councilFor, memberTask, mergeCouncil, skillText } from '../lib/council.mjs';
+import { implChanges } from '../lib/git.mjs';
+import { metricsFile } from '../lib/state.mjs';
+import { appendJsonl } from '../lib/util.mjs';
 import { hookStop, reviewMaxRounds } from '../../review/lib/review.mjs';
 import { councilOutcome, decidePass, prCheckAccepted, prCheckPassed, scoreRound } from '../../pr-check/lib/loop.mjs';
 import { fixBeforePr } from '../../implement/lib/implement.mjs';
@@ -49,6 +52,9 @@ test('no council settings: every verifier stage seats one counted member, whose 
     assert.deepEqual([c.sole, c.members.length, c.members[0].lens, c.members[0].blocking, c.members[1].lens, c.members[1].fixed], [true, 2, 'all', true, 'clean-code', true], stage);
     const t = memberTask('STAGE TASK', { council: c, member: c.members[0], round: 1 });
     assert.match(t, /You are the council's only counted member: you review the change through every lens/, stage);
+    // With nothing left open by an earlier round, it is asked for each finding's harm and for nothing about such rounds.
+    assert.match(t, /on every finding: `harm`[^\n]*`ticket`[^\n]*`evidence`[\s\S]*`data`[\s\S]*`security`[\s\S]*`crash`[\s\S]*`ticket`[\s\S]*`other`/, stage);
+    assert.doesNotMatch(t, /earlierStatus|sameAs/, stage);
     for (const re of KEPT) assert.match(t, re, `${stage} keeps ${re}`);
     for (const re of LEFT_OUT) assert.doesNotMatch(t, re, `${stage} leaves out ${re}`);
     // Council r2 (A14): none of the left-out text, line by line (rule 5 ran on past its first line).
@@ -98,6 +104,162 @@ test('architectureReview.maxCouncilRounds 5 with three members: a review not pas
   assert.match(JSON.stringify(out), /was not approved after 5 architecture review rounds/);
   assert.equal(JSON.parse(fs.readFileSync(stateFile, 'utf8')).review.lastVerdict, 'ESCALATED');
   assert.ok(fs.existsSync(path.join(dir, '.factory/state/escalations/DEMO-1-review.md')));
+});
+
+// The review's stop hook in a throwaway checkout, one call per stop of the code agent, with the scripted fake agent.
+const LEAK = { severity: 'blocking', resolves: 'code', category: 'correctness', harm: 'security', file: 'src/a.cs', line: 1, issue: 'any signed-in caller reads every order', fix: 'filter by owner', evidence: 'src/a.cs:1' };
+const HINT = { ...LEAK, harm: 'other', issue: 'the tooltip stays when the pointer leaves the window', fix: 'hide it' };
+const GAP = { ...HINT, resolves: 'tests', issue: 'no test covers an empty basket', fix: 'add one' };
+const reviews = (score, ...findings) => ({ result: { score, verdict: findings.length ? 'CHANGES_REQUESTED' : 'APPROVED', summary: 'looked', findings } });
+const rules = (...rulings) => ({ result: { rulings: rulings.map(([id, outcome]) => ({ id, outcome, harm: 'other', likelihood: 'rare', effect: 'a reload', cost: '4 lines', reason: 'it can wait' })) } });
+const DELEGATE = [{ result: { decision: 'delegate', reason: 'it has the context' } }];
+function reviewing(t, { seats = 1, checkpoint = { firstRound: 0, everyRounds: 2 }, policy = {} } = {}) {
+  const dir = tmp(t, 'arch-gate-');
+  const g = (...a) => spawnSync('git', a, { cwd: dir, encoding: 'utf8' });
+  const write = (rel, text) => (fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true }), fs.writeFileSync(path.join(dir, rel), text));
+  g('init', '-q', '-b', 'main');
+  g('config', 'user.email', 't@example.com');
+  g('config', 'user.name', 'T');
+  write('.factory/config.json', JSON.stringify({ ...THREE, council: { ...THREE.council, checkpoint }, architectureReview: { councilMembers: seats, maxCouncilRounds: 12 } }));
+  write('.gitignore', '.factory/state/\n.factory/metrics/\n');
+  write('story.md', '# DEMO-1: Orders\n\n## Acceptance Criteria\n\n- a caller sees only their orders\n');
+  g('add', '-A');
+  g('commit', '-qm', 'init');
+  g('switch', '-q', '-c', 'feature/demo-1');
+  write('src/a.cs', '// a\n');
+  write('.factory/state/stories/DEMO-1.json', JSON.stringify({ key: 'DEMO-1', done: { hash: 'x' }, review: { rounds: 0 } }));
+  const script = path.join(tmp(t, 'arch-gate-script-'), 'agent.json');
+  const env = { PIPELINE_AGENT_CMD: `"${process.execPath}" "${path.join(ROOT, 'scripts/pipeline/test/fixtures/fake-agent.mjs')}"`, PIPELINE_FAKE_SCRIPT: script };
+  const saved = Object.fromEntries(Object.keys(env).map((k) => [k, process.env[k]]));
+  Object.assign(process.env, env);
+  t.after(() => Object.entries(saved).forEach(([k, v]) => (v === undefined ? delete process.env[k] : (process.env[k] = v))));
+  const config = { ...loadConfig('review', dir), baseRef: 'main' };
+  Object.assign(config.architectureReview.policy, policy);
+  const lines = (file) => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : []);
+  return {
+    config,
+    write,
+    agents: (steps) => fs.writeFileSync(script, JSON.stringify({ 'stage-orchestrator': DELEGATE, ...steps })),
+    // One stop of the code agent, after `text` became the change.
+    stop: (text) => (text && write('src/a.cs', text), hookStop(config, { key: 'DEMO-1', file: 'story.md' }, {})),
+    state: () => JSON.parse(fs.readFileSync(path.join(dir, '.factory/state/stories/DEMO-1.json'), 'utf8')).review,
+    calls: () => JSON.parse(fs.readFileSync(`${script}.calls.json`, 'utf8')),
+    prompt: (agent, n) => fs.readFileSync(`${script}.prompts.log`, 'utf8').split(/^=== /m).find((p) => p.startsWith(`${agent} #${n} `)) ?? '',
+    record: (r) => appendJsonl(metricsFile(config, 'council-rounds.jsonl'), { ts: new Date().toISOString(), story: 'DEMO-1', ...r }),
+    gates: () => lines(path.join(dir, '.factory/metrics/council-rounds.jsonl')).filter((r) => r.kind === 'gate').map((r) => [r.decision, r.action]),
+  };
+}
+
+test('architecture review: a problem that comes back gets one fresh attempt, by the code agent also when the orchestrator was fixing; a second time it goes to a person, with the rounds', async (t) => {
+  const r = reviewing(t);
+  r.agents({ 'architecture-reviewer': [reviews(6, LEAK)], 'stage-orchestrator': [{ result: { decision: 'self', reason: 'one line' } }, { writeImpl: 'src/a.cs', result: { status: 'done' } }] });
+  const first = await r.stop();
+  assert.equal(first.decision, 'block', JSON.stringify(first));
+  assert.match(first.reason, /### Fresh attempt[\s\S]*Round 1[\s\S]*every order[\s\S]*Round 2[\s\S]*every order/);
+  assert.equal(r.calls()['architecture-reviewer'], 2);
+  const second = await r.stop('// another approach\n');
+  assert.match(second.systemMessage, /A human needs to decide/);
+  assert.equal(r.state().lastVerdict, 'ESCALATED');
+  assert.match(r.state().lastReason, /Round 1, lowest score 6\/10: [^\n]*\nRound 2, [^\n]*came back[^\n]*\nRound 3, [^\n]*came back[^\n]*already used[\s\S]*every order/);
+  assert.deepEqual(r.gates().map(([, action]) => action), ['go-on', 'fresh', 'stop']);
+});
+
+test('architecture review: with every problem put off at a checkpoint the reviewed code is approved, and not when something changed it or the policy could not run', async (t) => {
+  const everything = { 'architecture-reviewer': [reviews(7, HINT)], implementer: [{ result: { cases: [] } }], 'checkpoint-judge': [rules(['review-r1-1', 'follow-up'])] };
+  const due = { checkpoint: { firstRound: 1, everyRounds: 2 } };
+  const r = reviewing(t, due);
+  r.agents(everything);
+  const { hash } = implChanges(r.config);
+  const out = await r.stop();
+  assert.match(out.systemMessage, /approved DEMO-1 \(round 1\)/);
+  assert.doesNotMatch(out.systemMessage, /tooltip/, 'nobody is asked to look at it');
+  assert.deepEqual([r.state().approvedHash, r.gates()], [hash, [['passed', 'done']]]);
+
+  const edited = reviewing(t, due);
+  edited.agents({ ...everything, implementer: [{ writeImpl: 'src/a.cs', result: { cases: [] } }] });
+  assert.match((await edited.stop()).reason, /tooltip/);
+  assert.equal(edited.state().approvedHash ?? null, null);
+
+  const unruled = reviewing(t, { ...due, policy: { command: [process.execPath, '-e', 'process.exit(3)'] } });
+  unruled.agents(everything);
+  assert.match((await unruled.stop()).reason, /could not run/);
+  assert.equal(unruled.state().approvedHash ?? null, null);
+});
+
+test('architecture review: a crash filed as minor still blocks beside a problem that is put off or handed to the tests', async (t) => {
+  const crash = { ...HINT, severity: 'minor', issue: 'Saving returns HTTP 500', fix: 'handle it' };
+  for (const beside of [HINT, GAP]) {
+    const r = reviewing(t, { checkpoint: { firstRound: 1, everyRounds: 2 } });
+    r.agents({ 'architecture-reviewer': [reviews(7, beside, crash)], implementer: [{ result: { cases: [] } }], 'checkpoint-judge': [rules(['review-r1-1', 'follow-up'])] });
+    const out = await r.stop();
+    assert.equal(out.decision, 'block', JSON.stringify(out));
+    assert.match(out.reason, /HTTP 500/);
+    assert.doesNotMatch(out.reason, /tooltip|\[blocking\][^\n]*empty basket/);
+  }
+});
+
+test('architecture review: what a pair\'s checkpoint put off is not raised again', async (t) => {
+  const spinner = { ...HINT, issue: 'the spinner spins forever after a second preview' };
+  const put = (r) => r.record({ kind: 'checkpoint', stage: 'pairVerify', step: 'self', round: 3, rulings: [{ id: 'LATER-0000000A', title: spinner.issue, outcome: 'follow-up', reason: 'rare', raised: [{ member: 'x', id: 'x', file: spinner.file, line: 1, text: spinner.issue }], problems: [] }] });
+  const alone = reviewing(t);
+  put(alone);
+  alone.agents({ 'architecture-reviewer': [reviews(7, spinner)] });
+  assert.match((await alone.stop()).systemMessage, /approved DEMO-1/);
+  const beside = reviewing(t);
+  put(beside);
+  beside.agents({ 'architecture-reviewer': [reviews(6, spinner, LEAK)] });
+  const out = await beside.stop();
+  assert.match(out.reason, /every order/);
+  assert.doesNotMatch(out.reason, /spinner/);
+});
+
+test('architecture review: a seat that gave no answer is not made up for by the others: the council sits again at once, three times at most', async (t) => {
+  const steps = (...sol) => ({ 'architecture-reviewer@tests': [reviews(7, GAP)], 'architecture-reviewer@sol': sol });
+  const silent = { exit: 0 };
+  const back = reviewing(t, { seats: 2 });
+  // The seat's first sitting and its retries bring nothing.
+  const tries = 1 + back.config.agent.resultParseRetries;
+  back.agents(steps(...Array(tries).fill(silent), reviews(10)));
+  assert.match((await back.stop()).systemMessage, /approved DEMO-1 \(round 2\)/);
+  assert.deepEqual(back.gates(), [['no-verdict', 'go-on'], ['passed', 'done']]);
+  const never = reviewing(t, { seats: 2 });
+  never.agents(steps(silent));
+  assert.match((await never.stop()).systemMessage, /A human needs to decide/);
+  assert.deepEqual(never.gates(), [['no-verdict', 'go-on'], ['no-verdict', 'go-on'], ['no-verdict', 'stop']]);
+  assert.equal(never.state().lastVerdict, 'ESCALATED');
+  assert.match(never.state().lastReason, /sol gave no answer/);
+});
+
+test('architecture review: a problem its reviewer only says is still open keeps the review open, whatever it scores', async (t) => {
+  const r = reviewing(t);
+  r.agents({ 'architecture-reviewer': [reviews(6, LEAK), { result: { ...reviews(10).result, earlierStatus: [{ id: 'review-r1-1', status: 'open', why: 'the export still leaks' }] } }] });
+  await r.stop();
+  assert.match((await r.stop('// a fix\n')).reason, /every order[\s\S]*the export still leaks/);
+  assert.match(r.prompt('architecture-reviewer', 2), /### Is each of these gone\?[\s\S]*every order/);
+});
+
+test('architecture review: a problem whose reviewer gave no answer stays in the fix list beside a new one', async (t) => {
+  const r = reviewing(t, { seats: 2 });
+  const tries = 1 + r.config.agent.resultParseRetries;
+  r.agents({ 'architecture-reviewer@tests': [reviews(6, LEAK), ...Array(tries).fill({ exit: 0 })], 'architecture-reviewer@sol': [reviews(10), reviews(6, HINT)] });
+  await r.stop();
+  assert.match((await r.stop('// a fix\n')).reason, /(every order[\s\S]*tooltip|tooltip[\s\S]*every order)/);
+});
+
+test('architecture review: a problem put off has not come back, and an accepted dispute does not hold the review', async (t) => {
+  const again = { result: { ...reviews(6, HINT, LEAK).result, earlierStatus: [{ id: 'review-r1-1', status: 'open', why: 'it stays' }] } };
+  const r = reviewing(t, { checkpoint: { firstRound: 2, everyRounds: 2 } });
+  r.agents({ 'architecture-reviewer': [reviews(7, HINT), again], implementer: [{ result: { cases: [] } }], 'checkpoint-judge': [rules(['review-r1-1', 'follow-up'], ['review-r2-1', 'follow-up'])] });
+  await r.stop();
+  const out = await r.stop('// a fix\n');
+  assert.match(out.reason, /every order/);
+  assert.doesNotMatch(out.reason, /tooltip|### Fresh attempt/);
+
+  const disputed = reviewing(t);
+  disputed.agents({ 'architecture-reviewer': [reviews(7, HINT), { result: { ...reviews(7, { ...HINT, id: 'review-r1-1' }).result, disputes: [{ finding: 'review-r1-1', decision: 'accepted', evidence: 'a nit' }] } }] });
+  await disputed.stop();
+  disputed.write('.factory/state/review/DEMO-1.disputes.json', JSON.stringify({ open: [{ id: 'review-r1-1', issue: HINT.issue, kind: 'nit', reason: 'taste' }], overruled: [], state: { 'review-r1-1': { disputes: 1, reasserts: 0 } } }));
+  assert.match((await disputed.stop('// a fix\n')).systemMessage ?? '', /approved DEMO-1/);
 });
 
 test('PR check with the defaults: 9.5 and no blocking finding passes and 9.4 does not, for a council of one and for three members', (t) => {

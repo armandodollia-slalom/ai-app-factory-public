@@ -20,6 +20,10 @@ test('SURP-1 replay: the five "no keyframe shows the URL or path caption" items 
   assert.deepEqual(v.gaps, []);
   assert.equal(v.passed, true, 'a round whose only gaps were captions passes');
   assert.equal(v.notes.length, 5);
+  // Not when the council does not pass without them (a seat that gave no answer): what is left is no gap to fix.
+  const left = [{ id: 'council-sol-score', unexplained: true }];
+  const silent = demoteUrlCaptionGaps({ ...verdict, open: [], without: () => ({ pass: false, findings: left }) }, { navigationProven: proven, requiredScore: 9 });
+  assert.deepEqual([silent.passed, silent.gaps, silent.open], [false, [], left]);
   // With a real gap as well the round still fails, without the caption items.
   const real = { case: 'TC-SURP-1-08', category: 'wrong-assertion', detail: 'The test asserts status 200 but the case expects 404 for a no-match pick.' };
   const mixed = demoteUrlCaptionGaps({ score: 7, passed: false, gaps: [...R1.gaps, real], notes: [] }, { navigationProven: proven, requiredScore: 9 });

@@ -1,6 +1,7 @@
 // Pure logic of the orchestrated implement flow: the orchestrator's plan (parsing and validation), the
 // `owns` globs (matching, overlap, scope enforcement), dependency order, verifier verdicts and model
 // classes. No I/O, so all of it is unit tested.
+import { saysOpen } from '../../pipeline/lib/council.mjs';
 import { guidanceProblems, normalizeGuidance } from '../../pipeline/lib/clean-code.mjs';
 import { escapeRe, extractResult } from '../../pipeline/lib/util.mjs';
 import { frontendPatterns, frontendServices, matchesAnyPath } from './project.mjs';
@@ -45,8 +46,9 @@ export function parseVerdict(text, { ui = false } = {}) {
     if (typeof f.issue !== 'string' || !f.issue.trim()) return null;
     if (ui ? !(typeof f.screenshot === 'string' || typeof f.file === 'string') : typeof f.file !== 'string') return null;
   }
-  const verdict = blocking.length ? 'CHANGES_REQUESTED' : raw.verdict === 'CHANGES_REQUESTED' ? null : 'APPROVED';
-  if (!verdict) return null; // changes requested without a single blocking finding
+  // Changes requested without a single blocking finding, or an earlier one that is still open.
+  if (raw.verdict === 'CHANGES_REQUESTED' && !blocking.length && !saysOpen(raw)) return null;
+  const verdict = blocking.length ? 'CHANGES_REQUESTED' : raw.verdict;
   return { verdict, summary: String(raw.summary ?? ''), findings, ...(Array.isArray(raw.disputes) ? { disputes: raw.disputes } : {}) };
 }
 

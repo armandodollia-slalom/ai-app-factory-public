@@ -776,7 +776,7 @@ test('off: usage and every council output are what v0.2.95 printed when the sett
   assert.equal(absent[2][2], `Unknown command "bogus".\n\n${USAGE_0_2_95}`);
   const checked = JSON.parse(absent[4][1]);
   assert.deepEqual(checked.stages.map((x) => x.stage), ['pairVerify', 'pairUiVerify', 'architectureReview', 'testPlan', 'testAutomation', 'prCheck', 'storyWriting'], 'every verifier stage is a council');
-  assert.deepEqual(checked.stages.find((x) => x.stage === 'architectureReview'), { stage: 'architectureReview', seats: 1, maxCouncilRounds: 5, councilPassScore: 9.5, blockQuorum: 'any', onUnavailable: 'fail', members: ['its own verifier (own)', 'the clean-code seat clean-code (other, other)'] }, 'the clean-code seat (GEN-16) is listed beside the counted seat');
+  assert.deepEqual(checked.stages.find((x) => x.stage === 'architectureReview'), { stage: 'architectureReview', seats: 1, maxCouncilRounds: 12, councilPassScore: 9.5, blockQuorum: 'any', onUnavailable: 'fail', members: ['its own verifier (own)', 'the clean-code seat clean-code (other, other)'] }, 'the clean-code seat (GEN-16) is listed beside the counted seat');
   assert.equal(/intercom/i.test(absent[3][1]), false);
   assert.deepEqual(outputs({ enabled: false }), absent, 'enabled: false is byte-identical to absent');
   const on = outputs({ enabled: true });
@@ -839,7 +839,7 @@ test('a disposed finding never bridges a cluster, counts for blockQuorum or make
   const results = [ok('opus', 10, [text('A', 10, 'parser accepts a negative quantity')]), ok('sol', 10, [text('B', 7, 'cache refresh races with writes')]), ok('tests', 10, [text('C', 13, 'totals ignore the discount cap')])];
   ensureFindingIds(results);
   const none = { settledDisputes: [], rulings: [], awaitingRuling: [], ownerQuestions: [], withdrawn: [], scoreChanges: {} };
-  assert.equal(mergeCouncil(council, results, { intercom: none }).findings.length, 1, 'A bridges B and C into one upheld cluster');
+  assert.equal(mergeCouncil(council, results, { intercom: none }).findings.length, 3, 'A bridges B and C into one cluster, whose three votes uphold each of its problems');
   const withdrawn = mergeCouncil(council, results, { intercom: { ...none, withdrawn: [{ findingId: 'opus:1', by: 'opus' }] } });
   assert.deepEqual(withdrawn.findings, [], 'without A, B and C are two findings of one member each: neither reaches the majority');
   assert.equal(withdrawn.notes.find((n) => n.intercomId === 'opus:1').disposition, 'withdrawn');

@@ -15,6 +15,7 @@ import path from 'node:path';
 import { escapeRe, extractResult, nowIso, tail } from '../../pipeline/lib/util.mjs';
 import { trackerFor } from './trackers/index.mjs';
 import { authoritative } from '../../pipeline/lib/redact.mjs';
+import { leftToPeople } from '../../pipeline/lib/set-aside.mjs';
 import { defaultSettings, setting } from '../../pipeline/lib/settings.mjs';
 
 // The id of a question's free-text answer: ticked, its text is the reply that starts with the question's id.
@@ -236,7 +237,7 @@ export function renderReviewComment({ key, kind, round = 1, intro, questions, de
 export const RESOLVED_LINE = "- [ ] **Resolved**: I've answered the questions; re-queue this ticket";
 
 // Renders the failure comment. `questions` from normalizeQuestions; `notes` from escalationNotes.
-export function renderEscalationComment(config, { key, result = {}, questions = [], notes = [], round = 1, host, mechanical = false, questionsError = null, maxNoteChars = DEFAULTS.noteChars }) {
+export function renderEscalationComment(config, { key, result = {}, questions = [], notes = [], round = 1, host, mechanical = false, questionsError = null, putOff = [], maxNoteChars = DEFAULTS.noteChars }) {
   const blocked = config.board.blockedLabel;
   const lines = [`The pipeline stopped: **${result.outcome ?? 'no result'}**${result.reason ? ` (${result.reason})` : ''}.${round > 1 ? ` (Round ${round}; earlier answers are under **Decisions** in the issue body.)` : ''}`, ''];
   // A ticket skipped because a blocker failed did not run at all: its blocker holds the decision.
@@ -247,6 +248,7 @@ export function renderEscalationComment(config, { key, result = {}, questions = 
   else if (questionsError) lines.push(`I could not prepare questions (${questionsError}). Read the details, fix or decide what is needed (write it in a comment), then tick **Resolved** to re-queue the ticket.`, '');
   else lines.push('No decision is needed from you. Read the details, fix what is needed, then tick **Resolved** to re-queue the ticket.', '');
   for (const q of questions) lines.push(...questionLines(q));
+  if (putOff.length) lines.push('Put off by a worth-it checkpoint of the review, and on no pull request yet:', '', ...putOff, '');
   const details = failureDetails(result, { host });
   const count = Array.isArray(result.findings) ? result.findings.length : 0;
   const summary = [notes.length ? `${notes.length} escalation note${notes.length > 1 ? 's' : ''}` : '', count ? `${count} finding${count > 1 ? 's' : ''}` : '', 'branch, log'].filter(Boolean).join(', ');
@@ -517,7 +519,15 @@ function finishReview(config, issue, { marker, evaluation, by, now, round, apply
 export function failureComment(config, key, result, { runAgent, comments = [], story = null, host = 'this machine', log = () => {} } = {}) {
   const notes = escalationNotes(config, key, result ?? {});
   const q = generateQuestions(config, key, result ?? {}, { runAgent, notes, story, log });
-  return renderEscalationComment(config, { key, result: result ?? {}, questions: q.questions, notes, round: nextRound(comments), host, mechanical: q.mechanical, questionsError: q.error });
+  return renderEscalationComment(config, { key, result: result ?? {}, questions: q.questions, notes, round: nextRound(comments), host, mechanical: q.mechanical, questionsError: q.error, putOff: result?.pr ? [] : putOffLines(config, key, result) });
+}
+
+// What the ticket's worth-it checkpoints put off, from the records of its worktree. Without a PR no other place lists it.
+function putOffLines(config, key, result) {
+  const root = result?.worktree && fs.existsSync(result.worktree) ? result.worktree : config.root;
+  const { followUps, dropped } = leftToPeople({ ...config, root, metricsDir: setting(config, 'metricsDir') }, [key]);
+  const line = (u) => `${u.title} (${u.id}: ${u.reason})`.replace(/\s+/g, ' ');
+  return [...followUps.filter((u) => String(u.id).startsWith('LATER-')).map((u) => `- ${line(u)}`), ...dropped.map((u) => `- Dropped: ${line(u)}`)];
 }
 
 // The same decision on the PR (council C7: a decision a person must make never exists only on local disk or only on

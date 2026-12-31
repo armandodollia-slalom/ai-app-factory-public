@@ -10,6 +10,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { metricsFile } from '../../pipeline/lib/state.mjs';
+import { appendJsonl } from '../../pipeline/lib/util.mjs';
 import { resetMemo } from '../lib/board.mjs';
 import {
   OTHER_ANSWER,
@@ -172,6 +174,20 @@ test('failureComment reads the escalation notes from the ticket worktree and the
     assert.match(body, /#### Escalation note: feature-verification/);
     assert.match(body, /I could not prepare questions/);
     assert.equal(parseEscalationMarker(body).round, 2);
+  } finally {
+    fs.rmSync(wt, { recursive: true, force: true });
+  }
+});
+
+// Without a PR nobody would hear of them: the records are cleared when the ticket starts over.
+test('a failure without a PR says what the worth-it checkpoints put off and dropped; with a PR its body does', () => {
+  const wt = fs.mkdtempSync(path.join(os.tmpdir(), 'esc-later-'));
+  const later = (id, title, outcome) => ({ id, title, outcome, harm: 'other', reason: 'rare', raised: [] });
+  appendJsonl(metricsFile({ root: wt, stateDir: '.factory/state', metricsDir: '.factory/metrics' }, 'council-rounds.jsonl'), [{ ts: '2026-01-01', kind: 'checkpoint', story: 'BUG-1', stage: 'pairVerify', round: 2, rulings: [later('LATER-0000000A', 'The spinner stays', 'follow-up'), later('LATER-0000000B', 'The hint blinks', 'drop')] }]);
+  const comment = (outcome, more = {}) => failureComment({ ...baseConfig, root: '/nowhere' }, 'BUG-1', { outcome, reason: 'x', worktree: wt, ...more }, { runAgent: () => ({ ok: false, status: 2 }) });
+  try {
+    for (const outcome of ['limit-agent-runs', 'not-delivered']) assert.match(comment(outcome), /Put off[^\n]*\n\n- The spinner stays \(LATER-0000000A: rare\)\n- Dropped: The hint blinks \(LATER-0000000B: rare\)\n/, outcome);
+    assert.doesNotMatch(comment('needs-decision', { pr: 'https://x/pull/1' }), /The spinner stays/);
   } finally {
     fs.rmSync(wt, { recursive: true, force: true });
   }

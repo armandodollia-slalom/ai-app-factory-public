@@ -8,7 +8,7 @@ import { ciTarget } from '../pipeline/lib/ci/index.mjs';
 import { trackerFor } from '../board/lib/trackers/index.mjs';
 import { prAnalysisSection } from '../pipeline/lib/analysis/fixloop.mjs';
 import { withStaticAnalysis } from '../pipeline/lib/analysis/report.mjs';
-import { refreshLeftToPeople } from '../implement/lib/follow-ups.mjs';
+import { correctTicketNotes, refreshLeftToPeople } from '../implement/lib/follow-ups.mjs';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -30,9 +30,10 @@ import { interruptedRuns, readProgress, resumeRuns, writeProgress } from './lib/
 import { extractVideoFrames, videoSources } from './lib/video.mjs';
 import { fixNote, fixesOf, withFixNote, withNotesUpdate, withSideEffects } from './lib/pr-notes.mjs';
 import { isCommentRound } from '../implement/lib/bot-comments.mjs';
-import { councilRecords, councilReviewSection, withCouncilReview } from '../pipeline/lib/council.mjs';
+import { COUNCIL_FILE, councilRecords, councilReviewSection, withCouncilReview } from '../pipeline/lib/council.mjs';
 import { withCheckVerdict, withDecision, withScopedCheck } from './lib/decision-body.mjs';
-import { commitRecords } from '../implement/lib/gitops.mjs';
+import { commitRecords, keepOutsideGit, putBackOutsideGit } from '../implement/lib/gitops.mjs';
+import { listStories } from '../pipeline/lib/stories.mjs';
 import { loadTicket } from '../pipeline/lib/tickets.mjs';
 import { gateStaged } from '../pipeline/lib/analysis/commit-gate.mjs';
 import { setting } from '../pipeline/lib/settings.mjs';
@@ -44,7 +45,7 @@ const USAGE = `Usage: node scripts/pr-check/pr-check.mjs <command> [options]
 
   run [--pr <n>] [--story <KEY>] [--stories <KEY>,...] [--epic <EPIC>] [--lenses <lens>,...]
       [--base <ref>] [--videos <path|url>,...]
-      [--no-fix] [--max-rounds <n>] [--until blocking|major|minor] [--fix-lenses video,...] [--fix-first <result.json>] [--debate-turns <n>] [--comment] [--push] [--json]
+      [--no-fix] [--max-rounds <n>] [--until blocking|major|minor] [--fix-lenses video,...] [--fix-first <result.json>] [--debate-turns <n>] [--comment] [--push] [--accepted-only] [--json]
         Review the PR (or the current branch) against its story until it scores 10/10.
         Without --pr it checks the current branch. --no-fix runs one report-only round. --until stops the
         fixing loop (ACCEPTED) once nothing of that severity or worse is upheld.
@@ -140,11 +141,18 @@ async function executeCheck(config, flags) {
       if (updateStoryNotes(config, ctx, ctx.fixEntries, ctx.fixEntries.map((e) => e.fix?.commit).filter(Boolean))) ctx.notesChanged = true;
     };
     const commentRound = isCommentRound(resume?.history);
+    // A PR that was green before this check changes only by what the check accepted.
+    const delivered = Boolean(flags['accepted-only']);
+    const acceptedOnly = commentRound || delivered;
+    // Its next round reads the notes its fixer corrected all the same, and the plan with the fix's cases; both come back when
+    // the fix does not reach the PR. A resumed check has what it kept at its start.
+    const outsideGit = () => listStories(config).filter((s) => ctx.tickets.some((t) => t.key === s.key)).flatMap((s) => [s.file, s.planDir, config.teststack.scenariosDir && `${config.teststack.scenariosDir}/${s.scenario}`]).filter(Boolean);
+    if (!flags.resume) keepOutsideGit(ctx.workRoot, acceptedOnly ? outsideGit() : []);
     const afterFix = async (entry) => {
       // The notes first, so the scoped re-check reads what the code now does (council C5). A comment fix is only noted once
       // it is accepted: until then it may come off the branch again.
       ctx.fixEntries = [...(ctx.fixEntries ?? []), entry].filter(Boolean);
-      if (!commentRound && updateStoryNotes(config, ctx, ctx.fixEntries, ctx.fixEntries.map((e) => e.fix?.commit).filter(Boolean))) ctx.notesChanged = true;
+      if ((!acceptedOnly || entry.fix.notes?.length) && updateStoryNotes(config, ctx, ctx.fixEntries, ctx.fixEntries.map((e) => e.fix?.commit).filter(Boolean))) ctx.notesChanged = true;
       reverifyAfterFixes(config, ctx, {}, { scoped: true });
       // The recordings feature verification just made (the PR body's videos predate the fix).
       ctx.video = await extractVideoFrames(config, ctx.runDir, videoSources(config, { values, prBody: '', caseIds }), ctx.workRoot);
@@ -181,22 +189,28 @@ async function executeCheck(config, flags) {
         log(`stopped the language-server daemon this check started for ${path.basename(ctx.workRoot)}`);
       }
     };
-    const result = await runPrCheck(config, ctx, { fix, resume, onProgress, afterFix: fix ? afterFix : null, afterNotes: fix ? afterNotes : null, until, fixLenses });
+    const result = await runPrCheck(config, ctx, { fix, resume, onProgress, afterFix: fix ? afterFix : null, afterNotes: fix ? afterNotes : null, until, fixLenses, delivered });
     const last = result.history[result.history.length - 1];
     const report = renderReport(ctx, result);
 
     let pushed = false;
-    const accepted = !commentRound || ['PASS', 'ACCEPTED'].includes(result.verdict);
+    const accepted = !acceptedOnly || ['PASS', 'ACCEPTED'].includes(result.verdict);
     const commits = accepted ? result.history.map((h) => h.fix?.commit).filter(Boolean) : [];
-    // A PR that was green before a round for a bot's comments changes only by a fix the check accepted and the remote took:
-    // otherwise nothing is pushed, written on it, noted or asked (implement takes the commits off the branch).
-    if (commentRound && !commits.length) flags.push = false;
+    // Without a check that accepts, or a remote that takes the fix, nothing is pushed, written on that PR, noted or asked
+    // (implement takes the commits off the branch).
+    if (!accepted || (commentRound && !delivered && !commits.length)) flags.push = false;
+    if (!accepted) putBackOutsideGit(ctx.workRoot);
+    // The last judge's rulings on the checks by hand the factory listed: also a refused check's, since each leans on cases
+    // the branch has or not. Nothing else such a check said counts (set-aside.mjs).
+    const hand = result.history.findLast((h) => h.hand)?.hand ?? [];
+    const recordHand = (rec) => appendJsonl(metricsFile(config, COUNCIL_FILE), { ts: nowIso(), kind: 'hand-checks', stage: 'prCheck', story: ctx.story.key, check: ctx.checkRun, ...rec });
+    if (hand.length || !accepted) recordHand({ ...(accepted ? {} : { refused: true }), hand });
     if (commits.length) {
       // The fixes may have edited a verified test plan, tests or scenario: one full verification after the scoped
       // checks of each round (the pre-push check would refuse stale ones), as an epic does for stale tickets.
       reverifyAfterFixes(config, ctx);
       // The story's Implementation Notes say what the fix changed (the fixer may not edit the story).
-      if (!commentRound && updateStoryNotes(config, ctx, result.history, commits)) ctx.notesChanged = true;
+      if (!acceptedOnly && updateStoryNotes(config, ctx, result.history, commits)) ctx.notesChanged = true;
     }
     // The check's own records go to the PR branch like every fix round's (council C8: a one-round pass left its record
     // untracked, so the branch had no PR check): committed, and pushed when this check pushes to an open PR.
@@ -211,14 +225,21 @@ async function executeCheck(config, flags) {
     else if (flags.push && commits.length) {
       const r = git(ctx.workRoot, ['push', '--quiet', 'origin', `HEAD:${ctx.branch}`]);
       pushed = r.status === 0;
+      // At once: from here on the plan belongs to what the PR has, also for a run that stops now.
+      if (pushed) keepOutsideGit(ctx.workRoot, []);
       log(pushed ? `pushed ${commits.length} fix commit(s) to ${ctx.branch}` : `push to ${ctx.branch} failed: ${String(r.stderr ?? '').trim().split('\n').slice(-6).join(' | ')}`);
-      if (!pushed && commentRound) flags.push = false;
+      if (!pushed && acceptedOnly) {
+        flags.push = false;
+        putBackOutsideGit(ctx.workRoot);
+        recordHand({ refused: true, hand: [] });
+      }
       if (pushed && ctx.pr) {
-        if (commentRound) updateStoryNotes(config, ctx, result.history, commits);
+        if (acceptedOnly) updateStoryNotes(config, ctx, result.history, commits);
         publishFixNote(config, ctx, result.history, commits);
         publishTickets(config, ctx);
       }
     }
+    if (accepted) keepOutsideGit(ctx.workRoot, []);
     // The verdict the PR body states is this check's (council C8 audit: a re-check never refreshed it).
     if (flags.push && ctx.pr && !ctx.pr.fromFork && ['PASS', 'ACCEPTED', 'FAIL', 'ESCALATED'].includes(result.verdict)) {
       const currentBody = prBody(config, ctx.pr.number);
@@ -226,7 +247,7 @@ async function executeCheck(config, flags) {
         const was = currentBody.replace(/\n$/, '');
         // A check after a CI fixing round judged the fix only: it never replaces the full check's verdict (council C9).
         const head = git(ctx.workRoot, ['rev-parse', 'HEAD']).stdout.trim();
-        const next = ctx.ciFixIds?.length
+        const next = ctx.ciFixIds?.length && !delivered
           ? withScopedCheck(was, { verdict: result.verdict, score: last?.score ?? '?', ids: ctx.ciFixIds, when: nowIso().slice(0, 10), head })
           : withCheckVerdict(was, { keys: (ctx.tickets ?? [ctx.story]).map((t) => t.key), verdict: result.verdict, score: last?.score ?? '?', openFindings: last?.upheld ?? [], when: nowIso().slice(0, 10), head });
         if (next !== was) {
@@ -263,11 +284,14 @@ async function executeCheck(config, flags) {
     // What this check left to people: an open PR's lists were written before it ran.
     if (flags.push && ctx.pr && !ctx.pr.fromFork) {
       const was = prBody(config, ctx.pr.number)?.replace(/\n$/, '');
-      const next = was == null ? was : refreshLeftToPeople(config, was, (ctx.tickets ?? [ctx.story]).map((t) => t.key));
+      const keys = (ctx.tickets ?? [ctx.story]).map((t) => t.key);
+      const next = was == null ? was : refreshLeftToPeople(config, was, keys);
       if (next !== was) {
         const e = setPrBody(config, ctx.pr.number, next);
         log(`PR #${ctx.pr.number}: ${e.status === 0 ? 'body lists what this check left to people' : 'what this check left to people was not written to the body'}`);
       }
+      // The tickets repeat the checks by hand.
+      correctTicketNotes(config, keys);
     }
     // The "Static analysis" section, regenerated like the council table (only with analysis on).
     const analysisSection = prAnalysisSection(config, (ctx.tickets ?? [ctx.story]).map((t) => t.key), { cwd: ctx.workRoot ?? config.root });
@@ -449,7 +473,7 @@ export function seedFromReport(file, head) {
   const upheld = Array.isArray(report?.upheldFindings) ? report.upheldFindings : [];
   if (!upheld.length) return null;
   const entry = { round: 1, score: report.score ?? null, lensScores: report.lensScores ?? {}, raised: upheld.length, upheld, failedLenses: [], summary: 'report round (Stop hook)' };
-  return { round: 1, phase: 'fix', head, history: [entry], previousUpheld: [], streak: upheld.map((f) => [f.id, 1]), seeded: true };
+  return { round: 1, phase: 'fix', head, history: [entry], previousUpheld: [], seeded: true };
 }
 
 // Each finding the fixer reported it could not fix, once, with the finding's title and the fixer's reason.

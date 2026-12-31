@@ -1,6 +1,6 @@
 {
   "architectureReview": {
-    "maxCouncilRounds": 5,
+    "maxCouncilRounds": 12,
     "councilPassScore": 9.5,
     "councilMembers": null,
     "orchestrator": {

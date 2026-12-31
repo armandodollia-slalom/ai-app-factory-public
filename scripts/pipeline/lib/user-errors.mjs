@@ -2,19 +2,23 @@
 // The reviewer and the PR check judge are told so; this is the harness's backstop when one still files it as minor
 // (council C3: a review recorded "a missing record throws and breaks the whole page" as minor, approved, and the
 // error shipped). The match is on the finding's own words.
-const PATTERNS = [
+const CRASH = [
   /\bbreaks?\s+(?:the\s+)?(?:whole\s+|entire\s+)?(?:[\w-]+[\s/])?(?:page|header|site|screen|view|component|app|ui|request|response)\b/i,
   /\berror\s+page\b/i,
   /\bcrash(?:es|ed|ing)?\b/i,
   /\b(?:unhandled|uncaught)\b[^.]{0,40}(?:exception|error|rejection)\b/i,
   /\b(?:returns?|responds?\s+with|gives?)\s+(?:an?\s+)?(?:http\s+)?5\d\d\b/i,
+];
+const ENDLESS_LOADING = [
   /\b(?:stays?|stuck|hangs?|remains?)\s+(?:on|at|in)\s+(?:an?\s+|the\s+)?["'\u201c\u2018]?(?:its\s+)?loading\b/i,
   /\b(?:never\s+(?:finishes|stops|ends)|stuck|hangs)\s+loading\b/i,
   /\bloading\s+(?:forever|endlessly|without\s+end)\b/i,
   /\b(?:spins?|loads?)\s+(?:forever|endlessly|without\s+end)\b/i,
 ];
 
-export const describesUserError = (text) => PATTERNS.some((re) => re.test(String(text ?? '')));
+// A page, request or process that breaks.
+export const describesCrash = (text) => CRASH.some((re) => re.test(String(text ?? '')));
+export const describesUserError = (text) => describesCrash(text) || ENDLESS_LOADING.some((re) => re.test(String(text ?? '')));
 
 // Council C4: a review filed "writes need only an authenticated caller, not an admin role" as minor, against a ticket
 // whose Expected said admin role, and the PR check's critics took the implementer's notes as accepting it. A finding

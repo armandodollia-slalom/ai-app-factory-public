@@ -38,8 +38,8 @@ flowchart TD
   V -->|"self"| SP["Orchestrator implements,<br/>the verifier council checks"]
   V -->|"delegate"| D["Subtask worktrees,<br/>up to maxConcurrentPairs at once"]
   D --> PR["Pair round: pair-implementer, harness checks,<br/>then the verifier council:<br/>pair-verifier and the clean-code seat"]
-  PR -->|"changes requested, rounds left"| PR
-  PR -->|"rounds used or blocked"| E["Orchestrator: rewrite or take over, once"]
+  PR -->|"changes requested, getting somewhere"| PR
+  PR -->|"stalled or blocked"| E["Orchestrator: rewrite or take over, once"]
   E --> PR
   E -->|"fails again"| F2[["pair-exhausted"]]
   PR -->|"approved"| M["Merge into the story branch"]
@@ -69,17 +69,20 @@ flowchart TD
 3. **Plan.** The `implementer` agent, as **orchestrator**, plans the ticket in read mode: `self` (it implements the
    ticket itself) or `delegate` (up to `maxSubtasks` subtasks, each owning a set of files). The harness checks
    the plan ([Plan](#plan)); an invalid plan goes back once, then the ticket ends `plan-rejected`.
-4. **Verifier pairs.** Each subtask gets its own worktree and branch. Up to `implement.maxCouncilRounds` times: the
+4. **Verifier pairs.** Each subtask gets its own worktree and branch. In each round the
    `pair-implementer` implements and commits; the harness checks that only owned files changed, runs language
    server diagnostics, the repository's `implement.checks` and the unit tests of the affected services, and the
    [static analysis fix loop](#static-analysis-in-the-pair-rounds); then a fresh, read-only `pair-verifier` (or
    `pair-ui-verifier` for UI subtasks, [UI verification](#ui-verification)) returns `APPROVED` or
    `CHANGES_REQUESTED` with findings tied to file and line. Language server errors in changed files block approval
    whatever the verdict. The verifier is a [council](council.md): with `implement.councilMembers` (or `council.members`) above one, that many
-   members sit, and the clean-code seat always sits beside them, uncounted.
-5. **Escalation.** A pair that uses its rounds or reports blocked goes back to the orchestrator, which rewrites
+   members sit, and the clean-code seat always sits beside them, uncounted. The
+   [progress gate](council.md#the-progress-gate-and-the-worth-it-checkpoint) says whether another round makes sense, and
+   from the second round on a worth-it checkpoint decides which open problems are worth fixing now.
+   `implement.maxCouncilRounds` (12) is the safety cap.
+5. **Escalation.** A pair that stalls or reports blocked goes back to the orchestrator, which rewrites
    the subtask (a fresh pair runs it once), takes it over (at most `maxTakeovers`) or gives up. A second failure
-   ends the ticket `pair-exhausted`.
+   ends the ticket `pair-exhausted`. In self mode the orchestrator gets the fresh attempt itself.
 6. **Merge and integrate.** Approved subtasks merge into the story branch in dependency order; a conflict goes to
    the orchestrator, and an unresolved one ends the ticket `merge-conflict`. In delegate mode the orchestrator
    then integrates: build, unit tests, Implementation Notes.
@@ -214,10 +217,28 @@ Repos and GitHub).
   the CI fixing rounds.
 
 The run record keeps what became of each comment (`comments`), so a run that stops and is resumed neither answers a
-thread twice nor starts a second round. `implement run <KEY> --comments` sends a ticket that is already delivered in a
-PR of its own back to this wait with its rounds counted anew: nothing is implemented, its PR must be open, and a
-worktree removed since the delivery is made again from the PR's branch. A person's commits on the branch are handled as
-in any [resume](#resume-and-interrupted-runs).
+thread twice nor starts a second round.
+
+### A new check of a delivered PR
+
+`implement run <KEY> --recheck` checks a ticket again that is already delivered in a PR of its own. Nothing is
+implemented, and its PR must be open. A worktree removed since the delivery is made again from the PR's branch, and a
+person's commits on the branch are handled as in any [resume](#resume-and-interrupted-runs).
+
+- The ticket goes back to the wait after its PR's open, with its rounds counted anew. Once the PR's checks are green, the
+  PR is held for one whole [PR check](pr-check.md) in fix mode. The bots' comments that are open are part of it.
+- What the check accepts is pushed, the checks are waited for again, and the PR is ready again. The ticket's card stays
+  where it is.
+- The check judges the whole change again, so it may find something new. Its fixer fixes that in the check itself, also
+  in the production code: nothing goes back to implementation from here. The
+  [progress gate](council.md#the-progress-gate-and-the-worth-it-checkpoint) ends the check when the fixes get nowhere.
+- When the check does not accept its own fix, asks a question or cannot run, nothing of it is pushed, and none of its
+  follow-ups and new checks by hand is written. The test plan, the scenarios and the ticket's notes are as before, also
+  in a workspace's `records/`. The same holds when its fix cannot be pushed. The PR is ready as it was, with a line
+  under **Follow-ups** that says why and names what the check still holds open.
+- The checks by hand that the factory listed itself are [corrected](pr-check.md#problems-reviewers-set-aside), on the PR
+  and in the ticket's ready-for-review comment. A check that was not accepted does that too, by the cases the branch has.
+- Notes on the ticket that the fixer corrected are published once the check accepts.
 
 ### Resume and interrupted runs
 
@@ -482,7 +503,8 @@ Pairs work to the ticket, not to taste. Every finding has an id (`<subtask>-r<ro
    reaches only because of it does, also in old code.
 3. **The next verifier round** rules on each dispute: accepted drops the finding; re-asserted keeps it, with
    evidence. Re-asserted without evidence, it is accepted and demoted to minor.
-4. **No ping-pong:** a finding re-asserted twice can no longer be disputed; it stays blocking.
+4. **No ping-pong:** a finding re-asserted twice can no longer be disputed; it stays blocking. A disputed finding is
+   never counted as one that came back.
 
 The same rule holds above the pairs: review findings and feature verification bugs reach the orchestrator with
 ids, and it disputes nits and scope creep the same way. Follow-ups are recorded per ticket and listed in the PR;

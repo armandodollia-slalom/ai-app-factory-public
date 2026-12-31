@@ -12,7 +12,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { memberDoctor, renderWorkspace, uninstallMember } from '../../factory/lib/workspace-render.mjs';
-import { commitRecords } from '../../implement/lib/gitops.mjs';
+import { commitRecords, keepOutsideGit, putBackOutsideGit } from '../../implement/lib/gitops.mjs';
 import { ConfigError, loadConfig } from '../lib/config.mjs';
 import { enforceProtected, protectedSnapshot } from '../lib/factory-guard.mjs';
 import { addWorktree, gitReader } from '../lib/git.mjs';
@@ -129,6 +129,39 @@ test('a stage CLI ending in a worktree copies its plans and scenarios to the wor
   assert.match(f.statusOf(f.ws), /^\?\? records\/api\/plans\/FIX-1\/_index\.md$/m);
   // A plain repository syncs nothing.
   assert.deepEqual(syncRecords(f.vendorRepo), { copied: [] });
+});
+
+test('what a fix changed outside git is put back in the workspace\'s copy too, and a case it added does not come back', (t) => {
+  const f = rendered(t);
+  const wt = worktreeOf(f);
+  const plan = '.factory/plans/FIX-1';
+  const copy = 'records/api/plans/FIX-1';
+  const story = '.factory/state/board/FIX-1/story.md';
+  const texts = () => [read(wt, `${plan}/_index.md`), read(f.ws, `${copy}/_index.md`), read(wt, story)];
+  writeFile(wt, `${plan}/_index.md`, 'verified\n');
+  writeFile(wt, story, 'notes\n');
+  syncRecords(wt);
+  keepOutsideGit(wt, [story, plan, '.factory/stack/scenarios/fix-1']);
+  for (const file of [`${plan}/_index.md`, `${plan}/TC-FIX-1-02.md`, '.factory/stack/scenarios/fix-1/scenario.json', story]) writeFile(wt, file, 'of the fix\n');
+  syncRecords(wt);
+  assert.ok(exists(f.ws, `${copy}/TC-FIX-1-02.md`));
+  putBackOutsideGit(wt);
+  copyOverlay(f.members.api, wt);
+  assert.deepEqual(texts(), ['verified\n', 'verified\n', 'notes\n']);
+  assert.deepEqual([[wt, `${plan}/TC-FIX-1-02.md`], [wt, '.factory/stack/scenarios/fix-1'], [f.ws, `${copy}/TC-FIX-1-02.md`], [f.ws, 'records/api/scenarios/fix-1']].filter(([dir, file]) => exists(dir, file)), []);
+  assert.deepEqual(syncRecords(wt).copied, []);
+  // Only once.
+  writeFile(wt, story, 'later\n');
+  putBackOutsideGit(wt);
+  assert.equal(read(wt, story), 'later\n');
+  // Stopped while the copies were being deleted (a file of them cannot be): what is left of them is not put back.
+  keepOutsideGit(wt, [story, plan]);
+  const kept = path.join(wt, '.factory/state/pr-check/.kept');
+  fs.chmodSync(path.join(kept, '1'), 0o555);
+  assert.throws(() => keepOutsideGit(wt, []), /EACCES|EPERM/);
+  fs.chmodSync(path.join(kept, '1'), 0o755);
+  putBackOutsideGit(wt);
+  assert.deepEqual(texts(), ['verified\n', 'verified\n', 'later\n']);
 });
 
 test('a member whose plans or scenarios are outside .factory/ is refused by loading, render and doctor, and uninstall still works', (t) => {

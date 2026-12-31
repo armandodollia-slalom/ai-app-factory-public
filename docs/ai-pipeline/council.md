@@ -47,20 +47,24 @@ fixed.
   [scorecard](retro.md#council-scorecard) has its own rows by stage: upheld rate and cost per upheld finding. It roughly
   doubles review cost at the default of one counted seat.
 
-## Round limit and pass score
+## Pass score and safety cap
 
-Each stage has one round limit and one pass score, used for any council size: the council passes when every blocking
-member scores the pass score or more (one decimal place allowed, such as 9.5) and no blocking finding stands; at the
-round limit the stage escalates.
+Each stage has one pass score and one safety cap on its rounds, used for any council size. The council passes when
+every blocking member scores the pass score or more (one decimal place allowed, such as 9.5) and no blocking finding
+stands. The [progress gate](#the-progress-gate-and-the-worth-it-checkpoint) decides after every round that did not pass
+whether another one makes sense, and usually ends a loop that gets nowhere long before the cap does.
 
-| Stage | Round limit | Default | Pass score | Default |
+| Stage | Safety cap | Default | Pass score | Default |
 | --- | --- | --- | --- | --- |
-| pair verifier, pair UI verifier | `implement.maxCouncilRounds` | 3 | `implement.councilPassScore` | 9.5 |
-| architecture review | `architectureReview.maxCouncilRounds` | 5 | `architectureReview.councilPassScore` | 9.5 |
-| test plan | `testPlan.maxCouncilRounds` | 5 | `testPlan.councilPassScore` | 9.0 |
-| test automation | `testAutomation.maxCouncilRounds` | 5 | `testAutomation.councilPassScore` | 9.0 |
-| PR check | `prCheck.maxCouncilRounds` | 3 | `prCheck.councilPassScore` | 9.5 |
-| story council ([story writing](story-writing.md)) | `storyWriting.maxCouncilRounds` | 3 | `storyWriting.councilPassScore` | 9.0 |
+| pair verifier, pair UI verifier | `implement.maxCouncilRounds` | 12 | `implement.councilPassScore` | 9.5 |
+| architecture review | `architectureReview.maxCouncilRounds` | 12 | `architectureReview.councilPassScore` | 9.5 |
+| test plan | `testPlan.maxCouncilRounds` | 12 | `testPlan.councilPassScore` | 9.0 |
+| test automation | `testAutomation.maxCouncilRounds` | 12 | `testAutomation.councilPassScore` | 9.0 |
+| PR check | `prCheck.maxCouncilRounds` | 12 | `prCheck.councilPassScore` | 9.5 |
+| story council ([story writing](story-writing.md)), no progress gate | `storyWriting.maxCouncilRounds` | 3 | `storyWriting.councilPassScore` | 9.0 |
+
+A rule's [adapter](proven-rules.md) is reviewed by the test automation council without a progress gate, in 5 rounds at
+most.
 
 The PR check reads `prCheck.maxCouncilRounds` in every caller (delivery, an epic, a CI fix and a run by hand, where
 `--max-rounds` overrides it for that run). A test stage is verified once its council passes; nothing asks for a repeated
@@ -181,7 +185,7 @@ pool, the pick, the lenses, the reasons, the scorecard version seen, which seat 
 
 The `ui` lens goes only to an entry whose CLI can drive a browser: a Codex entry's sandbox cannot start one, so the lens
 moves to another seat, and with no such seat nobody takes it. A Codex member still sits for `pairUiVerify` with another
-lens: it checks the running app over HTTP (its verify runs may reach localhost) and in the code. The round limit and the
+lens: it checks the running app over HTTP (its verify runs may reach localhost) and in the code. The safety cap and the
 pass score are the stage's own (above), whatever the council's size.
 
 `PIPELINE_AGENT_CMD` (the test fake agent) still wins over every entry's CLI. A pool entry's `env` (a second login's home
@@ -222,7 +226,11 @@ pool with each entry's family and who sits for each stage.
    An outage is still recorded for the run as for any agent (`PIPELINE_OUTAGE_FILE`).
 4. The harness merges (`scripts/pipeline/lib/council.mjs` `mergeCouncil`):
    - Findings of different members that name the same defect (same id, same test, overlapping rewrite regions, same
-     file within three lines or with similar text) become one finding with every member's name and evidence.
+     file within three lines or with similar text) count together for `blockQuorum`. They become one finding with every
+     member's name and evidence, except where two share less than half their words: those are two problems, and each is a
+     finding of its own, with its reviewers' id, severity, place, fix and `resolves`. The rules below judge each by
+     itself. Reports on one test to delete, or on one region to rewrite, stay one finding in any words. A finding that
+     several members reported in different words has them all in its text ("Also reported as: ...").
    - `blockQuorum` counts the blocking members that raised the finding as non-minor, out of the blocking members that
      answered: `any` one, `majority` more than half, `all` every one. A finding below that is a note (`notUpheld`).
    - Minor findings never block. A non-blocking member's findings are feedback (`feedback`, never raised or judged) unless a blocking member raised the same, and even then only the blocking members' items decide the finding (its id, evidence, rule 4 and action); the non-blocking member's evidence is kept for the record:
@@ -231,8 +239,8 @@ pool with each entry's family and who sits for each stage.
    - **Pass**: no finding stands, and every blocking member scored the stage's pass score or more (a member with no score
      does not pass). A low score counts unless every non-minor finding that member raised was ruled not upheld
      (outvoted, settled on adjudication or by an earlier round, or a question for want of evidence); a low score, or no
-     score, with no finding of the member's behind it becomes a finding of its own, so the implementer has something
-     to answer.
+     score, with no finding of the member's behind it holds the council, and that member is asked for its reason next
+     round.
    - An upheld `rewrite` replaces the fix list for the regions it deletes: findings inside them become notes.
    - An upheld `delete-test` is acted on, except (harness-enforced) a test that belongs to another story (a ticket key
      in its file name or case id), a regression test kept for an upheld finding (`kept-for` on its plan case), or the
@@ -242,7 +250,7 @@ pool with each entry's family and who sits for each stage.
      question for the ticket's owner: the pair reports blocked (the escalation questions ask it), the review escalates,
      and the PR check ends `QUESTION`.
    - A blocking finding whose own fix asks for no change ("none required") is a note (`noChange`): nothing could
-     resolve it. Only when it cannot hide a request: every blocking member's item in the cluster asks for no change,
+     resolve it. Only when it cannot hide a request: every blocking member's item of the finding asks for no change,
      nothing after the "none" asks for one ("None required; remove the limit" is a request), and it is not a scope
      objection. A scope objection asks to take the behaviour out whatever its fix says: it stands, and its fix becomes
      that instruction.
@@ -295,6 +303,59 @@ pool with each entry's family and who sits for each stage.
    test automation loop then fail the round with a finding the agent answers next round; the review asks for the change
    again; the PR check commits the fix without the deletion and logs what came back. Tests are recognised by their plan
    case ids (`TC-<KEY>-<n>-<nn>`) and their file's ticket key.
+
+## The progress gate and the worth-it checkpoint
+
+Every review loop that fixes and sits again has a progress gate (`scripts/pipeline/lib/progress-gate.mjs`): the pairs,
+the architecture review, the test plan, test automation and the PR check's fixing rounds. A round for CI's failures or a
+bot's comments after delivery is a check of its own, so nothing that happened before the PR opened counts in it.
+
+### Is the loop getting anywhere?
+
+The gate runs no agent. It compares the problems the last fix had to answer with what stands now:
+
+- Each reviewer is asked about every problem it raised: `earlierStatus` in its answer says `gone` or `open`. A problem
+  its reviewer holds open stands, whatever the merge made of a new report of it. When nobody says, the id, `sameAs` or
+  half the words in the same file decide. In the PR check the judge's rulings decide.
+- Git says which lines the last fix changed.
+
+| The round | Decision |
+| --- | --- |
+| No verdict: a seat gave no answer or no score, or a low score without a problem | Only the council sits again; its member is asked for what is missing. The third time in a row the loop stops. |
+| Only the harness's own checks stand (a build, a structural check, a file outside `owns`) | Go on. The third time in a row is a stall. |
+| The writer changed and disputed nothing, on code a council has judged | A stall, and no council sits on the same code again. After a restart the council sits once even so, since a person may have decided meanwhile that the code stays. |
+| A problem came back | A stall |
+| Every earlier problem is gone, and every new one sits in lines the last fix changed | Go on, but `council.gate.churnRounds` (2) such rounds in a row, with a lowest score no better than before, are a stall |
+| Anything else | Go on, whatever the scores say |
+
+The first stall of a run gets one **fresh attempt**: the stage's own agent, not an orchestrator that was fixing by
+itself, sees every round's problems and the trees each fix ran between, and is told to choose another approach. For a
+delegated subtask the orchestrator's rewrite or takeover is that attempt. The second stall ends the loop for a person,
+who reads one line per round. A resumed run keeps the rounds, the open problems and the used attempt.
+
+### Is each problem worth fixing now?
+
+After the `council.checkpoint.firstRound`-th council round that did not pass (2), then every
+`council.checkpoint.everyRounds` rounds (2), a pair or an architecture review holds a worth-it checkpoint
+(`scripts/pipeline/lib/checkpoint.mjs`). `firstRound: 0` turns it off.
+
+1. The implementer makes its case for each open problem, read-only: fix it, or skip it because it is too rare or its fix
+   costs too much code.
+2. `checkpoint-judge`, which neither wrote nor reviewed the change (`models.agents.checkpoint-judge`, default `opus`),
+   rules on each: fix now, a follow-up, or drop.
+3. What was put off leaves the loop. When nothing is left to fix and the council passes without it, the review passes.
+
+Some problems are never put off, whatever the judge says: lost or wrong data, security, a crash, something the ticket or
+the mockup asks for, a clean-code breach and a harness fact. One reviewer, the implementer or the judge naming such a
+harm is enough. A ruling that is not complete, or an agent that changed the checkout, means everything is fixed now.
+
+A ruling has an id (`LATER-1A2B3C4D`) and holds for the whole ticket, in every later stage. Reviewers are told not to
+raise the problem again. Only the first new evidence (`newEvidence`), or a harm that is never put off, brings it back. A
+follow-up is one line of the PR's Follow-ups, and a dropped problem is listed in its Council review section. Without a
+PR, the ticket's failure comment lists both.
+
+The test stages and the PR check hold no checkpoint of their own. The PR check's judge dismisses a problem that was
+ruled on, unless its harm or new evidence says otherwise.
 
 ### Disputes with several members
 
@@ -366,6 +427,11 @@ Every member is an agent run:
   rounds, passScore, blockQuorum, pass, the lowest blocking score, and per member its name, pool entry, family, CLI, model, effort, lens,
   blocking, status (`ok`, `failed`, `unavailable`, `late`), score and verdict; after a discussion, also its room, its
   journal (relative to the repository) and the counts of what it settled, with each ruling and its reason.
+  Records with a `kind` lie beside the rounds: `adjudication`, `gate` (one per round that did not pass and one when the
+  loop passed: the tree, what stands, the lowest score, the decision, the action and the reason) and `checkpoint` (each
+  ruling with its harm, likelihood, effect, cost and reason, and the judge's pool entry) and `hand-checks` (what a PR
+  check's judge made of the checks by hand the factory had listed, and `refused` when the check was not accepted: its
+  rounds then count for nothing on the PR). A resumed run reads them.
 - `decisions.jsonl`: stage `council-<stage>`, with every merged finding and why it stands or not.
 - The stage's own streams as before (`subtask-runs.jsonl`, `arch-reviews.jsonl`, `verifier-runs.jsonl` with the
   members, `pr-checks.jsonl`).

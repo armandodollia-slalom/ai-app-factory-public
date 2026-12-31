@@ -21,7 +21,7 @@
 import fs from 'node:fs';
 import { agentsWithCleanCode } from './agents.mjs';
 import { CLEAN_CODE_LENS, SCOPE_RULE, ruleText, skillRules, writerRuleIds, writerRulesPath } from './clean-code.mjs';
-import { COUNCIL_FILE, WRITER_STAGES } from './council.mjs';
+import { COUNCIL_FILE, WRITER_STAGES, isRound } from './council.mjs';
 import { FINDINGS_FILE } from './findings.mjs';
 import { USAGE_FILE } from './usage.mjs';
 import { writeTextIfChanged } from './redact.mjs';
@@ -37,7 +37,7 @@ const ratio = (a, b) => (b ? round6(a / b) : null);
 
 // The records the ledger reads from this checkout's metrics (and what the retro pulled from the store).
 export function writerRuleRecords(config) {
-  return { rounds: readMetrics(config, COUNCIL_FILE).filter((r) => r.kind !== 'adjudication'), findings: readMetrics(config, FINDINGS_FILE), usage: readMetrics(config, USAGE_FILE) };
+  return { rounds: readMetrics(config, COUNCIL_FILE).filter(isRound), findings: readMetrics(config, FINDINGS_FILE), usage: readMetrics(config, USAGE_FILE) };
 }
 
 // The ledger's own state in the set file: the window count, the last record it read, probation and locks.

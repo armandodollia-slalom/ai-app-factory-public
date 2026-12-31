@@ -71,6 +71,13 @@
     "blockQuorum": "any",
     "onUnavailable": "fail",
     "lateGraceSec": 120,
+    "gate": {
+      "churnRounds": 2
+    },
+    "checkpoint": {
+      "firstRound": 2,
+      "everyRounds": 2
+    },
     "explorationSeat": {
       "enabled": true
     },

@@ -228,7 +228,7 @@ test('the check finds a default written again in a parameter default, a module c
 test('the generated reference is the descriptions: a hand edit of the generated part fails the check', (t) => {
   assert.deepEqual(staleReference(), []);
   const copy = path.join(tmp(t, 'settings-ref-'), 'configuration.md');
-  fs.writeFileSync(copy, fs.readFileSync(REFERENCE_FILE, 'utf8').replace('| `implement.maxCouncilRounds` | How many', '| `implement.maxCouncilRounds` | Hand-edited: how many'));
+  fs.writeFileSync(copy, fs.readFileSync(REFERENCE_FILE, 'utf8').replace('| `implement.maxCouncilRounds` | The most', '| `implement.maxCouncilRounds` | Hand-edited: the most'));
   assert.deepEqual(staleReference(copy).map((s) => s.id), ['settings']);
 });
 

@@ -98,3 +98,15 @@ export function answerComments(comments, { round, noRound, accepted, resolve }) 
   }
   return left;
 }
+
+// What became of a delivered PR's new check, as the run record keeps it (`recheck`): { left }, why it changed nothing the PR
+// could take, or null once it was accepted. `died`: what a run that stops during it leaves.
+export const died = { left: 'the run stopped during it' };
+export function recheckRound({ verdict, reason, open, commits }, { pushed }) {
+  if (!['PASS', 'ACCEPTED'].includes(verdict)) return { left: `it was not accepted, so nothing it changed is here: ${[oneLine(reason) || 'it gave no result', ...open.map(oneLine)].join('; ')}` };
+  return { left: commits.length && !pushed ? 'its fix could not be pushed' : null };
+}
+// Its line in the PR's follow-ups, while there is something to say.
+const RECHECK = 'New check of this pull request';
+export const recheckLeft = ({ left }) => (left ? [{ title: RECHECK, reason: left }] : []);
+export const withoutRecheckLine = (body) => body.split('\n').filter((l) => !l.startsWith(`- ${RECHECK} (`)).join('\n');

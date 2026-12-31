@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { agentDefinition, agentsWithCleanCode, buildPrompt } from '../lib/agents.mjs';
 import { writerRuleIds, writerRulesPath } from '../lib/clean-code.mjs';
 import { loadConfig } from '../lib/config.mjs';
-import { ledgerDoc, ledgerNumbers, ledgerRows, ledgerSection, planWriterRules, readLedger, writeWriterRules } from '../lib/writer-rules.mjs';
+import { ledgerDoc, ledgerNumbers, ledgerRows, ledgerSection, planWriterRules, readLedger, writerRuleRecords, writeWriterRules } from '../lib/writer-rules.mjs';
 
 const RETRO = fileURLToPath(new URL('../../retro/retro.mjs', import.meta.url));
 
@@ -444,4 +444,12 @@ test('sol-11 r5: every writer stage\'s breach is charged its own fix run, in eac
       }
     }
   }
+});
+
+test('only council rounds are first rounds to the ledger: an adjudication, a gate or a checkpoint record is none', (t) => {
+  const config = setup(t);
+  fs.mkdirSync(path.join(config.root, config.metricsDir), { recursive: true });
+  const record = { ts: ts(), story: 'S-1', stage: 'pairVerify', step: 'api', round: 1 };
+  fs.writeFileSync(path.join(config.root, config.metricsDir, 'council-rounds.jsonl'), [{ ...record, pass: true }, ...['adjudication', 'gate', 'checkpoint'].map((kind) => ({ ...record, kind }))].map((r) => `${JSON.stringify(r)}\n`).join(''));
+  assert.deepEqual(writerRuleRecords(config).rounds, [{ ...record, pass: true }]);
 });

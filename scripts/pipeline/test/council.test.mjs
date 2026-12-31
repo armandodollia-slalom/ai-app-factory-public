@@ -14,6 +14,7 @@ import { councilSettings, poolSettings, seatedCouncil } from './fixtures/pool.mj
 import { agentEnv, councilActionsText, councilDoctorRows, memberLogin, memberRunEnv, councilFor, councilRecords, councilReviewSection, councilRounds, disputesFor, guardProtectedTests, memberTask, mergeCouncil, normalizeFinding, protectedTestFinding, recordRunStart, runCouncil, runDetachedMember, takeLate, testProtection, withCouncilReview } from '../lib/council.mjs';
 import { agentDefinition, agentText, cliInvocation } from '../lib/agents.mjs';
 import { metricsFile } from '../lib/state.mjs';
+import { ruleDisputes } from '../../implement/lib/disputes.mjs';
 import { appendJsonl, sha } from '../lib/util.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -68,7 +69,10 @@ test('pool config is checked when the settings load: an agent naming no entry fa
 test('rounds and pass score: each stage\'s own (<section>.maxCouncilRounds, .councilPassScore), for one member or several', () => {
   const config = { ...POOLED, architectureReview: { maxCouncilRounds: 4, councilPassScore: 9.5, councilMembers: 3 } };
   assert.deepEqual([councilRounds(config, 'architectureReview'), councilFor(config, 'architectureReview').councilPassScore], [4, 9.5]);
-  assert.deepEqual(['pairVerify', 'pairUiVerify', 'architectureReview', 'testPlan', 'testAutomation', 'prCheck'].map((s) => [councilRounds({}, s), councilFor({}, s).councilPassScore]), [[3, 9.5], [3, 9.5], [5, 9.5], [5, 9], [5, 9], [3, 9.5]], 'the defaults');
+  assert.deepEqual(['pairVerify', 'pairUiVerify', 'architectureReview', 'testPlan', 'testAutomation', 'prCheck'].map((s) => [councilRounds({}, s), councilFor({}, s).councilPassScore]), [[12, 9.5], [12, 9.5], [12, 9.5], [12, 9], [12, 9], [12, 9.5]], 'the defaults');
+  // A limit a workspace set before the progress gate is its safety cap.
+  assert.equal(councilRounds({ implement: { maxCouncilRounds: 6 } }, 'pairVerify'), 6);
+  assert.equal(councilRounds({}, 'storyWriting'), 3, 'no gate watches the story council');
   const sole = councilFor({}, 'architectureReview');
   assert.deepEqual([sole.sole, sole.members.length, sole.members[0].lens, sole.members[0].blocking, sole.intercom.enabled, sole.onUnavailable], [true, 2, 'all', true, false, 'fail'], 'no members: a council of one, beside the clean-code seat');
   // Three seats from the pool: one entry per family first (opus, sol), then the next in pool order; every one blocks.
@@ -94,7 +98,7 @@ test('every member\'s prompt carries its lens, the council fields and the skill 
   const t = memberTask('STAGE TASK', { council: c, member: c.members[1], round: 2 });
   assert.match(t, /^STAGE TASK\n\n## Council member/);
   assert.match(t, /You are \*\*sol\*\*; your lens is \*\*correctness\*\*/);
-  assert.match(t, /Council round 2 of at most 5/);
+  assert.match(t, /Council round 2 of at most 12/);
   // Every member, whatever its lens, checks the change for behaviour the ticket does not ask for (dogfood C14, BUG-46).
   assert.match(t, /Whatever your lens, check the change itself for scope: behaviour the ticket does not ask for \(a new limit[\s\S]*blocking finding with `lens` "acceptance"/);
   assert.match(t, /`delete-test`[\s\S]*`rewrite`/);
@@ -115,12 +119,80 @@ const bug = { file: 'src/a.js', line: 10, issue: 'the owner check is missing', s
 test('same-defect findings are merged once with every member\'s evidence and name', () => {
   const c = council3();
   const [a, b, cc] = c.members;
-  const m = mergeCouncil(c, [ok(a, 6, [bug]), ok(b, 7, [{ ...bug, line: 12, issue: 'any user reads any order', evidence: 'curl as bob returns alice' }]), ok(cc, 9)]);
+  const m = mergeCouncil(c, [ok(a, 6, [bug]), ok(b, 7, [{ ...bug, line: 12, issue: 'the owner check is missing, any user reads any order', evidence: 'curl as bob returns alice' }]), ok(cc, 9)]);
   assert.equal(m.pass, false);
   assert.equal(m.findings.length, 1);
   assert.deepEqual(m.findings[0].members, ['a', 'b']);
   assert.match(m.findings[0].evidence, /a: a\.js:10 returns every order\nb: curl as bob returns alice/);
   assert.equal(m.score, 6);
+});
+
+// Two reviewers, two lines apart: the merge joins them by place, and they are two problems.
+const NO_TEST = { id: 'a-1', file: 'src/a.js', line: 10, issue: 'the message has no test', severity: 'major', fix: 'add a spec for the message', evidence: 'a.spec.js has no case', resolves: 'tests' };
+const OPEN_ORDERS = { id: 'b-1', file: 'src/a.js', line: 12, issue: 'any signed-in caller reads every order', severity: 'blocking', fix: 'filter by owner', evidence: 'curl as bob', resolves: 'code' };
+const twoReviewers = (first, second, over = {}, options = {}) => {
+  const c = council3(over);
+  const [a, b, cc] = c.members;
+  return mergeCouncil(c, [ok(a, 6, [first]), ok(b, 7, [second]), ok(cc, 10)], options);
+};
+
+test('two problems on lines near each other are two findings, each with its own reviewer, id, severity, place, fix, evidence and what resolves it', () => {
+  const m = twoReviewers(NO_TEST, OPEN_ORDERS);
+  assert.deepEqual(m.findings.map((f) => [f.id, f.members, f.upheldBy, f.severity, f.line, f.text, f.fix, f.evidence, f.resolves]), [
+    ['a-1', ['a'], ['a'], 'major', 10, NO_TEST.issue, NO_TEST.fix, `a: ${NO_TEST.evidence}`, 'tests'],
+    ['b-1', ['b'], ['b'], 'blocking', 12, OPEN_ORDERS.issue, OPEN_ORDERS.fix, `b: ${OPEN_ORDERS.evidence}`, 'code'],
+  ]);
+});
+
+test('two near problems count together toward blockQuorum, as before they were told apart', () => {
+  assert.equal(twoReviewers(NO_TEST, OPEN_ORDERS, { blockQuorum: 'majority' }).findings.length, 2);
+  assert.equal(twoReviewers(NO_TEST, { ...OPEN_ORDERS, line: 90 }, { blockQuorum: 'majority' }).findings.length, 0, 'far apart each is one voice');
+  const seat = { name: 'clean-code', cli: 'claude', lens: 'clean-code', blocking: true, fixed: true };
+  const c = council3({ blockQuorum: 'majority' });
+  c.members.push(seat);
+  const [a, b, cc] = c.members;
+  const breach = { id: 'cc-1', rule: 'CC-3', file: 'src/a.js', line: 11, issue: 'the name says nothing', severity: 'blocking', evidence: 'x1' };
+  const besideBreach = mergeCouncil(c, [ok(a, 6, [OPEN_ORDERS]), ok(b, 10), ok(cc, 10), ok(seat, 6, [breach])]);
+  assert.deepEqual(besideBreach.findings.map((f) => f.id), ['cc-1'], 'the clean-code seat backs its own breach only');
+  assert.match(besideBreach.notes[0].notUpheld, /^raised by a; /);
+});
+
+test('a minor problem beside a blocking one is a note of its own, and the rules judge each problem by itself', () => {
+  const c = council3();
+  const minor = mergeCouncil(c, [ok(c.members[0], 6, [NO_TEST]), ok(c.members[1], 10, [{ ...OPEN_ORDERS, severity: 'minor' }]), ok(c.members[2], 10)]);
+  assert.deepEqual([minor.findings.map((f) => f.id), minor.notes.map((f) => f.id)], [['a-1'], ['b-1']]);
+  const nothingAsked = twoReviewers({ ...NO_TEST, fix: 'none required' }, OPEN_ORDERS);
+  assert.deepEqual([nothingAsked.findings.map((f) => f.id), nothingAsked.notes.map((f) => [f.id, f.noChange])], [['b-1'], [['a-1', true]]]);
+});
+
+test('two problems under one id get an id each', () => {
+  assert.deepEqual(twoReviewers({ ...NO_TEST, id: 'F1' }, { ...OPEN_ORDERS, id: 'F1', file: 'src/z.js' }).findings.map((f) => [f.id, f.file]), [['F1', 'src/a.js'], ['F1-b', 'src/z.js']]);
+});
+
+test('one problem that two reviewers name differently needs all they say resolves it', () => {
+  const [found] = twoReviewers({ ...OPEN_ORDERS, id: 'a-1', resolves: 'tests' }, OPEN_ORDERS).findings;
+  assert.deepEqual([found.members, found.resolves], [['a', 'b'], ['tests', 'code']]);
+  assert.deepEqual(twoReviewers({ ...OPEN_ORDERS, id: 'a-1', resolves: 'tests', resolvesInferred: true }, OPEN_ORDERS).findings[0].resolves, ['code'], 'what a reviewer said, not what the harness guessed');
+  assert.deepEqual(twoReviewers({ ...OPEN_ORDERS, id: 'a-1', resolves: 'tests' }, { ...OPEN_ORDERS, resolvesInferred: true }).findings[0].resolves, ['tests', 'code'], 'but a guessed code change is never left out');
+});
+
+test('two reports taken for one problem lose neither text: a test gap and a defect about the same thing both reach whoever reads the finding', () => {
+  const pairs = [['The order list has no tests', 'Any signed-in caller reads every order'], ['No test for the export', 'The export writes the unsaved picture instead of the edited one']];
+  for (const [gap, defect] of pairs) {
+    const [found, ...more] = twoReviewers({ ...NO_TEST, issue: gap }, { ...OPEN_ORDERS, issue: defect }).findings;
+    assert.deepEqual([more.length, found.text, found.issue], [0, `${gap} Also reported as: ${defect} (src/a.js:12)`, `${gap} Also reported as: ${defect} (src/a.js:12)`]);
+    assert.match(twoReviewers({ ...NO_TEST, issue: gap, title: 'No test' }, { ...OPEN_ORDERS, issue: defect }).findings[0].title, new RegExp(`^No test Also reported as: ${defect} `));
+  }
+  assert.equal(twoReviewers(OPEN_ORDERS, { ...OPEN_ORDERS, issue: `${OPEN_ORDERS.issue}, still` }).findings[0].text, OPEN_ORDERS.issue, 'near-identical words are not repeated');
+  const unknownId = (verb, line) => ({ ...OPEN_ORDERS, id: undefined, line, issue: `${verb} /orders/:id returns 500 when the id is unknown` });
+  assert.match(twoReviewers(unknownId('GET', 10), unknownId('DELETE', 80)).findings[0].text, /Also reported as: DELETE \/orders\/:id .* \(src\/a\.js:80\)/, 'the same words at another place are');
+});
+
+test('one test two reviewers want deleted, and one rewrite of the same region, stay one finding in any words', () => {
+  const del = { action: 'delete-test', severity: 'major', test: 'totals test', file: 't.spec.ts', line: 3 };
+  assert.equal(twoReviewers({ ...del, issue: 'restates the code' }, { ...del, issue: 'checks only a mock' }).findings.length, 1);
+  const rewrite = { action: 'rewrite', severity: 'blocking', deletes: ['src/a.js:1-40'], approach: 'x', why: 'y' };
+  assert.equal(twoReviewers({ ...rewrite, issue: 'the cache is needless' }, { ...rewrite, issue: 'read through the repository' }).findings.length, 1);
 });
 
 test('blockQuorum: any upholds one member\'s finding, majority needs most of the blocking members, all needs every one', () => {
@@ -257,6 +329,174 @@ test('dispute rulings with several members: only the raisers rule, and one re-as
   assert.deepEqual(accepted.disputes.map((d) => d.decision), ['accepted']);
 });
 
+test('a merged finding keeps, per member, its own id, category, harm and fix', () => {
+  const c = council3();
+  const [a, b, cc] = c.members;
+  const m = mergeCouncil(c, [ok(a, 6, [{ ...bug, id: 'a-1', category: 'correctness', harm: 'security', fix: 'check the owner' }]), ok(b, 7, [{ ...bug, id: 'b-4', line: 12, category: 'acceptance', harm: 'ticket', fix: 'filter by user' }]), ok(cc, 9)]);
+  assert.deepEqual(m.findings[0].memberEvidence.map((e) => [e.member, e.id, e.category, e.harm, e.fix]), [['a', 'a-1', 'correctness', 'security', 'check the owner'], ['b', 'b-4', 'acceptance', 'ticket', 'filter by user']]);
+});
+
+// ---------------------------------------------------------------------------------------------
+// Problems of the last fix that are still open
+// ---------------------------------------------------------------------------------------------
+
+// The round after `bug` was handed to the fix: member `a` raised it as a-1 and now answers with `extra`.
+const raisedBy = (member, f) => ({ ...normalizeFinding(f, { name: member, lens: 'correctness' }), members: [member], upheldBy: [member] });
+const LAST_OPEN = [raisedBy('a', { ...bug, id: 'a-1', fix: 'check the owner' })];
+const WHY = 'the export route still lists strangers';
+const status = (id, value, why = WHY) => ({ earlierStatus: [{ id, status: value, why }] });
+const nextRound = ({ council: over = {}, a = [], extra = status('a-1', 'open'), scores = [9, 9, 9], b: bExtra = {}, bRaised = [], ...options } = {}) => {
+  const c = council3(over);
+  const [first, second, third] = c.members;
+  return mergeCouncil(c, [ok(first, scores[0], a, extra), ok(second, scores[1], bRaised, bExtra), ok(third, scores[2])], { lastOpen: LAST_OPEN, ...options });
+};
+
+test('a problem its reviewer says is open stands and blocks although nobody raised it again, with what is still wrong in its text and as its evidence; one said to be gone adds nothing', () => {
+  const open = nextRound();
+  assert.equal(open.pass, false);
+  assert.deepEqual(open.findings.map((f) => [f.id, f.text, f.evidence, f.fix, f.severity, f.members]), [['a-1', `${bug.issue} Still open: ${WHY}`, `a: ${WHY}`, 'check the owner', 'blocking', ['a']]]);
+  assert.equal(nextRound({ extra: status('a-1', 'gone') }).pass, true);
+  assert.equal(nextRound({ extra: {}, b: status('a-1', 'open') }).pass, true, 'a member that did not raise it has no say in it');
+});
+
+test('every word but "gone" is open, also one that names none of its reviewer\'s problems', () => {
+  for (const extra of [status('a-1', 'partial'), status('a-1', undefined), status('a_1', 'open'), { earlierStatus: [{ status: 'open' }] }]) assert.deepEqual(nextRound({ extra }).findings.map((f) => f.id), ['a-1'], JSON.stringify(extra));
+  const found = nextRound({ a: [{ ...NO_TEST, id: 'a-7' }], extra: status('a-7', 'open') });
+  assert.deepEqual(found.findings.map((f) => f.id), ['a-7'], 'a word on what its reviewer raised this round means that');
+  assert.equal(found.earlierStatus[0].raised, true, 'which the gate reads too');
+  const renamed = { a: [{ ...bug, id: 'a-9', line: 20, evidence: 'the handler returns every order' }], extra: status('a-9', 'open'), scores: [5, 9, 9], changed: { files: new Map([['src/a.js', new Set([10])]]) } };
+  assert.deepEqual(nextRound(renamed).findings.map((f) => [f.id, f.line]), [['a-1', 20]], 'the old problem in the same words under a new id is still the old one, also when a rule turned the report into a note');
+});
+
+test('an open problem stands whatever turned its new report into a note, in the new report\'s words, and the note and its follow-up are gone', () => {
+  const again = { ...bug, id: 'a-1', line: 20, issue: 'the owner check is missing on export', evidence: 'the export handler returns every order' };
+  const moved = { a: [again], changed: { files: new Map([['src/a.js', new Set([10])]]) } };
+  const alone = nextRound({ ...moved, lastOpen: [] });
+  assert.deepEqual([alone.findings, alone.followUps.length], [[], 1], 'on its own it is a line the change did not touch');
+  const m = nextRound(moved);
+  assert.deepEqual(m.findings.map((f) => [f.id, f.line, f.text, f.evidence, f.fix]), [['a-1', 20, `${again.issue} Still open: ${WHY}`, `a: ${again.evidence}\na: ${WHY}`, 'check the owner']]);
+  assert.deepEqual([m.notes, m.followUps], [[], []]);
+  const joined = nextRound({ ...moved, bRaised: [{ ...again, id: 'b-1', line: 21, issue: 'the owner check is missing for guests on every list' }] });
+  assert.match(joined.findings[0].text, /on export Also reported as: the owner check is missing for guests.*Still open/, 'the other reviewer in that note keeps its words');
+  assert.deepEqual(nextRound({ ...moved, extra: {} }).findings.map((f) => [f.id, f.line]), [['a-1', 20]], 'raised again under its id, without a status');
+  assert.deepEqual(nextRound({ council: { blockQuorum: 'majority' }, a: [{ ...bug, id: 'a-1' }] }).findings.map((f) => f.id), ['a-1']);
+});
+
+test('an open clean-code breach stands with the copies its seat named first', () => {
+  const seat = { name: 'clean-code', cli: 'claude', lens: 'clean-code', blocking: true, fixed: true };
+  const c = council3();
+  c.members.push(seat);
+  const breach = { id: 'cc-1', rule: 'CC-1', file: 'src/a.js', line: 3, issue: 'the limit is written twice', copies: ['src/a.js:3', 'src/b.js:9'], evidence: 'both say 900' };
+  const round = (finding, options) => mergeCouncil(c, [...c.members.slice(0, 3).map((m) => ok(m, 10)), ok(seat, 8, [finding], status('cc-1', 'open'))], options);
+  const [first] = round(breach).findings;
+  const { copies: _copies, ...unproven } = breach;
+  assert.equal(round(unproven).pass, true, 'without its copies it is a question');
+  assert.deepEqual(round(unproven, { lastOpen: [first] }).findings.map((f) => [f.id, f.cleanCode, f.rule, f.copies]), [['cc-1', true, 'CC-1', breach.copies]]);
+});
+
+test('a dispute its reviewer accepted wins over "open"; another member\'s acceptance does not', () => {
+  const accepted = { disputes: [{ finding: 'a-1', decision: 'accepted' }] };
+  const m = nextRound({ extra: { ...status('a-1', 'open'), ...accepted } });
+  assert.deepEqual([m.pass, m.earlierStatus.map((s) => s.status)], [true, ['settled']]);
+  assert.deepEqual(nextRound({ b: accepted }).findings.map((f) => f.id), ['a-1']);
+});
+
+test('a disputed problem said to be open counts as re-asserted only on what its reviewer says now, never on its old evidence', () => {
+  const dispute = { id: 'a-1', issue: bug.issue, kind: 'nit', reason: 'taste' };
+  const ruling = (extra) => ruleDisputes({ verdict: 'CHANGES_REQUESTED', ...nextRound({ extra }) }, [dispute], new Map([['a-1', { disputes: 1, reasserts: 0 }]])).rulings.map((r) => [r.ruling, r.evidence]);
+  assert.deepEqual(ruling(status('a-1', 'open', '')), [['accepted', null]]);
+  assert.deepEqual(ruling(status('a-1', 'open')), [['reasserted', `a: ${WHY}`]]);
+});
+
+test('an open problem that is also raised again is one finding: under its id, or named in sameAs', () => {
+  const other = { file: 'src/b.js', line: 4, issue: 'orders of strangers are listed', severity: 'blocking' };
+  assert.equal(nextRound({ a: [{ ...other, id: 'a-1' }] }).findings.length, 1);
+  assert.equal(nextRound({ a: [{ ...other, sameAs: 'a-1' }] }).findings.length, 1);
+});
+
+test('a new report in other words keeps the old ones beside it, for the fix and for the next question', () => {
+  const other = { id: 'a-1', file: 'src/b.js', line: 4, issue: 'totals drop a cent when discounts apply', severity: 'blocking', evidence: 'b.js:4 floors' };
+  const both = `${other.issue} Raised before as: ${bug.issue}`;
+  const texts = (options) => nextRound({ a: [other], ...options }).findings.map((f) => [f.text, f.memberEvidence.map((e) => e.text)]);
+  assert.deepEqual(texts(), [[`${both} Still open: ${WHY}`, [both]]]);
+  assert.deepEqual(texts({ council: { blockQuorum: 'majority' } }), [[`${both} Still open: ${WHY}`, [both]]], 'also when a rule had turned it into a note');
+});
+
+test('a problem raised again without its harm keeps the harm its reviewer named first', () => {
+  const lastOpen = [raisedBy('a', { ...bug, id: 'a-1', harm: 'security' })];
+  assert.equal(nextRound({ a: [{ ...bug, id: 'a-1' }], lastOpen }).findings[0].memberEvidence[0].harm, 'security');
+});
+
+test('one finding answers one earlier problem: two alike in one file that are both open both stand', () => {
+  const alike = (id, verb, line) => ({ id, severity: 'blocking', file: 'src/orders.js', line, issue: `${verb} /orders/:id returns 500 when the id is unknown`, evidence: `orders.js:${line}` });
+  const [get, del] = [alike('a-1', 'GET', 10), alike('a-2', 'DELETE', 80)];
+  const both = { lastOpen: [raisedBy('a', get), raisedBy('a', del)], extra: { earlierStatus: [{ id: 'a-1', status: 'open' }, { id: 'a-2', status: 'open' }] } };
+  assert.deepEqual(nextRound(both).findings.map((f) => f.id), ['a-1', 'a-2']);
+  assert.deepEqual(nextRound({ ...both, a: [get] }).findings.map((f) => f.id), ['a-1', 'a-2'], 'the first one raised again');
+  assert.equal(nextRound({ ...both, a: [{ ...get, id: 'a-9' }] }).findings.length, 2, 'one new report under neither id');
+  assert.deepEqual(nextRound({ ...both, extra: status('a-1', 'open') }).findings.map((f) => f.id), ['a-1'], 'nobody spoke of the second one');
+});
+
+// Members `a` and `b` raised one problem, each under its own id and in its own words.
+const BY_BOTH = (() => {
+  const c = council3();
+  const [a, b, cc] = c.members;
+  return mergeCouncil(c, [ok(a, 6, [{ ...bug, id: 'a-1', resolves: 'code' }]), ok(b, 7, [{ ...bug, id: 'b-1', line: 11, issue: 'the owner check is missing on export', fix: 'filter by user', resolves: 'tests' }]), ok(cc, 10)]).findings;
+})();
+
+test('of a problem two reviewers raised, each one\'s item is settled by that reviewer alone: a "gone" or an accepted dispute leaves the other\'s standing, in its own words', () => {
+  assert.equal(BY_BOTH.length, 1);
+  const stands = (extra, b = status('b-1', 'open', '')) => nextRound({ lastOpen: BY_BOTH, extra, b }).findings.map((f) => [f.id, f.text, f.line, f.fix, f.resolves, f.members]);
+  const ownWords = [['b-1', 'the owner check is missing on export', 11, 'filter by user', 'tests', ['b']]];
+  const accepted = { disputes: [{ finding: 'a-1', decision: 'accepted' }] };
+  assert.deepEqual(stands(status('a-1', 'gone')), ownWords);
+  assert.deepEqual(stands(accepted), ownWords);
+  assert.deepEqual(stands(accepted, { ...accepted, ...status('b-1', 'open', '') }), ownWords, 'accepting the finding does not settle an item its reviewer calls open by its own id');
+  const unnamed = BY_BOTH.map((f) => ({ ...f, id: 'api-r1-1', memberEvidence: f.memberEvidence.map((e) => ({ ...e, id: null })) }));
+  assert.deepEqual(nextRound({ lastOpen: unnamed, extra: {}, b: status('api-r1-1', 'open') }).findings.map((f) => [f.id, f.members]), [['api-r1-1', ['b']]], 'an item without an id goes by the finding\'s');
+});
+
+test('a problem two reviewers raised and both hold open is one finding, asked of both again, also when only one of them raised it', () => {
+  for (const a of [[], [{ ...bug, id: 'a-1' }]]) {
+    const m = nextRound({ lastOpen: BY_BOTH, a, b: status('b-1', 'open'), scores: [9, 5, 9] });
+    assert.deepEqual(m.findings.map((f) => [f.id, f.members, f.upheldBy, f.memberEvidence.map((e) => e.id)]), [['a-1', ['a', 'b'], ['a', 'b'], ['a-1', 'b-1']]]);
+    assert.match(m.findings[0].text, /Also reported as: the owner check is missing on export/);
+  }
+});
+
+test('a settled item is a note that explains its reviewer\'s low score and that no later step brings back; another problem beside it still stands', () => {
+  const settled = (item) => (item.id === 'a-1' ? { kind: 'put-off', why: 'put off at the checkpoint after round 2 (LATER-0000000A)' } : null);
+  const m = nextRound({ a: [{ ...bug, id: 'a-1' }], extra: {}, scores: [8.4, 9, 9], settled });
+  assert.equal(m.pass, true, JSON.stringify(m.findings));
+  assert.deepEqual(m.notes.map((f) => [f.id, f.disposition, f.notUpheld]), [['a-1', 'put-off', 'put off at the checkpoint after round 2 (LATER-0000000A)']]);
+  const said = nextRound({ extra: status('a-1', 'open'), scores: [8.4, 9, 9], settled });
+  assert.deepEqual([said.pass, said.notes.map((f) => f.disposition), said.earlierStatus[0].status], [true, ['put-off'], 'settled'], 'also when its reviewer only says it is open');
+  const beside = nextRound({ a: [{ ...bug, id: 'a-1' }], extra: {}, bRaised: [{ ...OPEN_ORDERS, line: 12 }], settled });
+  assert.deepEqual(beside.findings.map((f) => f.id), ['b-1']);
+});
+
+test('an open problem the council settled another way stays settled: found required on adjudication, or withdrawn in the discussion', () => {
+  const objection = { ...bug, id: 'a-1', kind: 'scope', issue: 'adds a limit no ticket line asks for', fix: 'remove it' };
+  const earlier = { sanctions: () => [{ id: 'old-1', key: 'old', round: 1, text: 'orders are unbounded', fix: 'add a limit' }] };
+  const round = { a: [objection], lastOpen: [raisedBy('a', objection)], earlier };
+  const [{ key }] = nextRound(round).adjudicate;
+  const yes = ['a', 'b', 'c'].map((member) => ({ member, answer: 'yes', evidence: 'the agreed fix asks for a limit' }));
+  assert.equal(nextRound({ ...round, adjudications: { [key]: yes } }).pass, true);
+  const withdrawn = { a: [{ ...bug, id: 'a-1', intercomId: 'a:1' }], intercom: { settledDisputes: [], rulings: [], ownerQuestions: [], awaitingRuling: [], withdrawn: [{ findingId: 'a:1', by: 'a' }], disconnected: [] } };
+  assert.equal(nextRound(withdrawn).pass, true);
+});
+
+test('an upheld rewrite of its region replaces an open problem, as it does any other finding', () => {
+  const rewrite = { action: 'rewrite', severity: 'blocking', issue: 'the handler is needless', deletes: ['src/a.js:1-40'], approach: 'use the repository', why: 'one part fewer' };
+  assert.deepEqual(nextRound({ a: [rewrite] }).findings.map((f) => f.action), ['rewrite']);
+});
+
+test('the merge hands on what the members said of the earlier problems, and marks a score no finding explains', () => {
+  const m = nextRound({ extra: { earlierStatus: [{ id: 'a-1', status: 'Gone', why: 'x' }, null] }, scores: [9, 8.4, 9] });
+  assert.deepEqual(m.earlierStatus, [{ member: 'a', id: 'a-1', status: 'gone', why: 'x' }]);
+  assert.deepEqual(m.findings.map((f) => [f.member, f.unexplained, f.score]), [['b', true, 8.4]]);
+});
+
 // ---------------------------------------------------------------------------------------------
 // PR body
 // ---------------------------------------------------------------------------------------------
@@ -295,6 +535,14 @@ test('a PR shows the council records of its own run: the ones since the ticket l
   recordRunStart(config, 'A-1');
   round('A-1', '2999-01-01T00:00:00.000Z');
   assert.deepEqual(seen(), ['A-2 2020', 'A-1 2999']);
+});
+
+// The gate and the checkpoint write to the same stream as the rounds.
+test('a progress gate or checkpoint record is no round: it adds no column, no sitting and no seat to the PR\'s table', () => {
+  const round = (n, score) => ({ ts: `2026-01-0${n}`, stage: 'pairVerify', story: 'SHOP-1', step: 'api', round: n, members: [{ name: 'opus', cli: 'claude', blocking: true, score }] });
+  const kind = (k, n, ts) => ({ ts, kind: k, stage: 'pairVerify', story: 'SHOP-1', step: 'api', round: n });
+  const rounds = [round(1, 8), round(2, 9)];
+  assert.equal(councilReviewSection([...rounds, kind('gate', 1, '2026-01-01T1'), kind('checkpoint', 2, '2026-01-02T1'), kind('gate', 2, '2026-01-02T2')]), councilReviewSection(rounds));
 });
 
 test('doctor lists every pool entry with its family and login check, and each stage\'s seats', () => {
@@ -349,7 +597,7 @@ test('factory council review: three members on claude, codex and copilot run in 
   const finding = { severity: 'blocking', file: 'src/orders.js', line: 1, issue: 'list returns every order to any caller', evidence: 'src/orders.js:1' };
   fs.writeFileSync(script, JSON.stringify({
     opus: [{ verdict: 'CHANGES_REQUESTED', score: 6, findings: [finding] }],
-    sol: [{ verdict: 'CHANGES_REQUESTED', score: 5, findings: [{ ...finding, line: 2, issue: 'any user lists any order', evidence: 'no owner filter' }] }],
+    sol: [{ verdict: 'CHANGES_REQUESTED', score: 5, findings: [{ ...finding, line: 2, issue: 'list returns any order to any user', evidence: 'no owner filter' }] }],
     tests: [{ verdict: 'APPROVED', score: 9, findings: [] }],
     'clean-code': [{ verdict: 'APPROVED', score: 10, findings: [] }],
   }));
@@ -384,7 +632,7 @@ test('factory council review: three members on claude, codex and copilot run in 
   // `factory council check` validates the same configuration.
   const check = spawnSync(process.execPath, [path.join(INSTALL, 'bin/factory.mjs'), 'council', 'check'], { cwd: dir, env, encoding: 'utf8' });
   assert.equal(check.status, 0, check.stderr);
-  assert.match(check.stdout, /Council configuration: OK\nPool: opus \(claude, claude-opus-5-5, Anthropic\); sol \(codex, gpt-6\.1-sol, OpenAI\); tests \(copilot, claude-sonnet-5\.5, Anthropic\)\n[\s\S]*- architectureReview \(3 seats\): opus \(opus, Anthropic, correctness\), sol \(sol, OpenAI, security\), tests \(tests, Anthropic, rewrite\), the clean-code seat clean-code \(opus, Anthropic\) \(5 round\(s\), pass 9\/10, blockQuorum any, onUnavailable fail\)/);
+  assert.match(check.stdout, /Council configuration: OK\nPool: opus \(claude, claude-opus-5-5, Anthropic\); sol \(codex, gpt-6\.1-sol, OpenAI\); tests \(copilot, claude-sonnet-5\.5, Anthropic\)\n[\s\S]*- architectureReview \(3 seats\): opus \(opus, Anthropic, correctness\), sol \(sol, OpenAI, security\), tests \(tests, Anthropic, rewrite\), the clean-code seat clean-code \(opus, Anthropic\) \(12 round\(s\), pass 9\/10, blockQuorum any, onUnavailable fail\)/);
 });
 
 test('factory council review: a member whose CLI is unavailable fails the round under fail and is reported under report', { skip: skipOnWindows }, () => {
@@ -676,7 +924,7 @@ test('a non-blocking member\'s different defect on the same line stays feedback;
   const one = (member, score, findings) => ({ member, status: 'ok', score, verdict: 'CHANGES_REQUESTED', summary: '', findings: findings.map((f) => normalizeFinding(f, member)) });
   const helper = { severity: 'major', title: 'The coupon helper could be one function', file: 'src/Basket/Coupons.cs', line: 1, resolves: 'code' };
   const merged = mergeCouncil(c, [one(slow, 3, [helper]), one(opus, 5, [expired]), one(sol, 6, [{ ...expired, title: 'Expired coupons pass the check' }])]);
-  assert.deepEqual(merged.findings.map((f) => [f.text, f.members]), [['Expired coupon is accepted', ['opus', 'sol']]]);
+  assert.deepEqual(merged.findings.map((f) => [f.text, f.members]), [['Expired coupon is accepted Also reported as: Expired coupons pass the check', ['opus', 'sol']]]);
   assert.deepEqual(merged.notes.map((f) => [f.text, f.members]), [['The coupon helper could be one function', ['slow']]]);
   // The same defect in similar words does join, and the blocking member's text leads.
   const same = mergeCouncil(c, [one(slow, 3, [{ ...expired, title: 'An expired coupon is accepted' }]), one(opus, 5, [expired])]);

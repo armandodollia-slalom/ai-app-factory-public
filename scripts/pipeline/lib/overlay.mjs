@@ -225,6 +225,16 @@ export function syncRecords(root, { log = () => {} } = {}) {
   return copyRecords(root, member.workspace, recordsOf(root, member.member, repoSettings(member.main), log), log);
 }
 
+// Where the workspace keeps its copy of `dir`, a folder of the plans or scenarios of the checkout at `root` (absolute); null
+// for any other, outside a member, or at or below a symbolic link.
+export function recordCopyOf(root, dir) {
+  const member = memberCheckout(root);
+  const under = member && recordFolders(repoSettings(member.main), () => {}).find((f) => dir.startsWith(`${f.dir}/`));
+  if (!under) return null;
+  const copy = `${RECORDS_DIR}/${member.member}/${under.folder}${dir.slice(under.dir.length)}`;
+  return linkAt(member.workspace, copy) ? null : path.join(member.workspace, copy);
+}
+
 // Writes each of `records` (recordsOf) of the checkout at `root` to the workspace at `workspace` where its copy there
 // differs. Returns { copied } (workspace-relative paths).
 function copyRecords(root, workspace, records, log) {

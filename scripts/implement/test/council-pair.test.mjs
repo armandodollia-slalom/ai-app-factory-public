@@ -11,7 +11,10 @@ import { seedTicket } from '../../pipeline/test/fixtures/tickets.mjs';
 import { loadConfig } from '../../pipeline/lib/config.mjs';
 import { readJsonl } from '../../pipeline/lib/util.mjs';
 import { openSetAside } from '../../pipeline/lib/set-aside.mjs';
-import { createContext, orchestrate } from '../lib/orchestrate.mjs';
+import { requiredFor } from '../../feature-verification/lib/required.mjs';
+import { mergeCouncil, runCouncil } from '../../pipeline/lib/council.mjs';
+import { councilPairVerdict, createContext, orchestrate, parsePairAnswer } from '../lib/orchestrate.mjs';
+import { formatFindings } from '../lib/plan.mjs';
 import { isResolvesQuestion, RESOLVES_ANSWER } from '../../pipeline/test/fixtures/resolves-question.mjs';
 import { councilSettings } from '../../pipeline/test/fixtures/pool.mjs';
 import { cleanCodeSeatAnswer } from '../../pipeline/test/fixtures/clean-code-seat.mjs';
@@ -61,7 +64,8 @@ function makeConfig(repo, council, over = {}) {
     agent: { ...base.agent, cmd: null },
     // These councils were written for a pass score of 9 (the default is 9.5).
     implement: { ...base.implement, checks: [], unitTests: null, prepareCmd: null, councilPassScore: 9, ...settings.implement, ...over },
-    council: { ...base.council, ...settings.council },
+    // No worth-it checkpoint, whatever the default.
+    council: { ...base.council, checkpoint: { firstRound: 0, everyRounds: 2 }, ...settings.council },
   };
 }
 
@@ -89,6 +93,8 @@ function fakeAgents(script) {
 
 const context = (env, config, agents) => createContext({ config, key: 'DEMO-1', storyFile: env.storyFile, branch: 'feat/demo-1-thing', worktree: env.repo, base: 'main', deps: { runAgent: agents.runAgent, lsp: fakeLsp, acquire: async () => () => {} }, log: () => {} });
 const writeIn = (rel, text, extra) => async (o) => (write(o.cwd, rel, text), done(extra));
+// The councils' sittings, without the progress gate's records beside them.
+const sittingsOf = (env) => readJsonl(path.join(env.repo, '.factory/metrics/council-rounds.jsonl')).filter((x) => x.kind !== 'gate');
 const bug = { severity: 'blocking', category: 'correctness', file: 'src/Catalog.API/Api.cs', line: 3, issue: 'the owner check is missing', fix: 'add it' };
 
 
@@ -107,7 +113,7 @@ test('a three-member council on claude, codex and copilot verifies a pair: paral
     implementer: [async () => plan([sub('api', ['src/Catalog.API/**'])])],
     'pair-implementer': [writeIn('src/Catalog.API/Api.cs', 'v1'), writeIn('src/Catalog.API/Api.cs', 'v2')],
     'pair-verifier@opus': [async () => verdict(6, [bug]), async () => verdict(9)],
-    'pair-verifier@sol': [async () => verdict(5, [{ ...bug, line: 4, issue: 'any caller reads any catalog item', evidence: 'no owner filter' }]), async () => verdict(10)],
+    'pair-verifier@sol': [async () => verdict(5, [{ ...bug, line: 4, issue: 'the owner check is missing for catalog items', evidence: 'no owner filter' }]), async () => verdict(10)],
     'pair-verifier@tests': [async () => verdict(9), async () => result({ ...JSON.parse(verdict(9).split('AGENT_RESULT: ')[1]), followUps: [{ title: 'The export panel stays empty', reason: 'old code' }] })],
   });
   const ctx = context(env, makeConfig(env.repo, council), agents);
@@ -125,12 +131,12 @@ test('a three-member council on claude, codex and copilot verifies a pair: paral
   assert.match(first.sol.task, /You are \*\*sol\*\*; your lens is \*\*acceptance\*\*[\s\S]*### The council skill/);
   // The implementer gets the defect once, with both members.
   const second = agents.calls.filter((c) => c.name === 'pair-implementer')[1];
-  assert.equal((second.task.match(/the owner check is missing/g) ?? []).length, 1);
+  assert.equal((second.task.match(/the owner check is missing Also reported as: the owner check is missing for catalog items/g) ?? []).length, 1);
   assert.match(second.task, /\[raised by opus, sol\]/);
   // 6 member runs, plus the follow-up question for `resolves` to the two members whose round-1 finding lacked it.
   // The clean-code seat's two runs count too.
   assert.equal(ctx.metrics.byRole.verifier, 10, 'every member is an agent run of the story in its metrics, the resolves question too');
-  const rounds = readJsonl(path.join(env.repo, '.factory/metrics/council-rounds.jsonl'));
+  const rounds = sittingsOf(env);
   assert.deepEqual(rounds.map((x) => [x.stage, x.step, x.round, x.pass, x.members.map((m) => m.score).join(',')]), [['pairVerify', 'api', 1, false, '6,5,9,10'], ['pairVerify', 'api', 2, true, '9,10,9,10']]);
 });
 
@@ -154,9 +160,9 @@ test('implement.maxCouncilRounds limits the pair for any council size, and at th
   const env = makeRepo();
   const council = { members: MEMBERS.slice(0, 2), stages: { pairVerify: {} } };
   const agents = fakeAgents({
-    implementer: [async () => plan([sub('api', ['src/Catalog.API/**'])]), async (o) => (assert.match(o.task, /Escalation for story DEMO-1/), result({ action: 'fail', reason: 'needs a person' }))],
+    implementer: [async () => plan([sub('api', ['src/Catalog.API/**'])]), async (o) => (assert.match(o.task, /Escalation for story DEMO-1[\s\S]*safety cap/), result({ action: 'fail', reason: 'needs a person' }))],
     'pair-implementer': [writeIn('src/Catalog.API/Api.cs', 'v1'), writeIn('src/Catalog.API/Api.cs', 'v2'), writeIn('src/Catalog.API/Api.cs', 'v3')],
-    'pair-verifier@opus': [async () => verdict(4, [bug])],
+    'pair-verifier@opus': [async () => verdict(4, [bug]), async () => verdict(4, [{ ...bug, issue: 'totals drop a cent when discounts apply' }])],
     'pair-verifier@sol': [async () => verdict(9)],
   });
   const r = await orchestrate(context(env, makeConfig(env.repo, council, { maxCouncilRounds: 2 }), agents));
@@ -204,7 +210,7 @@ test('an unavailable member stops the story under onUnavailable fail; under repo
       assert.match(r.reason, /sol \(codex\): provider unavailable: usage limit reached/);
     } else {
       assert.ok(r.ok, JSON.stringify(r));
-      const rec = readJsonl(path.join(env.repo, '.factory/metrics/council-rounds.jsonl'))[0];
+      const rec = sittingsOf(env)[0];
       assert.deepEqual(rec.members.map((m) => [m.name, m.status]), [['opus', 'ok'], ['sol', 'unavailable'], ['clean-code', 'ok']]);
     }
     assert.equal(agents.calls.filter((c) => c.member).length, 2, 'no other model was started in its place');
@@ -227,7 +233,7 @@ test('without council members the pair seats its own verifier as a council of on
   // Council r1 (sol-14): its usage rows still name its seat and lens, so the scorecard counts its cost.
   assert.deepEqual([calls[0].usage?.member, calls[0].usage?.lens], ['verifier', 'all']);
   assert.match(calls[0].task, /You are the council's only counted member/);
-  const rows = fs.readFileSync(path.join(env.repo, '.factory/metrics/council-rounds.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  const rows = sittingsOf(env);
   assert.deepEqual(rows.map((x) => [x.stage, x.members.length, x.members[0].lens, x.passScore, x.pass]), [['pairVerify', 2, 'all', 9.5, true]], 'beside the clean-code seat');
 });
 
@@ -313,7 +319,7 @@ test('a pair council does not block, in a later round, the change an earlier rou
   const second = agents.calls.filter((c) => c.member === 'opus')[1];
   assert.match(second.task, /### Findings the council upheld in earlier rounds[\s\S]*FormatException[\s\S]*Agreed fix: answer 400/);
   assert.match(agents.calls.filter((c) => c.name === 'pair-implementer')[1].task, /### Say which lines answer which finding[\s\S]*pairVerify--DEMO-1--api\.json[\s\S]*`api-r1-1`/);
-  const rounds = readJsonl(path.join(env.repo, '.factory/metrics/council-rounds.jsonl'));
+  const rounds = sittingsOf(env);
   assert.deepEqual(rounds.map((x) => [x.kind ?? 'round', x.round, x.pass ?? null, x.earlierRound ?? x.covered ?? 0]), [['round', 1, false, 0], ['adjudication', 2, null, 1], ['round', 2, true, 1]]);
   assert.equal(ctx.runsSpent, 7, 'the adjudication is part of the second round\'s sitting: the plan, the seat selection\'s two runs, two implementer runs, two sittings');
   const adj = agents.calls.filter((c) => /^# Council adjudication/.test(c.task));
@@ -338,7 +344,7 @@ test('a pair council: the same objection stands when one member does not accept 
   const ctx = context(env, makeConfig(env.repo, council, { maxCouncilRounds: 2 }), agents);
   const r = await orchestrate(ctx);
   assert.equal(r.ok, false);
-  const rounds = readJsonl(path.join(env.repo, '.factory/metrics/council-rounds.jsonl'));
+  const rounds = sittingsOf(env);
   assert.deepEqual(rounds.filter((x) => x.kind === 'adjudication').map((x) => x.items.map((i) => [i.outcome, i.rejectedBy.join('+')])), [[['stands', 'sol']]]);
   assert.deepEqual(rounds.filter((x) => !x.kind).map((x) => [x.round, x.pass]), [[1, false], [2, false]]);
 });
@@ -363,7 +369,7 @@ test('a passing council round ends the pair: nothing is scheduled after it, the 
   const ctx = createContext({ config: makeConfig(env.repo, council), key: 'DEMO-1', storyFile: env.storyFile, branch: 'feat/demo-1-thing', worktree: env.repo, base: 'main', deps: { runAgent: agents.runAgent, lsp, acquire: async () => () => {} }, log: () => {} });
   const r = await orchestrate(ctx);
   assert.ok(r.ok, JSON.stringify(r));
-  const sittings = readJsonl(path.join(env.repo, '.factory/metrics/council-rounds.jsonl')).filter((x) => x.stage === 'pairVerify');
+  const sittings = sittingsOf(env).filter((x) => x.stage === 'pairVerify');
   assert.deepEqual(sittings.map((x) => [x.round, x.pass]), [[1, false], [2, true]], 'no round after the pass');
   assert.equal(agents.calls.filter((c) => c.name === 'pair-verifier').length, 4, 'two members, two rounds');
   const impl = agents.calls.filter((c) => c.name === 'pair-implementer');
@@ -391,4 +397,36 @@ test('the pair code verifier seats the pick kept for the ticket, with its lenses
   assert.ok(r.ok, JSON.stringify(r));
   const sat = agents.calls.filter((c) => c.name === 'pair-verifier').map((c) => [c.member, c.extraEnv?.PIPELINE_COUNCIL_LENS]);
   assert.deepEqual(sat, [['sol', 'acceptance'], ['tests', 'correctness']]);
+});
+
+test('two problems on near lines: the implementer gets the one that is code, test automation only the one that is a test, and the ledger has both', async () => {
+  const env = makeRepo();
+  const near = (line, issue, resolves) => ({ ...bug, line, issue, fix: '', resolves });
+  const agents = fakeAgents({
+    implementer: [async () => plan([sub('api', ['src/Catalog.API/**'])])],
+    'pair-implementer': [writeIn('src/Catalog.API/Api.cs', 'v1\n'.repeat(15)), writeIn('src/Catalog.API/Api.cs', 'v2\n'.repeat(15))],
+    'pair-verifier@opus': [async () => verdict(6, [near(10, 'the message has no test', 'tests')]), async () => verdict(9)],
+    'pair-verifier@sol': [async () => verdict(5, [near(12, 'any signed-in caller reads every order', 'code')]), async () => verdict(10)],
+  });
+  const ctx = context(env, makeConfig(env.repo, { members: MEMBERS.slice(0, 2), stages: { pairVerify: {} } }), agents);
+  const r = await orchestrate(ctx);
+  assert.ok(r.ok, JSON.stringify(r));
+  const second = agents.calls.filter((c) => c.name === 'pair-implementer')[1].task;
+  assert.match(second, /any signed-in caller reads every order/);
+  assert.doesNotMatch(second, /the message has no test/);
+  assert.deepEqual(requiredFor(ctx.config, 'DEMO-1').map((c) => c.title), ['the message has no test']);
+  const ledger = JSON.parse(fs.readFileSync(path.join(env.repo, '.factory/state/council/memory/pairVerify--DEMO-1--api.json'), 'utf8'));
+  assert.deepEqual(ledger.rounds[0].upheld.map((u) => u.text), ['the message has no test', 'any signed-in caller reads every order']);
+});
+
+test('a verifier that only says an earlier problem is still open is heard: the answer parses, the problem stands, and the implementer reads what is still wrong', async () => {
+  const member = { name: 'opus', cli: 'claude', lens: 'correctness', blocking: true };
+  const council = { stage: 'pairVerify', members: [member], blockQuorum: 'any', onUnavailable: 'fail', councilPassScore: 9 };
+  const output = result({ verdict: 'CHANGES_REQUESTED', summary: 's', score: 6, findings: [], earlierStatus: [{ id: 'o-1', status: 'open', why: 'the export route at Api.cs:77 has no owner check' }] });
+  const { results } = await runCouncil({ council, run: async () => ({ status: 0, output }), parse: parsePairAnswer, taskFor: () => 't', log: () => {} });
+  assert.deepEqual(results.map((r) => [r.status, r.attempts]), [['ok', 1]]);
+  const merged = mergeCouncil(council, results, { lastOpen: [{ ...bug, id: 'o-1', member: 'opus', members: ['opus'], text: bug.issue }] });
+  const verdict = councilPairVerdict(merged);
+  assert.deepEqual([verdict.verdict, verdict.findings.map((f) => f.id)], ['CHANGES_REQUESTED', ['o-1']]);
+  assert.match(formatFindings(verdict.findings), /the owner check is missing[\s\S]*the export route at Api\.cs:77 has no owner check/);
 });

@@ -116,7 +116,7 @@ after(() => {
 
 test('workflow 1: plan loops with a fresh verifier until 10/10, logs denials, and goes stale when the story changes', () => {
   agentScript({
-    'test-planner': [{ writePlan: [happySad[0]] }, { writePlan: happySad.map((c, i) => ({ ...c, why: `protects rule ${i}` })), result: { status: 'done', cases: 2, summary: 'one case per outcome', excluded: [{ item: 'rate limits', why: 'out of scope' }] } }],
+    'test-planner': [{ writePlan: [happySad[0]] }, { writePlan: happySad.map((c, i) => ({ ...c, why: `protects rule ${i}` })), result: { status: 'done', cases: 2, summary: 'one case per outcome', excluded: [{ item: 'rate limits', why: 'out of scope' }] } }, { writePlan: happySad.map((c, i) => ({ ...c, why: `protects rule ${i}, signed in or not` })) }],
     'test-plan-verifier': [
       { result: { score: 7, summary: 'no auth case', gaps: [{ case: null, category: 'missing-sad-path', subtype: 'auth', detail: 'no unauthenticated case' }] } },
       { result: { score: 10, summary: 'complete', gaps: [] } },
@@ -219,7 +219,7 @@ test('workflow 2: the dispatcher runs the review stage first, then automation lo
   const first = stop();
   assert.equal(first.decision, 'block');
   assert.equal(stateOf('DEMO-1').automation.status, 'idle', 'a blocking review stops the dispatcher before the feature verification stage');
-  assert.match(first.reason, /round 1\/5 .*requested changes[\s\S]*no owner check[\s\S]*Fix: check buyer id/);
+  assert.match(first.reason, /round 1\/12 .*requested changes[\s\S]*no owner check[\s\S]*Fix: check buyer id/);
   assert.equal(stop().decision, 'block', 'blocks once more if nothing changed');
   assert.match(stop().systemMessage, /still has unresolved architecture findings/);
   assert.equal(calls()['architecture-reviewer'], 1, 'cached verdict, no re-review for the same code');
@@ -412,7 +412,7 @@ test('the Architecture Policy Pack gates each review round for code agents and l
 
     const first = stop({ hook_event_name: 'SubagentStop', agent_type: 'implementer' });
     assert.equal(first.decision, 'block');
-    assert.match(first.reason, /round 1\/5 [\s\S]*Architecture Policy Pack: BLOCK[\s\S]*SEC-001 Rule title: violation \(repeat mistake[\s\S]*Approved pattern\(s\): PAT-X/);
+    assert.match(first.reason, /round 1\/12 [\s\S]*Architecture Policy Pack: BLOCK[\s\S]*SEC-001 Rule title: violation \(repeat mistake[\s\S]*Approved pattern\(s\): PAT-X/);
     assert.match(first.reason, /denied for these rules before[\s\S]*L1: read secrets from configuration \(PAT-X\)\./, 'a repeat mistake hands the agent its lessons');
     assert.deepEqual(JSON.parse(fs.readFileSync(`${policyFile}.lessons.jsonl`, 'utf8')), { agent: 'implementer', limit: 5 });
     assert.deepEqual(jsonl('arch-reviews.jsonl').at(-1).findings, [{ severity: 'blocking', category: 'security', rule: 'SEC-001', file: 'src/Basket/Coupons.cs', line: 1, issue: 'SEC-001 Rule title: violation (repeat mistake: this agent was denied for this rule before)' }]);
@@ -873,4 +873,123 @@ test('a plan its council passed over an outvoted low score is verified, and is n
   assert.equal(calls()['test-planner'], undefined);
   assert.match(fv(['status', 'DEMO-6']).stdout, /plan=verified/);
   settings({});
+});
+
+// The progress gate of the test loops (progress-gate.mjs). `versions(n)`: n plans that differ, as a planner that answers
+// each round writes them.
+const versions = (n, cases = happySad) => Array.from({ length: n }, (_, i) => ({ writePlan: cases.map((c) => ({ ...c, why: `version ${i} of the rule` })) }));
+const NO_AUTH = { id: 'PV-1', case: null, category: 'missing-sad-path', subtype: 'auth', detail: 'no unauthenticated case', resolves: 'plan' };
+const planned = (key, text = `# ${key} Gift note\n\nRule: a note of up to 200 characters is printed; a longer one is rejected with 400.\n`) => seedTicket(repo, { key, slug: `${key}-gift-note`, text });
+const section = (agent, n) => prompts().split(/^=== /m).find((p) => p.startsWith(`${agent} #${n} `)) ?? '';
+const gateRecords = (stage, story) => jsonl('council-rounds.jsonl').filter((r) => r.kind === 'gate' && r.stage === stage && r.story === story);
+const verifierSays = (score, ...gaps) => ({ result: { ...(score == null ? {} : { score }), summary: 's', gaps } });
+
+test('a plan gap that comes back gives the planner the rounds so far, and a third time a person, with one line a round', () => {
+  planned('DEMO-7');
+  agentScript({ 'test-planner': versions(4), 'test-plan-verifier': [verifierSays(7, NO_AUTH)], 'stage-orchestrator': [{ result: { decision: 'self', reason: 'small' } }, ...versions(4)] });
+  assert.match(fv(['plan', 'DEMO-7']).stdout, /DEMO-7: escalated/);
+  assert.deepEqual([calls()['test-plan-verifier'], calls()['stage-orchestrator'], calls()['test-planner']], [3, 3, 1], 'the orchestrator wrote rounds 1 and 2, the planner makes the fresh attempt');
+  assert.match(section('test-planner', 1), /### Fresh attempt[\s\S]*Round 1[\s\S]*no unauthenticated case[\s\S]*Round 2[\s\S]*no unauthenticated case/);
+  assert.match(read('.factory/state/escalations/DEMO-7-plan.md'), /Round 1, lowest score 7\/10: [^\n]*\nRound 2, [^\n]*came back[^\n]*\nRound 3, [^\n]*already used[\s\S]*no unauthenticated case/);
+});
+
+test('three plans in a row that fail the harness\'s checks get the fresh attempt, and one that changes nothing is not verified again', () => {
+  planned('DEMO-8');
+  agentScript({ 'test-planner': [...versions(3, [happySad[0]]), ...versions(1), { result: { status: 'done', summary: 'it is complete' } }], 'test-plan-verifier': [verifierSays(7, NO_AUTH)] });
+  assert.match(fv(['plan', 'DEMO-8']).stdout, /DEMO-8: escalated/);
+  assert.match(section('test-planner', 4), /### Fresh attempt[\s\S]*no sad-path case/);
+  assert.deepEqual([calls()['test-planner'], calls()['test-plan-verifier']], [5, 1]);
+  assert.match(read('.factory/state/escalations/DEMO-8-plan.md'), /changed nothing: "it is complete"/);
+});
+
+test('a verifier that gives no score, or a low one without a gap, is asked again, and nobody writes in between', () => {
+  planned('DEMO-9');
+  for (const [first, asked] of [[verifierSays(null), /### Your last score[\s\S]*no score/], [verifierSays(7), /7 without a finding that blocks/]]) {
+    agentScript({ 'test-planner': versions(2), 'test-plan-verifier': [first, verifierSays(10)] });
+    assert.match(fv(['plan', 'DEMO-9', '--force']).stdout, /DEMO-9: verified/);
+    assert.deepEqual([calls()['test-planner'], calls()['test-plan-verifier']], [1, 2]);
+    assert.match(section('test-plan-verifier', 2), asked);
+  }
+});
+
+test('a gap a worth-it checkpoint put off is no gap of the plan, and not among the planner\'s notes', () => {
+  planned('DEMO-10');
+  const rare = { ...NO_AUTH, id: 'PV-2', detail: 'no case for a note typed while the printer restarts' };
+  write('.factory/metrics/council-rounds.jsonl', `${jsonl('council-rounds.jsonl').map((r) => `${JSON.stringify(r)}\n`).join('')}${JSON.stringify({ ts: new Date().toISOString(), kind: 'checkpoint', stage: 'pairVerify', step: 'self', story: 'DEMO-10', round: 2, rulings: [{ id: 'LATER-0000000A', title: rare.detail, outcome: 'drop', reason: 'nobody does', raised: [{ member: 'x', id: 'x', file: null, line: null, text: rare.detail }], problems: [] }] })}\n`);
+  agentScript({ 'test-planner': versions(3), 'test-plan-verifier': [verifierSays(6, rare, NO_AUTH), verifierSays(8, rare)] });
+  assert.match(fv(['plan', 'DEMO-10']).stdout, /DEMO-10: verified/);
+  assert.match(section('test-planner', 2), /no unauthenticated case/);
+  assert.doesNotMatch(section('test-planner', 2), /printer restarts/);
+});
+
+test('a plan written and only not passed is judged first when its run resumes; the planner hears of gaps, not of an interruption', () => {
+  const index = '.factory/plans/DEMO-9-gift-note/_index.md';
+  for (const [verdicts, plannerRuns] of [[[verifierSays(10)], undefined], [[verifierSays(7, NO_AUTH), verifierSays(10)], 1]]) {
+    // A stamp under the bar: the plan is as its verifier saw it, and only the verdict is in doubt.
+    write(index, read(index).replace(/verified-bar: .*\n/, '').replace(/verified-score: .*/, 'verified-score: 7'));
+    agentScript({ 'test-planner': versions(2).slice(1), 'test-plan-verifier': verdicts });
+    assert.match(fv(['plan', 'DEMO-9', '--resume']).stdout, /DEMO-9: verified/);
+    assert.equal(calls()['test-planner'], plannerRuns);
+    if (plannerRuns) assert.match(section('test-planner', 1), /no unauthenticated case/);
+    if (plannerRuns) assert.doesNotMatch(section('test-planner', 1), /was interrupted/);
+  }
+});
+
+test('test automation: a round without a verdict asks the verifier alone, new code starts a new loop, and a resumed writer no longer hears of a plan that has passed', () => {
+  const automate = (code, script, ...flags) => {
+    write('src/Basket/Coupons.cs', code);
+    agentScript({ 'test-automation': [{ writeTests: [1, 2, 3], result: { status: 'done' } }], ...script });
+    return fv(['automate', 'DEMO-1', '--skip-tests', ...flags]);
+  };
+  const weak = { id: 'AV-1', case: 'TC-DEMO-1-02', category: 'missing-assertion', detail: 'status only' };
+  const first = automate('// coupons gate 1\n', { 'test-automation-verifier': [verifierSays(7), verifierSays(6, weak), verifierSays(10)], 'test-automation': [{ writeTests: [1, 2, 3], result: { status: 'done' } }, { writeTests: [1, 2, 3], writeFiles: { 'e2e/teststack/demo-1-more.spec.ts': "test('TC-DEMO-1-02 answers with the code', async () => {});\n" }, result: { status: 'done' } }] });
+  assert.equal(first.status, 0, first.stderr);
+  assert.deepEqual([calls()['test-automation'], calls()['test-automation-verifier']], [2, 3]);
+  const hash = stateOf('DEMO-1').automation.verifiedHash;
+  assert.equal(automate('// coupons gate 2\n', { 'test-automation-verifier': [verifierSays(10)] }).status, 0);
+  const steps = [...new Set(gateRecords('testAutomation', 'DEMO-1').map((r) => r.step))];
+  assert.ok(steps.length >= 2 && steps.includes(hash), JSON.stringify(steps));
+
+  const state = stateOf('DEMO-1');
+  const saved = 'Deterministic checks failed:\n- Plan for DEMO-1 is unverified: plan has not passed the verifier.\n- TC-DEMO-1-02 has no automated test';
+  for (const [feedback, told] of [[saved, /TC-DEMO-1-02 has no automated test/], [saved.split('\n').slice(0, 2).join('\n'), /interrupted/]]) {
+    state.automation.progress = { hash: state.automation.verifiedHash, round: 2, feedback };
+    write('.factory/state/stories/DEMO-1.json', JSON.stringify(state));
+    assert.equal(automate('// coupons gate 2\n', { 'test-automation-verifier': [verifierSays(10)] }, '--resume').status, 0);
+    assert.match(section('test-automation', 1), told);
+    assert.doesNotMatch(section('test-automation', 1), /has not passed the verifier|Deterministic checks failed:\n\n/);
+  }
+});
+
+test('a resumed plan its council has judged as it is goes to the planner; no resume judges it again, or counts a planner that never wrote', () => {
+  const index = '.factory/plans/DEMO-9-gift-note/_index.md';
+  write(index, read(index).replace(/verified-bar: .*\n/, '').replace(/verified-score: .*/, 'verified-score: 7'));
+  for (const sat of [1, undefined, undefined]) {
+    agentScript({ 'test-planner': [{ killRunner: 'plan' }], 'test-plan-verifier': [verifierSays(7, NO_AUTH)] });
+    fv(['plan', 'DEMO-9', '--resume']);
+    assert.equal(calls()['test-plan-verifier'], sat);
+    assert.match(section('test-planner', 1), /no unauthenticated case/);
+    assert.doesNotMatch(section('test-planner', 1), /### Fresh attempt/);
+  }
+  agentScript({ 'test-planner': versions(1), 'test-plan-verifier': [verifierSays(10)] });
+  assert.match(fv(['plan', 'DEMO-9', '--resume']).stdout, /DEMO-9: verified/);
+});
+
+test('test automation: failed checks count across a kill, the fresh attempt is the agent\'s own, and a writer that then changes nothing ends it', () => {
+  write('src/Basket/Coupons.cs', '// coupons gate 3\n');
+  fs.rmSync(path.join(repo, 'e2e/teststack/demo-1-more.spec.ts'), { force: true });
+  const before = gateRecords('testAutomation', 'DEMO-1').length;
+  const [guided, partly] = [{ result: { guidance: [] } }, { writeTests: [1], result: { status: 'done' } }];
+  agentScript({ 'stage-orchestrator': [{ result: { decision: 'self', reason: 'small' } }, partly, guided, partly, guided, { killRunner: 'automation' }] });
+  assert.equal(fv(['automate', 'DEMO-1', '--skip-tests']).signal, 'SIGKILL');
+  agentScript({
+    'stage-orchestrator': [guided, partly, guided, guided, { result: { status: 'done', summary: 'nothing\nto add' } }],
+    'test-automation': [{ writeTests: [1, 2, 3], result: { status: 'done' } }],
+    'test-automation-verifier': [verifierSays(6, { id: 'AV-1', case: 'TC-DEMO-1-02', category: 'missing-assertion', detail: 'status only' })],
+  });
+  assert.match(fv(['automate', 'DEMO-1', '--skip-tests', '--resume']).stdout, /DEMO-1: escalated/);
+  assert.deepEqual([calls()['test-automation'], calls()['test-automation-verifier']], [1, 1]);
+  assert.match(section('test-automation', 1), /### Fresh attempt[\s\S]*Round 1[\s\S]*Round 2[\s\S]*Round 3/);
+  assert.match(read('.factory/state/escalations/DEMO-1-automation.md'), /Round 5: the writer changed nothing: "nothing to add"/);
+  assert.deepEqual(gateRecords('testAutomation', 'DEMO-1').slice(before).map((r) => `${r.round} ${r.action}`), ['1 go-on', '2 go-on', '3 fresh', '4 go-on', '5 stop']);
 });

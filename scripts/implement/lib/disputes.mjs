@@ -14,9 +14,18 @@ const str = (v) => (typeof v === 'string' ? v.trim() : '');
 const norm = (s) => str(s).toLowerCase().replace(/\s+/g, ' ');
 
 // Gives every finding without one a stable id (`<subtask>-r<round>-<n>`); a verifier that re-raises a
-// finding keeps its id.
+// finding keeps its id. No two are the same: the council names its findings the same way, and the harness's own stand
+// beside them.
 export function withIds(findings, { subtask, round }) {
-  return (findings ?? []).map((f, i) => (str(f.id) ? f : { ...f, id: `${subtask}-r${round}-${i + 1}` }));
+  const taken = new Set((findings ?? []).map((f) => str(f.id)));
+  return (findings ?? []).map((f, i) => {
+    if (str(f.id)) return f;
+    let n = i + 1;
+    while (taken.has(`${subtask}-r${round}-${n}`)) n++;
+    const id = `${subtask}-r${round}-${n}`;
+    taken.add(id);
+    return { ...f, id };
+  });
 }
 
 // The implementer's disputes and follow-ups from its AGENT_RESULT, matched to the findings it was given

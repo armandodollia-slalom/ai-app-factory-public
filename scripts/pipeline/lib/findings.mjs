@@ -18,7 +18,7 @@
 // Records hold no evidence text (it can quote code or secrets) and no absolute paths; they go through the metrics
 // streams' rules (redaction, the sink) like every other stream.
 import path from 'node:path';
-import { COUNCIL_FILE } from './council.mjs';
+import { COUNCIL_FILE, isRound } from './council.mjs';
 import { SOLE_LENS } from './council-config.mjs';
 import { memoryFile } from './council.mjs';
 import { familyOf, poolEntry } from './pool.mjs';
@@ -130,7 +130,7 @@ export function recordPrCheckRound(config, { story, round, check = null, finding
 function passedCouncils(config, story, { prCheck = true, only = null } = {}) {
   const stages = only ?? (prCheck ? [...VERIFIER_STAGES, 'prCheck'] : VERIFIER_STAGES);
   // A shared PR check's rounds name every ticket it covered (`stories`): its council sat on each (council r5, sol-32).
-  const rows = readMetricsLocal(config, COUNCIL_FILE).filter((r) => (r.story === story || (r.stories ?? []).includes(story)) && r.kind !== 'adjudication' && stages.includes(r.stage));
+  const rows = readMetricsLocal(config, COUNCIL_FILE).filter((r) => (r.story === story || (r.stories ?? []).includes(story)) && isRound(r) && stages.includes(r.stage));
   const byStage = new Map();
   for (const r of rows) if (r.pass) byStage.set(`${r.stage}|${r.step ?? ''}`, r);
   return [...byStage.values()];

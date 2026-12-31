@@ -6,12 +6,14 @@ import path from 'node:path';
 import { metricsFile } from '../../pipeline/lib/state.mjs';
 import { describesUserError } from '../../pipeline/lib/user-errors.mjs';
 import { appendJsonl } from '../../pipeline/lib/util.mjs';
-import { followUpsGiven } from '../../pipeline/lib/council.mjs';
+import { councilRecords, councilReviewSection, followUpsGiven } from '../../pipeline/lib/council.mjs';
 import { renderReport } from '../lib/report.mjs';
-import { leftToPeople, openSetAside, setAsideRulings } from '../../pipeline/lib/set-aside.mjs';
+import { handRulings, leftToPeople, openSetAside, setAsideRulings } from '../../pipeline/lib/set-aside.mjs';
+import { adfToMd, htmlToMd, mdToAdf, mdToHtml, mdToWiki, wikiToMd } from '../../board/lib/trackers/markdown.mjs';
+import { seedVerifiedCase } from '../../pipeline/test/fixtures/tickets.mjs';
 import { scoreRound } from '../lib/loop.mjs';
 import { followUpsOf } from '../pr-check.mjs';
-import { refreshLeftToPeople } from '../../implement/lib/follow-ups.mjs';
+import { correctedNote, ownHandChecks, refreshLeftToPeople } from '../../implement/lib/follow-ups.mjs';
 import { followUpsSection, prCheckFollowUps } from '../../implement/lib/implement.mjs';
 import { followUpsFromPrBody, handChecksFromPrBody, mergeEpicEvidence, renderEpicEvidence } from '../../board/lib/epics.mjs';
 
@@ -212,4 +214,181 @@ test('a screen that never stops loading is an error a user hits, whatever its re
   assert.equal(r.upheld[0].severity, 'major');
   for (const stuckIn of ['The panel spins forever', 'The list never finishes loading', 'The row stays in its loading state', 'The page is stuck loading', 'The preview keeps loading forever']) assert.equal(describesUserError(stuckIn), true, stuckIn);
   for (const calm of ['The save button stays disabled while loading', 'The hook keeps two copies of the lazy-loading helper', 'The skeleton remains one pixel off during loading', 'The gallery keeps lazy loading in two places', 'The spec title remains vague about loading states']) assert.equal(describesUserError(calm), false, calm);
+});
+
+// What a worth-it checkpoint put off, as the gate records it (progress-gate.mjs recordRulings).
+const ruling = (over = {}) => ({ id: 'LATER-0000000A', title: 'The spinner covers the next picture', outcome: 'follow-up', harm: 'other', reason: 'needs two previews in five minutes', raised: [], ...over });
+const checkpointed = () => {
+  const { config, round } = run();
+  let body = 'Implements A-1.';
+  return {
+    config,
+    round,
+    checkpoint: (...rulings) => round('A-1', { kind: 'checkpoint', stage: 'pairVerify', rulings }),
+    reopen: (...ids) => round('A-1', { kind: 'gate', stage: 'pairVerify', reopened: ids }),
+    lines: () => followUpsFromPrBody((body = refreshLeftToPeople(config, body, ['A-1']))).split('\n').filter(Boolean),
+  };
+};
+
+test('a problem a checkpoint put off is one line of the PR that says so, however often the lists are written; the board reads it back', () => {
+  const { round, checkpoint, lines } = checkpointed();
+  checkpoint(ruling());
+  const one = ['- The spinner covers the next picture (worth-it checkpoint LATER-0000000A: needs two previews in five minutes)'];
+  assert.deepEqual([lines(), lines()], [one, one]);
+  round('A-1', { ruled: { settled: [], upheld: [], followUps: [], handChecks: [] } });
+  assert.deepEqual(lines(), one, 'after a later check too');
+});
+
+test('a put-off problem that was raised again and fixed, or ruled fix now, leaves the PR; one put off again has the later reason', () => {
+  const reopened = checkpointed();
+  reopened.checkpoint(ruling());
+  assert.equal(reopened.lines().length, 1);
+  reopened.reopen('LATER-0000000A');
+  assert.deepEqual(reopened.lines(), []);
+  reopened.checkpoint(ruling({ reason: 'still rare' }));
+  assert.match(reopened.lines().join(), /^- The spinner[^\n]*still rare\)$/);
+  reopened.checkpoint(ruling({ outcome: 'fix-now' }));
+  assert.deepEqual(reopened.lines(), []);
+});
+
+test('a dropped problem is no follow-up: its title is in the PR\'s council section', () => {
+  const { config, round, checkpoint, lines } = checkpointed();
+  round('A-1', { stage: 'pairVerify', pass: false, members: [{ name: 'opus', cli: 'claude', blocking: true, score: 8 }] });
+  checkpoint(ruling({ outcome: 'drop' }));
+  assert.deepEqual(lines(), []);
+  assert.match(councilReviewSection(councilRecords(config, ['A-1'])), /- 1 problem dropped at the worth-it checkpoint, as not worth fixing: The spinner covers the next picture \(needs two previews in five minutes\)\./);
+});
+
+test('a reviewer that also lists a put-off problem makes no second line, and with its id in it the judge is not asked', () => {
+  const { config, round, checkpoint, lines } = checkpointed();
+  checkpoint(ruling());
+  round('A-1', { stage: 'pairVerify', setAside: [{ title: 'Spinner covers the next picture', reason: 'seen twice', member: 'opus' }, { title: 'Loading indicator', reason: 'LATER-0000000A, ruled on', member: 'sol' }] });
+  assert.deepEqual(openSetAside(config, ['A-1']).map((x) => x.title), ['Spinner covers the next picture']);
+  // A ruling another one took over is still that problem.
+  checkpoint(ruling({ id: 'LATER-0000000B', replaces: ['LATER-0000000A'] }));
+  assert.deepEqual(openSetAside(config, ['A-1']).map((x) => x.title), ['Spinner covers the next picture']);
+  assert.equal(lines().length, 1);
+  assert.match(lines()[0], /worth-it checkpoint LATER-0000000B/);
+});
+
+// A judge's rulings on the checks by hand the factory listed itself, as a check records them (pr-check.mjs).
+const listing = (...lines) => `Implements A-1.\n\n<!-- check-by-hand:start -->\n## Check by hand\n\n${lines.join('\n')}\n<!-- check-by-hand:end -->`;
+// Its story has one case, TC-A-1-01, whose test is verified as it is; a ruling that names none leans on that one.
+const correcting = (handChecks = [PREVIEW, 'Print one', DOWNLOAD]) => {
+  const { config, round } = run();
+  round('A-1', { ruled: { settled: [], upheld: [], followUps: [], handChecks } });
+  const verified = seedVerifiedCase(config.root, { key: 'A-1', slug: 'A-1-files', text: '# A-1 Files\n\nRule: files open.\n' });
+  Object.assign(config, verified.config);
+  return { config, round, testsAre: verified.testIs, refresh: (body) => refreshLeftToPeople(config, body, ['A-1']), own: (body) => ownHandChecks(config, body, ['A-1']), rule: (...hand) => round('A-1', { kind: 'hand-checks', hand: hand.map((h) => ({ cases: ['TC-A-1-01'], ...h })) }) };
+};
+
+test('a ruling on a check by hand replaces the whole line by the shorter text, once and for good; an answer that rules on nothing keeps it', () => {
+  const { refresh, own, rule } = correcting();
+  const body = refresh('Implements A-1.');
+  const [line] = own(body).filter((l) => l.check.startsWith(PREVIEW));
+  assert.match(line.id, /^HAND-[0-9A-F]{8}$/);
+  assert.deepEqual(handRulings(own(body), [{ id: line.id, now: 'smaller', what: '', case: 'TC-A-1-01' }, { id: line.id, now: 'same' }, { id: 'HAND-00000000', now: 'smaller', what: 'x', case: 'TC-A-1-01' }]), []);
+  assert.deepEqual(handRulings(own(body), [{ id: line.id, now: 'smaller', what: 'Look at it.' }]), [], 'no case shows what it leaves out');
+  assert.deepEqual(handRulings(own(body), [{ id: line.id, now: 'smaller', what: `${line.check} And more.`, case: 'TC-A-1-01' }]), [], 'not smaller');
+  const joined = { ...line, check: `${PREVIEW} (also raised as: ${DOWNLOAD})`, was: [PREVIEW, DOWNLOAD] };
+  rule(...handRulings([joined], [{ id: line.id, now: 'smaller', what: 'Open a saved .xlsx online. The preview shows the workbook.', case: 'tc-a-1-01' }]));
+  for (const from of [body, listing(`- [ ] ${joined.check}`, '- [ ] Print one'), 'Implements A-1.']) {
+    const next = refresh(from);
+    assert.deepEqual(handLines(next).sort(), ['- [ ] Open a saved .xlsx online. The preview shows the workbook.', '- [ ] Print one'], from);
+    assert.equal(refresh(next), next);
+  }
+});
+
+test('a line a person ticked, wrote or changed is never touched, and is no line of the factory\'s', () => {
+  const { refresh, own, rule } = correcting();
+  const theirs = [`- [x] ${PREVIEW}`, `- [ ] ${DOWNLOAD} I did the first half.`, '- [ ] Ask the owner about the colour'];
+  const body = listing(...theirs, '- [ ] Print one');
+  assert.deepEqual(own(body).map((l) => l.check).filter((c) => !c.startsWith(DOWNLOAD)), ['Print one']);
+  rule({ was: [PREVIEW], now: 'Open one.' }, { was: [DOWNLOAD], now: 'Download one.' });
+  const next = handLines(refresh(body));
+  for (const line of theirs) assert.ok(next.includes(line), line);
+  assert.ok(!next.some((l) => l.includes('Open one.')), 'what a person did is not asked again in other words');
+  // A wording a person added to the factory's line makes it theirs.
+  const added = '- [ ] Print one (also raised as: ask Ann for the paper)';
+  rule({ was: ['Print one'], now: 'Print.' });
+  assert.ok(!own(listing(added)).some((l) => l.check.startsWith('Print one')));
+  assert.ok(handLines(refresh(listing(added))).includes(added));
+});
+
+test('a check is shown or smaller only while every case that shows it exists and its tests are verified as they are; then its full line is back', () => {
+  for (const [now, left] of [[null, []], ['Print it twice.', ['- [ ] Print it twice.']]]) {
+    const { refresh, rule, testsAre } = correcting(['Print one']);
+    const lines = (body) => handLines(refresh(body)).filter(Boolean);
+    const printed = (named) => handRulings([{ id: 'HAND-1', check: 'Print one, and print it twice', was: ['Print one'] }], [{ id: 'HAND-1', now: now ? 'smaller' : 'shown', what: now, case: named }]);
+    rule(...printed('TC-A-1-09'));
+    assert.deepEqual(lines('Implements A-1.'), ['- [ ] Print one'], 'no such case');
+    rule(...printed('TC-A-1-01, TC-A-1-09'));
+    assert.deepEqual(lines('Implements A-1.'), ['- [ ] Print one'], 'one of its cases is missing');
+    rule(...printed('TC-A-1-01'));
+    const body = refresh('Implements A-1.');
+    assert.deepEqual(lines(body), left);
+    testsAre(' /* changed */ ');
+    assert.deepEqual(lines(body), ['- [ ] Print one'], 'its tests changed since they were verified');
+  }
+});
+
+test('a text that was a check before a ruling made it the whole line stays when the ruling\'s case goes', () => {
+  const { refresh, rule, testsAre } = correcting(['Print one', 'Sign out']);
+  rule({ was: ['Print one', 'Sign out'], now: 'Print one' });
+  const body = refresh('Implements A-1.');
+  assert.equal(handChecksFromPrBody(body), '- [ ] Print one');
+  testsAre(' /* changed */ ');
+  assert.deepEqual(handLines(refresh(body)), ['- [ ] Print one', '- [ ] Sign out']);
+});
+
+test('of a check that was refused only its rulings on the listed checks count: what it settled, set aside or asked of a person does not', () => {
+  const { config, round, refresh, rule } = correcting(['Print one']);
+  round('A-1', { stage: 'pairUiVerify', setAside: [{ title: 'Box stays empty', reason: 'r', member: 'opus' }] });
+  round('A-1', { kind: 'checkpoint', stage: 'pairVerify', rulings: [ruling()] });
+  const before = refresh('Implements A-1.');
+  const [box] = openSetAside(config, ['A-1']);
+  round('A-1', { check: 'c2', setAside: [{ title: 'Slow import', reason: 'r', member: 'flow' }], ruled: { settled: [box.id], upheld: [], followUps: [{ id: 'FLOW-1-1', title: 'Round totals', reason: 'old' }], handChecks: ['Open it in Excel'] } });
+  round('A-1', { kind: 'gate', step: 'c2', reopened: ['LATER-0000000A'] });
+  round('A-1', { kind: 'hand-checks', check: 'c2', refused: true, hand: [{ was: ['Print one'], now: 'Print.', cases: ['TC-A-1-01'] }] });
+  assert.equal(refresh(before), before.replace('- [ ] Print one', '- [ ] Print.'));
+  assert.deepEqual(openSetAside(config, ['A-1']).map((x) => x.title), ['Box stays empty'], 'the next check is asked again');
+  rule();
+  round('A-1', { check: 'c3', ruled: { settled: [box.id], upheld: [], followUps: [], handChecks: ['Sign out'] } });
+  assert.match(handChecksFromPrBody(refresh(before)), /Sign out/, 'a check after it counts');
+});
+
+test('the ticket\'s ready-for-review comment gets the same corrections in place, and keeps what a person ticked there', () => {
+  const { config, rule } = correcting();
+  rule({ was: [PREVIEW], now: 'Open one.' });
+  const left = leftToPeople(config, ['A-1']);
+  const note = (...lines) => `## Ready for review\n\nPull request: x\n\n### Check by hand\n\nThe factory could not check these.\n\n${lines.join('\n')}\n\n### Follow-ups (not in the PR)\n\n- Slow import\n\n<!-- marker -->`;
+  const edited = correctedNote(note(`- [ ] ${PREVIEW}`, '- [x] Print one', `- [ ] ${DOWNLOAD}`), left);
+  assert.match(edited, /- \[ \] Open one\.\n- \[x\] Print one\n- \[ \] In the drawer[^\n]*\n\n### Follow-ups \(not in the PR\)\n\n- Slow import\n\n<!-- marker -->$/);
+  assert.equal(correctedNote(edited, left), edited);
+  const bare = '## Ready for review\n\nPull request: x\n\n<!-- marker -->';
+  assert.match(correctedNote(bare, left), /Pull request: x\n\n### Check by hand\n[^]*- \[ \] Open one\.[^]*\n\n<!-- marker -->$/);
+  assert.equal(correctedNote(bare, { ...left, handChecks: [] }), bare);
+});
+
+test('a comment read back from Jira or Azure Boards keeps its ticked lines and what a person wrote there; without a correction it stays as it was', () => {
+  const [mine, more] = ['- [ ] Ask the owner about the colour', 'Ann does the first two on Monday.'];
+  const listed = TEN.map((c, i) => `- [${i === 1 ? 'x' : ' '}] ${c}`);
+  const note = `## Ready for review\n\nPull request: https://x/pull/7\n\n- Architecture review: approved\n\n### Check by hand\n\nThe factory could not check these.\n\n${[...listed, mine].join('\n')}\n\n${more}\n\n### Follow-ups (not in the PR)\n\n- Slow import\n\n<!-- marker -->`;
+  for (const [tracker, read] of [['Jira Cloud', (md) => adfToMd(mdToAdf(md))], ['Jira Server', (md) => wikiToMd(mdToWiki(md))], ['Azure Boards', (md) => htmlToMd(mdToHtml(md))], ['GitHub', (md) => md]]) {
+    const stored = read(note);
+    const { config: own, rule } = correcting(TEN);
+    assert.equal(correctedNote(stored, leftToPeople(own, ['A-1'])), stored, `${tracker}: nothing to correct`);
+    rule({ was: [OLD_NAME], now: 'Read the name of an older one.' }, { was: [TEN[1]], now: 'Never seen.' });
+    const edited = correctedNote(stored, leftToPeople(own, ['A-1']));
+    assert.equal(correctedNote(read(edited), leftToPeople(own, ['A-1'])), read(edited), `${tracker}: a second time changes nothing`);
+    const lines = edited.split('\n').map((l) => l.replace(/^\* /, '- '));
+    for (const line of ['- [ ] Read the name of an older one.', `- [x] ${TEN[1]}`, mine, more, '- Slow import', '<!-- marker -->']) assert.ok(lines.includes(line), `${tracker}: ${line}`);
+    assert.ok(!lines.some((l) => l.includes(OLD_NAME) || l.includes('Never seen')), tracker);
+  }
+});
+
+test('an undone line a person wrote or changed takes in no other check', () => {
+  const { refresh } = correcting();
+  const changed = `- [ ] ${DOWNLOAD} I did the first half.`;
+  assert.ok(handLines(refresh(listing(changed))).includes(changed));
 });

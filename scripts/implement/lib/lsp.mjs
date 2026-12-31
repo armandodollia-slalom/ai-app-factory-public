@@ -208,4 +208,4 @@ export function formatDiagnostics(diag, { limit = 40 } = {}) {
 }
 
 export const diagnosticFindings = (diag) =>
-  (diag?.errors ?? []).map((d) => ({ severity: 'blocking', source: 'diagnostics', file: d.file, line: d.line, issue: `compiler/analyzer error${d.code ? ` ${d.code}` : ''}: ${d.message}`, fix: 'Fix the error; the harness blocks approval while the changed files have errors.' }));
+  (diag?.errors ?? []).map((d) => ({ severity: 'blocking', harness: true, source: 'diagnostics', file: d.file, line: d.line, issue: `compiler/analyzer error${d.code ? ` ${d.code}` : ''}: ${d.message}`, fix: 'Fix the error; the harness blocks approval while the changed files have errors.' }));

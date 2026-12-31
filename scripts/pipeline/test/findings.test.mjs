@@ -36,7 +36,7 @@ const bug = { file: 'src/orders.js', line: 10, issue: 'any user reads any order'
 test('a round\'s findings: one record per member that raised each, with seat, entry, model, family, lens, severity, action, file and line; a shared one is marked on both', (t) => {
   const config = setup(t);
   const [opus, sol] = COUNCIL.members;
-  const merged = mergeCouncil(COUNCIL, [ok(opus, 5, [bug]), ok(sol, 6, [{ ...bug, line: 11, issue: 'orders of other users are returned', evidence: 'curl as bob lists alice\'s orders' }])]);
+  const merged = mergeCouncil(COUNCIL, [ok(opus, 5, [bug]), ok(sol, 6, [{ ...bug, line: 11, issue: 'any user reads the orders of other users', evidence: 'curl as bob lists alice\'s orders' }])]);
   recordRoundFindings(config, { stage: 'architectureReview', story: 'SHOP-1', round: 1, council: COUNCIL, merged });
   const found = rows(config, 'finding');
   assert.deepEqual(found.map((r) => [r.story, r.stage, r.round, r.seat, r.entry, r.model, r.family, r.lens, r.severity, r.action, r.file, r.line, r.shared]), [
@@ -80,9 +80,9 @@ test('the PR check: a finding that stood without a ruling, or that the harness u
 });
 
 // A council round that passed, as council-rounds.jsonl has it.
-const passed = (config, stage, members) => {
+const passed = (config, stage, members, extra = {}) => {
   fs.mkdirSync(path.join(config.root, '.factory/metrics'), { recursive: true });
-  fs.appendFileSync(path.join(config.root, '.factory/metrics', COUNCIL_FILE), `${JSON.stringify({ ts: 't', stage, story: 'SHOP-1', round: 2, pass: true, members })}\n`);
+  fs.appendFileSync(path.join(config.root, '.factory/metrics', COUNCIL_FILE), `${JSON.stringify({ ts: 't', stage, story: 'SHOP-1', round: 2, pass: true, members, ...extra })}\n`);
 };
 
 test('misses: a PR check upheld correctness finding counts against the passed review council\'s correctness member, or its sole member', (t) => {
@@ -94,6 +94,12 @@ test('misses: a PR check upheld correctness finding counts against the passed re
     ['architectureReview', 'opus', 'opus', 'correctness', 'prCheck', 'FLO-1-1', false],
     ['testPlan', 'verifier', 'sonnet', 'correctness', 'prCheck', 'FLO-1-1', false],
   ]);
+});
+
+test('misses: a gate or checkpoint record is no passed council, whatever it carries', (t) => {
+  const config = setup(t);
+  for (const kind of ['gate', 'checkpoint']) passed(config, 'architectureReview', [{ name: 'opus', entry: 'opus', lens: 'correctness' }], { kind });
+  assert.deepEqual(recordMisses(config, { story: 'SHOP-1', lens: 'correctness', source: 'prCheck', finding: 'FLO-1-1' }), []);
 });
 
 test('misses: a red CI test counts against test-value members, a build failure against correctness members', (t) => {

@@ -90,7 +90,7 @@
     "scenarioLoad": "tests"
   },
   "testPlan": {
-    "maxCouncilRounds": 5,
+    "maxCouncilRounds": 12,
     "councilPassScore": 9,
     "councilMembers": null,
     "orchestrator": {
@@ -99,7 +99,7 @@
     }
   },
   "testAutomation": {
-    "maxCouncilRounds": 5,
+    "maxCouncilRounds": 12,
     "councilPassScore": 9,
     "councilMembers": null,
     "orchestrator": {

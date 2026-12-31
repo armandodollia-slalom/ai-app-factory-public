@@ -161,7 +161,7 @@ test('with a council: a blocking tool finding stands although every member appro
       writeIn(API, 'BAD\n'),
       async (o) => {
         toolId = /tool:fp-[0-9a-f]{16}:BAD-RULE/.exec(o.task)?.[0];
-        write(o.cwd, API, 'BAD\n');
+        write(o.cwd, API, 'BAD\nand more\n');
         return done({ disputes: [{ finding: toolId, kind: 'nit', reason: 'the tool is wrong' }] });
       },
       writeIn(API, 'good\n'),
@@ -174,7 +174,7 @@ test('with a council: a blocking tool finding stands although every member appro
   assert.ok(r.ok, JSON.stringify(r));
   assert.ok(toolId);
   assert.equal(ctx.metrics.pairRounds, 3, 'blockOn "all" does not apply to harness findings; the dispute is dropped');
-  const rounds = readJsonl(path.join(env.repo, '.factory/metrics/council-rounds.jsonl'));
+  const rounds = readJsonl(path.join(env.repo, '.factory/metrics/council-rounds.jsonl')).filter((x) => x.kind !== 'gate');
   assert.ok(rounds.every((x) => x.pass), 'the members passed every round; the tool finding blocked outside their votes');
 });
 

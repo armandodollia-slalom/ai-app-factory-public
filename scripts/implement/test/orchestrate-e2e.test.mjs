@@ -122,7 +122,7 @@ test('implement run (orchestrated): plan, pairs, merges, integration, review loo
   assert.equal(decision.features.acceptanceCriteria, 2);
   decision.decisionId = decision.decision_id;
   const runs = jsonl(path.join(metrics, 'subtask-runs.jsonl'));
-  assert.deepEqual(runs.map((r) => [r.subtaskId, r.approved, r.decisionId === decision.decisionId]), [['catalog', true, true], ['basket', true, true], ['review-fix-2', true, true]]);
+  assert.deepEqual(runs.map((r) => [r.subtaskId.replace(/-[0-9a-f]{7}$/, ''), r.approved, r.decisionId === decision.decisionId]), [['catalog', true, true], ['basket', true, true], ['review-fix', true, true]]);
   const outcomes = jsonl(path.join(metrics, 'decision-outcomes.jsonl'));
   const escaped = outcomes.find((o) => o.type === 'escaped');
   assert.deepEqual([escaped.subtaskId, escaped.source, escaped.findings[0].file], ['basket', 'arch-review', 'src/Basket.API/Coupons.cs'], 'the review finding is credited to the subtask that owns the file');

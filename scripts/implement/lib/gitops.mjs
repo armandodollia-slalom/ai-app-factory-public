@@ -4,12 +4,12 @@ import { gateStagedRecords } from '../../pipeline/lib/record-gate.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { addWorktree, forkPoint, git, revExists, worktreeChanges } from '../../pipeline/lib/git.mjs';
-import { copyOverlay } from '../../pipeline/lib/overlay.mjs';
+import { copyOverlay, recordCopyOf } from '../../pipeline/lib/overlay.mjs';
 import { gateStaged } from '../../pipeline/lib/analysis/commit-gate.mjs';
 import { repoSettings } from '../../pipeline/lib/config.mjs';
 import { setting } from '../../pipeline/lib/settings.mjs';
 import { memberMain } from '../../pipeline/lib/state.mjs';
-import { escapeRe, log } from '../../pipeline/lib/util.mjs';
+import { escapeRe, log, readJson, writeJson } from '../../pipeline/lib/util.mjs';
 
 export const commitEnv = { ...process.env, PIPELINE_DISABLE: '1' };
 export const mustGit = (cwd, args) => git(cwd, args, { allowFail: false, env: commitEnv });
@@ -52,11 +52,44 @@ export function commitRecords(cwd, message = 'Pipeline records') {
 
 export const headSha = (cwd, rev = 'HEAD') => git(cwd, ['rev-parse', rev]).stdout.trim();
 
+// What of a fix its commits do not hold: the ticket's notes and, in a workspace, its plans and scenarios with the
+// workspace's copy of them. A check keeps them on disk before its first fix (`paths`: files and folders of the checkout,
+// there or not; none forgets the ones of an earlier check), and they are put back as they were when the fix comes off the
+// branch, also after a check that died.
+const keptIn = (cwd) => path.join(cwd, setting(repoSettings(cwd), 'stateDir'), 'pr-check', '.kept');
+// The list first: without it nothing is put back, so a run that stops in here leaves no part of a copy to be taken for all.
+function forgetKept(dir) {
+  fs.rmSync(path.join(dir, 'paths.json'), { force: true });
+  fs.rmSync(dir, { recursive: true, force: true });
+}
+export function keepOutsideGit(cwd, paths) {
+  const dir = keptIn(cwd);
+  forgetKept(dir);
+  const outside = paths.filter((p) => git(cwd, ['check-ignore', '-q', '--', p]).status !== 1);
+  if (!outside.length) return;
+  const all = outside.flatMap((p) => [path.resolve(cwd, p), recordCopyOf(cwd, p)]).filter(Boolean);
+  all.forEach((p, i) => fs.existsSync(p) && fs.cpSync(p, path.join(dir, String(i)), { recursive: true }));
+  // Last: with the list there, the copy is whole.
+  writeJson(path.join(dir, 'paths.json'), all);
+}
+export function putBackOutsideGit(cwd) {
+  const dir = keptIn(cwd);
+  readJson(path.join(dir, 'paths.json'), []).forEach((p, i) => {
+    const kept = path.join(dir, String(i));
+    fs.rmSync(p, { recursive: true, force: true });
+    if (fs.existsSync(kept)) fs.cpSync(kept, p, { recursive: true });
+  });
+  forgetKept(dir);
+}
+
 // Takes the work of a fixing round that ended early off a checkout whose remote is at `to`: its commits past that, and what
-// it had not committed yet. A ref keeps both. The pipeline's records stay, unless they are in those commits.
+// it had not committed yet. A ref keeps both. The pipeline's records stay, also the ones in those commits, and what a check
+// kept outside git comes back.
 export function removeUnpushed(cwd, branch, to) {
+  putBackOutsideGit(cwd);
   const head = headSha(cwd);
-  const work = ['.', `:(exclude)${setting(repoSettings(cwd), 'metricsDir')}`, NO_GRAPHIFY];
+  const records = setting(repoSettings(cwd), 'metricsDir');
+  const work = ['.', `:(exclude)${records}`, NO_GRAPHIFY];
   const left = head === to ? git(cwd, ['diff', '--quiet', to, '--', ...work]).status === 1 : git(cwd, ['merge-base', '--is-ancestor', to, head]).status === 0;
   if (!left) return;
   const stash = git(cwd, ['stash', 'create'], { env: commitEnv });
@@ -65,6 +98,8 @@ export function removeUnpushed(cwd, branch, to) {
   const ref = `refs/factory/unpushed/${branch}/${kept.slice(0, 7)}`;
   mustGit(cwd, ['update-ref', ref, kept]);
   mustGit(cwd, head === to ? ['restore', '--source', to, '--staged', '--worktree', '--', ...work] : ['reset', '-q', '--hard', to]);
+  // Fails where the records are not in git, and stay by themselves.
+  if (head !== to) git(cwd, ['restore', '--source', kept, '--worktree', '--', records]);
   log(`${branch}: the unpushed work of a fixing round was taken off it and kept as ${ref}`);
 }
 
@@ -95,9 +130,12 @@ export function workStart(cwd, from, bases) {
 // What the work in a worktree changed since `base`, committed or not, without what harness commits leave out.
 export const changedInWorktree = (cwd, base) => worktreeChanges(cwd, base, ['.', ...HARNESS_EXCLUDES]);
 
-export function diffSince(cwd, base, maxChars = 150_000) {
-  const stat = git(cwd, ['diff', '--stat', base, 'HEAD']).stdout;
-  let diff = git(cwd, ['diff', '--no-ext-diff', base, 'HEAD', '--', '.', ':(exclude)graphify-out']).stdout;
+// `records`: the factory's own records folder. Committed with the branch, it is no part of the change, and it says what
+// the reviewers of earlier rounds found, which a fresh one must not read.
+export function diffSince(cwd, base, { records, maxChars = 150_000 }) {
+  const change = ['--', '.', ':(exclude)graphify-out', `:(exclude)${records}`];
+  const stat = git(cwd, ['diff', '--stat', base, 'HEAD', ...change]).stdout;
+  let diff = git(cwd, ['diff', '--no-ext-diff', base, 'HEAD', ...change]).stdout;
   if (diff.length > maxChars) diff = `${diff.slice(0, maxChars)}\n... diff truncated at ${maxChars} chars; read the remaining files directly.`;
   return `Base commit: ${base}\n\n${stat}\n${diff}`;
 }

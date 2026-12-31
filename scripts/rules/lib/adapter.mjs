@@ -17,7 +17,7 @@ import { addWorktree, git } from '../../pipeline/lib/git.mjs';
 import { copyOverlay } from '../../pipeline/lib/overlay.mjs';
 import { setting } from '../../pipeline/lib/settings.mjs';
 import { packById } from '../../factory/lib/detect.mjs';
-import { COUNCIL_STAGE, PRODUCER, councilVerifier, formatGaps } from '../../feature-verification/lib/verify.mjs';
+import { COUNCIL_STAGE, PRODUCER, councilVerifier, formatGaps, forWriters } from '../../feature-verification/lib/verify.mjs';
 import { proofApproach } from './approach.mjs';
 import { CASE_FILES, CONTRACT } from './diff.mjs';
 import { adapterHash } from './closure.mjs';
@@ -58,14 +58,17 @@ export function adapterTask({ rule, folder, round, gaps = [] }) {
   ].join('\n');
 }
 
+// No progress gate watches an adapter's rounds, so test automation's safety cap is not their limit.
+const ADAPTER_ROUNDS = 5;
+
 // The writer's rounds and the test automation council's (councilVerifier), until it passes or the rounds run out: the
 // last verdict. Each round's adapter first runs as the gate runs it (`trial`, gate.mjs adapterTrial); one that does not
 // goes back to the writer with the gate's words, unseen by the council (`verdict.trial`).
 async function writeAndReview(config, rule, { run, runMember, worktree, folder, trial }) {
   const council = councilFor(config, COUNCIL_STAGE.automation, { subject: rule.id });
   let verdict = { gaps: [] };
-  for (let round = 1; round <= council.maxCouncilRounds; round++) {
-    await run({ name: PRODUCER.automation, task: adapterTask({ rule, folder, round, gaps: verdict.gaps }), mode: 'write', cwd: worktree, usage: { stage: 'rules-adapter', story: rule.id, round } });
+  for (let round = 1; round <= Math.min(council.maxCouncilRounds, ADAPTER_ROUNDS); round++) {
+    await run({ name: PRODUCER.automation, task: adapterTask({ rule, folder, round, gaps: forWriters(verdict.gaps) }), mode: 'write', cwd: worktree, usage: { stage: 'rules-adapter', story: rule.id, round } });
     const failed = await trial({ ...config, root: worktree }, rule);
     if (failed) {
       verdict = { passed: false, trial: failed, gaps: [{ category: 'adapter', case: 'the gate\'s run of the adapter (its check and differential test)', location: folder, detail: failed }] };

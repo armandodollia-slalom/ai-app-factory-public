@@ -128,7 +128,7 @@ export function epicNoteBlock(note) {
 // What implementers and verifiers hold findings to: the ticket, not taste. See implement.md#nits-and-scope.
 const disputeFields = '"disputes": [{"finding": "<finding id or quoted issue>", "kind": "nit" | "out-of-scope", "reason": "<the acceptance criterion, owns glob or mockup that shows why>"}], "followUps": [{"title": "<real problem a user could already hit before this change>", "reason": "<why it matters>"}]';
 
-export function pairImplementerTask({ key, storyFile, st, worktree, branch, base, round, maxRounds, findings, screenshots, diagnostics, self = false, mockups = null, mockupRenders = [], decisions = null }) {
+export function pairImplementerTask({ key, storyFile, st, worktree, branch, base, round, maxRounds, findings, fresh = '', screenshots, diagnostics, self = false, mockups = null, mockupRenders = [], decisions = null }) {
   const ui = st.verify === 'ui' && Boolean(mockups);
   const lines = [
     `Implement subtask "${st.id}" of story ${key} (story file: ${path.relative(worktree, storyFile)}; read it for context only).`,
@@ -151,10 +151,11 @@ export function pairImplementerTask({ key, storyFile, st, worktree, branch, base
   ];
   lines.push(...decisionsBlock(decisions, 'implement'));
   if (ui && mockupRenders?.length) lines.push('', 'Renders of the mockup screens the UI verifier compared with last round:', ...mockupRenders.map((s) => `- ${s}`));
+  if (fresh) lines.push('', fresh);
   if (findings?.length) {
     lines.push(
       '',
-      `### Findings from round ${round - 1} (address every blocking one)`,
+      '### Open findings (address every blocking one)',
       '',
       // task-builder: its callers route (pairImplementerTask)
       formatFindings(findings),
@@ -276,9 +277,9 @@ export function uiVerifierTask({ key, st, round, maxRounds, diff, checks, diagno
   ].join('\n');
 }
 
-export function escalationTask({ key, storyFile, st, worktree, branch, outcome, findings, takeoverAllowed, otherOwns }) {
+export function escalationTask({ key, storyFile, st, worktree, branch, outcome, reason, findings, takeoverAllowed, otherOwns }) {
   return [
-    `Escalation for story ${key} (story file: ${path.relative(worktree, storyFile)}): subtask "${st.id}" ${outcome === 'blocked' ? 'was reported blocked by its implementer' : 'was not approved within its round limit'}.`,
+    `Escalation for story ${key} (story file: ${path.relative(worktree, storyFile)}): subtask "${st.id}" ${outcome === 'blocked' ? 'was reported blocked by its implementer' : 'was not approved by its verifiers'}:\n${reason}`,
     '',
     `Working directory: ${worktree} on ${branch}, which holds the pair's last attempt.`,
     '',

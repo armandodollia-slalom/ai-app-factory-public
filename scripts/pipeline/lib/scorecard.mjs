@@ -22,7 +22,7 @@
 // `inputs` a hash of the records it was computed from, so the pre-push check (checkScorecardPush) refuses a hand edit.
 import { sha } from './util.mjs';
 import path from 'node:path';
-import { COUNCIL_FILE } from './council.mjs';
+import { COUNCIL_FILE, isRound } from './council.mjs';
 import { SOLE_LENS } from './council-config.mjs';
 import { FINDINGS_FILE } from './findings.mjs';
 import { VERIFY_STAGE } from './decisions.mjs';
@@ -60,7 +60,7 @@ export function scorecardRecords(config) {
   const mine = (r) => !r._project || !project || r._project === project;
   const read = (name) => readMetrics(config, name).filter(mine).map(bare);
   return {
-    rounds: read(COUNCIL_FILE).filter((r) => r.kind !== 'adjudication' && Array.isArray(r.members)),
+    rounds: read(COUNCIL_FILE).filter((r) => isRound(r) && Array.isArray(r.members)),
     findings: read(FINDINGS_FILE),
     usage: read(USAGE_FILE).filter((u) => u.seat),
   };

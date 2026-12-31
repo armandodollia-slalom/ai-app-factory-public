@@ -109,10 +109,15 @@ After changing the pin or the overlay, run `factory render`. Every file it write
   - `prCheck.video.maxFrames` and `prCheck.video.framesPerStep` are the PR check's only frame settings
     (`video.critic.*` was never read).
 - Every verifier stage is a council, of one member unless more are seated ([council](ai-pipeline/council.md)). Each
-  stage section has its own round limit and pass score, for any council size: `implement` (pair verifiers, 3 rounds,
-  9.5), `architectureReview` (the `review` section's new name; 5, 9.5), `testPlan` (5, 9.0), `testAutomation` (5, 9.0)
-  and `prCheck` (3, 9.5), as `maxCouncilRounds` and `councilPassScore`; scores may have one decimal place. The PR check
-  reads `prCheck.maxCouncilRounds` in every caller; `--max-rounds` overrides it for a run by hand.
+  stage section has its own safety cap and pass score, for any council size: `implement` (pair verifiers, 12 rounds,
+  9.5), `architectureReview` (the `review` section's new name; 12, 9.5), `testPlan` (12, 9.0), `testAutomation`
+  (12, 9.0) and `prCheck` (12, 9.5), as `maxCouncilRounds` and `councilPassScore`; scores may have one decimal place.
+  The PR check reads `prCheck.maxCouncilRounds` in every caller; `--max-rounds` overrides it for a run by hand.
+- Round limits are safety caps: the
+  [progress gate](ai-pipeline/council.md#the-progress-gate-and-the-worth-it-checkpoint) ends a loop that gets nowhere,
+  usually long before the cap, and one that makes progress may go on. A `maxCouncilRounds` you set keeps working, as the
+  cap of its stage; remove it to get the default (12). A cap below `council.checkpoint.firstRound` means that stage never
+  holds a worth-it checkpoint.
 - Models are listed once, in the pool `models.pool` (name, CLI, the CLI's own model id, effort, optional `env`, `cmd`,
   `timeoutSec`), and every model setting names a pool entry: `models.agents.<agent>` for each agent (by agent name, such
   as `pr-check-judge`), `implement.subtaskModels` for the planner's choice per subtask (it names an entry per subtask in
@@ -637,7 +642,7 @@ the allowed values, and a name not listed here.
 | `architectureReview.policy.requester` | The agent the policy review is requested for. | text | text | `implementer` | none |
 | `architectureReview.policy.semantic` | Whether pending semantic rules go to the reviewer (`auto`) or are left out (`off`). | choice | `auto`, `off` | `auto` | none |
 | `architectureReview.policy.timeoutSec` | How long the policy engine's command may take. | whole number | whole number of 1 or more seconds | `600` | none |
-| `architectureReview.maxCouncilRounds` | How many rounds the architecture review council gets before the stage escalates to a person (any council size). | whole number | whole number from 1 to 50 rounds | `5` | none |
+| `architectureReview.maxCouncilRounds` | The most council rounds the architecture review may take (any council size). A safety cap: the progress gate usually ends a review that gets nowhere long before. | whole number | whole number from 1 to 50 rounds | `12` | none |
 | `architectureReview.councilPassScore` | The score every blocking member of the architecture review council must give, with no blocking finding standing, for it to pass (any council size). | number | number with at most 1 decimal place from 0 to 10 | `9.5` | none |
 | `architectureReview.councilMembers` | How many counted members sit on the architecture review council, beside the fixed clean-code seat (`null`: `council.members`). | whole number | whole number from 1 to 10, or `null` | `null` | none |
 | `architectureReview.orchestrator.model` | The `models.pool` entry the architecture review orchestrator runs on (`null`: `orchestrator.model`). | text | a `models.pool` entry name, or `null` | `null` | none |
@@ -714,6 +719,9 @@ the allowed values, and a name not listed here.
 | `council.blockQuorum` | How many blocking members must object to a finding for it to block (no effect on a council of one). | choice | `any`, `majority`, `all` | `any` | none |
 | `council.onUnavailable` | What a round does when a member cannot run: fail the round, or report it and go on without the member (a council of one always fails). | choice | `fail`, `report` | `fail` | none |
 | `council.lateGraceSec` | How long the PR check waits, after its last round, for a non-blocking member's late result. | whole number | whole number of 0 or more seconds | `120` | none |
+| `council.gate.churnRounds` | How many review rounds in a row may bring new problems only in the lines the last fix changed, without a better lowest score, before the progress gate calls the loop stalled. | whole number | whole number from 1 to 10 rounds | `2` | none |
+| `council.checkpoint.firstRound` | The council round after which a pair or an architecture review that did not pass holds its first worth-it checkpoint: a judge decides which open problems are worth fixing now. `0` turns it off. | whole number | whole number from 0 to 50 rounds | `2` | none |
+| `council.checkpoint.everyRounds` | The council rounds from one worth-it checkpoint to the next. | whole number | whole number from 1 to 50 rounds | `2` | none |
 | `council.members` | How many counted members a council seats, from `models.pool`; 1 seats the stage's own verifier. The clean-code seat always sits beside them and is never counted (1 sits 2 members). Each stage section's `councilMembers` overrides it. | whole number | whole number from 1 to 10 | `1` | none |
 | `council.explorationSeat.enabled` | With two or more seats, reserves one seat for the eligible pool entry with the fewest seats in the stage (by the scorecard), so models it knows little about are still tried; the family rule still applies. | on/off | `true`, `false` | `true` | none |
 | `council.shadowSeat.enabled` | With one seat, adds a second, non-blocking member from another model family: its findings are feedback, its score never decides and the stage does not wait for it; beside the PR check's critic panel it is one more critic. It doubles the verifier runs of a one-seat council. | on/off | `true`, `false` | `false` | none |
@@ -910,7 +918,7 @@ the allowed values, and a name not listed here.
 | `implement.ci.wait.enabled` | Waits for CI before and after a PR opens (off: the PR says CI was not proven). | on/off | `true`, `false` | `true` | none |
 | `implement.ci.parity.enabled` | Runs CI's own checks locally before pushing. | on/off | `true`, `false` | `true` | none |
 | `implement.autoMerge.hostAutoMerge.enabled` | Lets the code host's own auto-merge finish an approved PR; off means the pipeline merges it after re-checking the final commit. | on/off | `true`, `false` | `false` | none |
-| `implement.maxCouncilRounds` | How many rounds the pair verifier (and pair UI verifier) council gets before the stage escalates to a person (any council size). | whole number | whole number from 1 to 50 rounds | `3` | none |
+| `implement.maxCouncilRounds` | The most council rounds one pair may take (the pair verifier or the pair UI verifier, any council size). A safety cap: the progress gate usually ends a pair that gets nowhere long before. | whole number | whole number from 1 to 50 rounds | `12` | none |
 | `implement.councilPassScore` | The score every blocking member of the pair verifier (and pair UI verifier) council must give, with no blocking finding standing, for it to pass (any council size). | number | number with at most 1 decimal place from 0 to 10 | `9.5` | none |
 | `implement.councilMembers` | How many counted members sit on the pair verifier and pair UI verifier councils, beside the fixed clean-code seat (`null`: `council.members`). | whole number | whole number from 1 to 10, or `null` | `null` | none |
 | `implement.orchestrator.model` | The `models.pool` entry the implement stage (the implementer agent: it implements the ticket itself or plans subtasks for pairs) orchestrator runs on (`null`: `orchestrator.model`). | text | a `models.pool` entry name, or `null` | `null` | none |
@@ -1043,7 +1051,7 @@ the allowed values, and a name not listed here.
 | `prCheck.mode` | What the PR check does before a ticket's or an epic's PR opens: fix what it finds, only report, or not run. | choice | `fix`, `report`, `off` | `fix` | none |
 | `prCheck.returnToImplementation.enabled` | Sends PR check findings about the production code back to the implementer. | on/off | `true`, `false` | `true` | none |
 | `prCheck.fixLenses` | Kinds of PR check findings that are always fixed, whatever their severity. | list | list of lens | `[]` | none |
-| `prCheck.maxCouncilRounds` | How many rounds the PR check gets, in delivery, in an epic, in a CI fix and by hand (`--max-rounds` overrides it for a run by hand), before it escalates. | whole number | whole number from 1 to 50 rounds | `3` | none |
+| `prCheck.maxCouncilRounds` | The most rounds one PR check may take, in delivery, in an epic, in a CI fix and by hand (`--max-rounds` overrides it for a run by hand). A safety cap: the progress gate usually ends a check that gets nowhere long before. | whole number | whole number from 1 to 50 rounds | `12` | none |
 | `prCheck.councilPassScore` | The score every blocking member of the PR check council must give, with no blocking finding standing, for it to pass (any council size). | number | number with at most 1 decimal place from 0 to 10 | `9.5` | none |
 | `prCheck.councilMembers` | How many counted members sit on the PR check council, beside the fixed clean-code seat (`null`: `council.members`). | whole number | whole number from 1 to 10, or `null` | `null` | none |
 | `prCheck.orchestrator.model` | The `models.pool` entry the PR check orchestrator runs on (`null`: `orchestrator.model`). | text | a `models.pool` entry name, or `null` | `null` | none |
@@ -1245,7 +1253,7 @@ the allowed values, and a name not listed here.
 
 | Setting | What it does | Type | Allowed values | Default | Environment variable |
 | --- | --- | --- | --- | --- | --- |
-| `testAutomation.maxCouncilRounds` | How many rounds the test automation council gets before the stage escalates to a person (any council size). | whole number | whole number from 1 to 50 rounds | `5` | none |
+| `testAutomation.maxCouncilRounds` | The most rounds the test automation loop may take (any council size). A safety cap: the progress gate usually ends a loop that gets nowhere long before. | whole number | whole number from 1 to 50 rounds | `12` | none |
 | `testAutomation.councilPassScore` | The score every blocking member of the test automation council must give, with no blocking finding standing, for it to pass (any council size). | number | number with at most 1 decimal place from 0 to 10 | `9` | none |
 | `testAutomation.councilMembers` | How many counted members sit on the test automation council, beside the fixed clean-code seat (`null`: `council.members`). | whole number | whole number from 1 to 10, or `null` | `null` | none |
 | `testAutomation.orchestrator.model` | The `models.pool` entry the test automation stage orchestrator runs on (`null`: `orchestrator.model`). | text | a `models.pool` entry name, or `null` | `null` | none |
@@ -1256,7 +1264,7 @@ the allowed values, and a name not listed here.
 
 | Setting | What it does | Type | Allowed values | Default | Environment variable |
 | --- | --- | --- | --- | --- | --- |
-| `testPlan.maxCouncilRounds` | How many rounds the test plan council gets before the stage escalates to a person (any council size). | whole number | whole number from 1 to 50 rounds | `5` | none |
+| `testPlan.maxCouncilRounds` | The most rounds the test plan loop may take (any council size). A safety cap: the progress gate usually ends a loop that gets nowhere long before. | whole number | whole number from 1 to 50 rounds | `12` | none |
 | `testPlan.councilPassScore` | The score every blocking member of the test plan council must give, with no blocking finding standing, for it to pass (any council size). | number | number with at most 1 decimal place from 0 to 10 | `9` | none |
 | `testPlan.councilMembers` | How many counted members sit on the test plan council, beside the fixed clean-code seat (`null`: `council.members`). | whole number | whole number from 1 to 10, or `null` | `null` | none |
 | `testPlan.orchestrator.model` | The `models.pool` entry the test plan stage orchestrator runs on (`null`: `orchestrator.model`). | text | a `models.pool` entry name, or `null` | `null` | none |

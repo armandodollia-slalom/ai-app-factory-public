@@ -359,10 +359,12 @@ test('implement resume of an epic run that died after its PR opened continues th
   assert.match(out, /epic-shopfix: /, 'the epic ran, and said how it ended');
 });
 
-test('implement run --comments says what is missing and starts nothing', () => {
+test('implement run --recheck takes delivered tickets only, and starts nothing for another', () => {
   seedShopFix();
-  const none = pipeline(['implement', 'run', 'SHOP-91', '--comments']);
-  assert.deepEqual([none.status, /implement\.ci\.commentAccounts names no account/.test(none.stderr)], [2, true], none.stderr);
+  const forced = pipeline(['implement', 'run', 'SHOP-91', '--recheck', '--force']);
+  assert.deepEqual([forced.status, /--recheck takes delivered ticket keys/.test(forced.stderr)], [2, true], forced.stderr);
+  const none = pipeline(['implement', 'run', 'SHOP-91', '--recheck', '--dry-run']);
+  assert.match(none.stdout, /SHOP-91 +skip: not delivered from this checkout/, none.stderr);
 });
 
 test('a reused worktree takes what landed on its base since the branch was made (a factory fix and pin on main; dogfood step 5)', async () => {

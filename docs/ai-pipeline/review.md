@@ -10,7 +10,7 @@ flowchart LR
   R -->|"CHANGES_REQUESTED<br/>Stop hook blocks with findings"| I
   R -->|"test-only finding"| T["handed to feature verification"]
   R -->|"APPROVED"| A["review.approvedHash set<br/>later stages run"]
-  R -.->|"round limit without approval"| E["Escalation for a human"]
+  R -.->|"stalled twice without approval"| E["Escalation for a human"]
 ```
 
 - Each round has two steps:
@@ -19,7 +19,7 @@ flowchart LR
 
   Set `architectureReview.policy.enabled` to `false` to skip the policy step. With no policy configured the step is skipped with a note. With a policy configured but no Python with its modules, or a policy that cannot run, the review blocks with a finding that says so: the change cannot be approved until the policy runs.
 
-The LLM review is a council: the architecture reviewer alone by default, with the clean-code seat always beside it uncounted, or several members from the model pool when `architectureReview.councilMembers` (or `council.members`) seats more than one, on several CLIs and models (the policy step still runs first). It gets `architectureReview.maxCouncilRounds` rounds (5) and passes at `architectureReview.councilPassScore` (9.5) with no blocking finding standing. See [council.md](council.md).
+The LLM review is a council: the architecture reviewer alone by default, with the clean-code seat always beside it uncounted, or several members from the model pool when `architectureReview.councilMembers` (or `council.members`) seats more than one, on several CLIs and models (the policy step still runs first). It passes at `architectureReview.councilPassScore` (9.5) with no blocking finding standing. See [council.md](council.md).
 
 ## The policy step: engine and policy
 
@@ -37,7 +37,7 @@ The stage runs `architectureReview.policy.command` (default `python {agent} revi
 - **Python.** The engine needs Python 3 with `pyyaml` and `jsonschema`: `factory python setup` installs them in a virtualenv inside the factory install.
 - Only code agents are reviewed: the main session's `Stop`, or a `SubagentStop` whose `agent_type` is listed in `hooks.codeAgents` (default `implementer`).
 - The reviewer sees only the story and the implementation diff against the merge base (tests, plans and scenarios excluded, see `implExclude` in `scripts/pipeline/config.json`), plus the repository conventions (`AGENTS.md`, `CONTRIBUTING.md`). It never sees the implementation agent's reasoning.
-- Changes requested block the stop and send the findings to the agent as its next instruction. Each correction triggers a new round with a fresh reviewer, up to `architectureReview.maxCouncilRounds` (5). An approval with blocking findings counts as changes requested.
+- Changes requested block the stop and send the findings to the agent as its next instruction. Each correction triggers a new round with a fresh reviewer. The [progress gate](council.md#the-progress-gate-and-the-worth-it-checkpoint) ends a review that gets nowhere: a problem that comes back gets one fresh attempt by the code agent, and a second time the review escalates with one line per round. `architectureReview.maxCouncilRounds` (12) is the safety cap. A council that names nothing to fix and still does not pass (a seat gave no answer) sits again at once, three times at most. An approval with blocking findings counts as changes requested.
 - If the agent stops again without changing the code, the hook blocks once more, then lets the turn end with a message so it cannot loop forever.
 - On approval it records the approved implementation hash in `review.approvedHash` in the story state. The `feature-verification` stage starts automation only for that exact hash, so code changed after an approval is reviewed again first.
 - `factory start <KEY>` resets the review rounds.

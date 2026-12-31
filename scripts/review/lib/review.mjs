@@ -9,7 +9,10 @@ import { decide, guide, orchestratorRun, producerRun } from '../../pipeline/lib/
 import { guidanceText, reviewerGuidance } from '../../pipeline/lib/clean-code.mjs';
 import { isCodeAgentStop } from '../../pipeline/lib/cli.mjs';
 import { selectCouncil, ticketShape } from '../../pipeline/lib/selection.mjs';
-import { councilReadOnly, changedSince, contestedText, councilMemory, fixDeclarationText, fixesFile, memoryFile, nameFindings, councilActionsText, councilFor, memberRunEnv, guardProtectedTests, protectedTestFinding, runDetachedMember, takeLate, councilRounds, disputesFor, memberScore, memberTask, mergeCouncil, planCases, recordCouncilRound, rewriteText, runCouncil, testProtection, adjudicate } from '../../pipeline/lib/council.mjs';
+import { councilReadOnly, changedSince, treeSnapshot, withSettled, contestedText, councilMemory, fixDeclarationText, fixesFile, memoryFile, nameFindings, councilActionsText, councilFor, memberRunEnv, guardProtectedTests, protectedTestFinding, runDetachedMember, takeLate, councilRounds, disputesFor, memberScore, memberTask, mergeCouncil, planCases, recordCouncilRound, rewriteText, runCouncil, testProtection, adjudicate } from '../../pipeline/lib/council.mjs';
+import { runCheckpoint } from '../../pipeline/lib/checkpoint.mjs';
+import { entryFor } from '../../pipeline/lib/pool.mjs';
+import { openGate } from '../../pipeline/lib/progress-gate.mjs';
 import { ownerQuestionsText, runIntercomDiscussion } from '../../pipeline/lib/intercom.mjs';
 import { logDecision } from '../../pipeline/lib/decisions.mjs';
 import { decisionsBlock, readDecisions } from '../../pipeline/lib/human-decisions.mjs';
@@ -87,8 +90,12 @@ export function derivedClassesBlock(derived) {
   return ['', '### New projects and their derived classes', '', 'The architecture policy classified these projects from the projects themselves. Check that each class matches what the project is and does, and that no code was put in a project of a more permissive class to stay out of a rule:', '', ...derived.map((d) => `- ${d.summary}`)];
 }
 
-// The review's round limit: architectureReview.maxCouncilRounds, for any council size.
+// The rounds the review may take at most: architectureReview.maxCouncilRounds, for any council size.
 export const reviewMaxRounds = (config) => councilRounds(config, 'architectureReview');
+// The progress gate of a ticket's review (progress-gate.mjs), which usually ends it before that.
+const reviewGate = (config, story, mode = {}) => openGate(config, { stage: 'architectureReview', story: story.key, cwd: config.root, cap: reviewMaxRounds(config), ...mode, log });
+const isBlocking = (f) => f.severity === 'blocking';
+const isPutOff = (f) => f.disposition === 'put-off';
 
 // The static analysis report the pipeline wrote for this commit (any slot), as evidence: the reviewers do not run the
 // tools again and do not raise what they already report. Nothing without analysis or without a report.
@@ -144,7 +151,7 @@ const councilFindingsFile = (config, key) => path.join(config.root, config.state
 // One review round by the review's council (its own reviewer alone, or the seats architectureReview.councilMembers fills from models.pool): the members review in parallel, each in a fresh process,
 // and the harness merges them. The result has the shape architectureReview returns; disputes are ruled on by the
 // members that raised the finding and then applied as for a single reviewer.
-export async function councilArchitectureReview(config, story, round, { derivedClasses = [], council = councilFor(config, 'architectureReview', { subject: story.key }), runMember = null } = {}) {
+export async function councilArchitectureReview(config, story, round, { derivedClasses = [], council = councilFor(config, 'architectureReview', { subject: story.key }), runMember = null, gate = reviewGate(config, story) } = {}) {
   const d = readReviewDisputes(config, story.key);
   const raisedBy = readJson(councilFindingsFile(config, story.key), { findings: [] }).findings;
   const norm = (t) => String(t ?? '').toLowerCase().replace(/\s+/g, ' ').trim();
@@ -163,11 +170,11 @@ export async function councilArchitectureReview(config, story, round, { derivedC
     const raw = extractResult(output);
     if (!raw || !['APPROVED', 'CHANGES_REQUESTED'].includes(raw.verdict)) return null;
     const findings = (Array.isArray(raw.findings) ? raw.findings : []).map((f) => ({ ...f, severity: ['blocking', 'major', 'minor'].includes(f?.severity) ? f.severity : 'blocking' }));
-    return { score: memberScore(raw), verdict: raw.verdict, summary: String(raw.summary ?? ''), findings, disputes: raw.disputes, followUps: raw.followUps };
+    return { score: memberScore(raw), verdict: raw.verdict, summary: String(raw.summary ?? ''), findings, disputes: raw.disputes, earlierStatus: raw.earlierStatus, followUps: raw.followUps };
   };
   const feedback = takeLate(lateDir, round, council.members, parse);
   // What earlier rounds upheld, with their agreed fixes: the members read it, and the merge settles a later objection to such a fix.
-  const memory = councilMemory({ file: memoryFile(config.root, config.stateDir, { stage: 'architectureReview', story: story.key }), cwd: config.root, round, fixes: fixesFile(config.root, config.stateDir, { stage: 'architectureReview', story: story.key }) });
+  const memory = councilMemory({ file: memoryFile(config.root, config.stateDir, { stage: 'architectureReview', story: story.key }), cwd: config.root, round, fixes: fixesFile(config.root, config.stateDir, { stage: 'architectureReview', story: story.key }), settled: gate.settles });
   const readOnly = councilReadOnly(config);
   const out = await runCouncil({
     council,
@@ -175,7 +182,7 @@ export async function councilArchitectureReview(config, story, round, { derivedC
     retries: config.agent.resultParseRetries,
     taskFor: (m) => {
       const mine = disputesFor(m, open, (list) => disputesBlock({ open: list, overruled: d.overruled }));
-      return memberTask(reviewTask(config, story, round, derivedClasses, { open: [], overruled: [], forMember: mine ? (Array.isArray(mine) ? mine : [mine]) : [] }), { council, member: m, round, earlier: memory.text });
+      return memberTask(reviewTask(config, story, round, derivedClasses, { open: [], overruled: [], forMember: mine ? (Array.isArray(mine) ? mine : [mine]) : [] }), { council, member: m, round, earlier: memory.text, asked: gate.askText(m) });
     },
     run: call,
     parse,
@@ -185,14 +192,15 @@ export async function councilArchitectureReview(config, story, round, { derivedC
   for (const r of out.results) if (r.res?.resultFile) fs.rmSync(r.res.resultFile, { force: true });
   // No model of this stage rules on a split: it becomes an owner question.
   const intercom = await runIntercomDiscussion({ config, council, results: out.results, subject: story.key, ruler: (task) => runAgentAsync(config, { ...orchestratorRun(config, 'architectureReview'), task, mode: 'read', cwd: config.root, timeoutSec: 300, usage: { stage: 'review', story: story.key, round, step: 'intercom-ruling' } }), stage: 'architectureReview', round, violation: out.violation, readOnly, reviewed: mergeBase(config.root, config.baseRef), run: call });
-  const mergeOpts = { protect: (f) => testProtection(f, { keys: [story.key], cases: planCases(config.root, config.featureVerification.plansDir, story.key) }), violation: out.violation, changed: changedSince(config.root, mergeBase(config.root, config.baseRef), git), feedback, earlier: memory, root: config.root, ...(intercom ? { intercom } : {}) };
+  const mergeOpts = { protect: (f) => testProtection(f, { keys: [story.key], cases: planCases(config.root, config.featureVerification.plansDir, story.key) }), violation: out.violation, changed: changedSince(config.root, mergeBase(config.root, config.baseRef), git), feedback, earlier: memory, root: config.root, lastOpen: gate.open, settled: gate.settles, ...(intercom ? { intercom } : {}) };
+  let answers = null;
   // A scope objection on lines declared for an earlier upheld finding stands unless every blocking member accepts, asked
   // fresh, that the finding's agreed fix requires it (council.mjs adjudicate).
   const merged = await adjudicate({
     config,
     council,
     merged: mergeCouncil(council, out.results, mergeOpts),
-    remerge: (adjudications) => mergeCouncil(council, out.results, { ...mergeOpts, adjudications }),
+    remerge: (adjudications) => mergeCouncil(council, out.results, { ...mergeOpts, adjudications: (answers = adjudications) }),
     run: runMember ?? ((m, task) => runAgentAsync(config, { ...opts(m, task), usage: { stage: 'review', story: story.key, round, step: `adjudication-${m.name}` } })),
     stage: 'architectureReview',
     story: story.key,
@@ -205,31 +213,61 @@ export async function councilArchitectureReview(config, story, round, { derivedC
   if (!merged.error) nameFindings(merged.findings, `review-r${round}`);
   // A detached (non-blocking) member records its own findings when it finishes (council-member.mjs): not again here.
   recordCouncilRound(config, { stage: 'architectureReview', story: story.key, round, council, merged, selfRecorded: runMember ? [] : council.members.filter((m) => !m.blocking).map((m) => m.name) });
-  if (merged.error) return { verdict: 'ERROR', findings: [], summary: `architecture review council: ${merged.error}`, council: merged };
+  if (merged.error) return { verdict: 'ERROR', findings: [], summary: `architecture review council: ${merged.error}`, council: merged, unavailable: council.onUnavailable === 'fail' && merged.unavailable.length > 0 };
+  const tree = treeSnapshot(config.root);
   const issue = (f) => `${f.action === 'rewrite' ? rewriteText(f) : f.action === 'delete-test' ? `DELETE TEST ${f.test || ''}${f.file ? ` in ${f.file}` : ''}: ${f.text}` : f.text}${contestedText(f)}${f.protected ? ` (not acted on: ${f.protected})` : f.notUpheld ? ` (not upheld: ${f.notUpheld})` : f.supersededBy ? ` (superseded by rewrite ${f.supersededBy})` : f.feedback ? ` (feedback from non-blocking member ${f.member})` : ''}${f.members?.length > 1 ? ` [raised by ${f.members.join(', ')}]` : ''}`;
   const all = [...merged.findings.map((f) => ({ ...f, severity: 'blocking' })), ...merged.notes.map((f) => ({ ...f, severity: 'minor' }))].map((f) => ({ ...f, issue: issue(f), category: f.category ?? f.lens }));
   if ((merged.ownerQuestions ?? []).length) {
     return { verdict: 'ESCALATE', findings: all, summary: merged.summary, council: merged, contradictions: merged.contradictions, ownerQuestions: merged.ownerQuestions };
   }
-  if (!merged.pass && !merged.findings.length) return { verdict: 'ERROR', findings: [], summary: `architecture review council gave no verdict: ${merged.summary}`, council: merged };
   // A finding the council discussion disposed of stays in the record only: never lifted, disputed or handed off.
   const lifted = raiseUserErrors(all.filter((f) => !f.disposition), { to: 'blocking' });
   const ruled = applyReviewDisputes(config, story.key, { verdict: merged.pass ? 'APPROVED' : 'CHANGES_REQUESTED', findings: lifted.findings, disputes: merged.disputes });
-  const handed = handOffTestGaps(config, story, ruled.findings, round);
-  const findings = [...handed.findings, ...all.filter((f) => f.disposition)];
-  if (handed.count && !findings.some((f) => f.severity === 'blocking')) ruled.verdict = 'APPROVED';
+  const handed = handOffTestGaps(config, story, nameFindings(ruled.findings, `review-r${round}`), round);
+  const standing = handed.findings.filter((f) => isBlocking(f) && !f.unexplained);
+  const { putOff } = standing.length && gate.checkpointDue() ? await reviewCheckpoint(config, story, { gate, open: standing }) : { putOff: [] };
+  const findings = [...handed.findings.map((f) => (putOff.includes(f) ? { ...f, severity: 'minor', disposition: 'put-off' } : f)), ...all.filter((f) => f.disposition)];
+  // One way to pass: nothing is left to fix, and the council passes without what is settled. A member that gave no answer
+  // or no score, or a low one without a finding, still fails it: then only the council sits again.
+  const left = findings.filter((f) => isBlocking(f) && !f.unexplained);
+  const elsewhere = [...handed.findings.filter((f) => f.handedOff), ...putOff];
+  const settled = [...ruled.findings.filter((f) => f.disputeAccepted), ...elsewhere];
+  const passed = !left.length && settled.length ? mergeCouncil(council, out.results, { ...mergeOpts, adjudications: answers, settled: withSettled(settled, mergeOpts.settled) }) : merged;
+  const unexplained = (left.length ? findings : passed.findings).filter((f) => f.unexplained);
+  // What the gate decides on (hookStop), and by what the review passed.
+  const facts = { council: merged, tree, open: [...left, ...unexplained], elsewhere, rulings: ruled.rulings };
+  const by = putOff.length ? 'checkpoint' : elsewhere.length ? 'handed-off' : 'council';
+  if (!left.length && !passed.pass) return { verdict: 'ERROR', findings: [], summary: `architecture review council gave no verdict: ${merged.summary}`, council: merged, facts };
   // Remembered after the rulings: a finding its raisers withdrew on a dispute was not upheld.
-  memory.remember(findings.filter((f) => f.severity === 'blocking'));
-  const verdict = ruled.verdict === 'APPROVED' && findings.some((f) => f.severity === 'blocking') ? 'CHANGES_REQUESTED' : ruled.verdict;
-  writeJson(councilFindingsFile(config, story.key), { round, findings: findings.filter((f) => f.severity === 'blocking').map((f) => ({ id: f.id ?? null, issue: f.issue, members: f.members ?? [] })) });
+  memory.remember(left);
+  const verdict = left.length ? 'CHANGES_REQUESTED' : 'APPROVED';
+  writeJson(councilFindingsFile(config, story.key), { round, findings: left.map((f) => ({ id: f.id ?? null, issue: f.issue, members: f.members ?? [] })) });
   // A council of one (alone or beside a non-blocking shadow seat) is the review's own reviewer: its records name it and
   // carry its own summary.
   const reviewer = council.sole || council.shadow ? 'architecture-reviewer' : 'council';
   const summary = (council.sole || council.shadow ? out.results.find((r) => r.member.blocking)?.summary : null) || merged.summary;
   appendJsonl(metricsFile(config, REVIEWS_FILE), { ts: nowIso(), story: story.key, round, verdict, reviewer, reviewer_ver: null, findings: findings.map(loggedFinding) });
   logReviewDecision(config, story, round, { agent: reviewer, agentVer: null, verdict, summary, findings, ...(ruled.rulings.length ? { disputes: ruled.rulings.map((r) => ({ finding: r.id, kind: r.kind, ruling: r.ruling, reason: r.reason, evidence: r.evidence ?? null })) } : {}) });
-  return { verdict, findings, summary: merged.summary, council: merged, contradictions: merged.contradictions };
+  return { verdict, findings, summary: merged.summary, council: merged, contradictions: merged.contradictions, facts, by };
 }
+
+// A worth-it checkpoint of the review (checkpoint.mjs): the implementer makes the case, whoever wrote the last fix.
+const reviewCheckpoint = (config, story, { gate, open }) => runCheckpoint(config, {
+  gate,
+  stage: 'architectureReview',
+  story: story.key,
+  round: gate.nextRound(),
+  open,
+  ticket: fs.readFileSync(path.join(config.root, story.file), 'utf8'),
+  diff: implDiff(config),
+  cwd: config.root,
+  log,
+  run: async ({ role, task }) => {
+    const name = role === 'case' ? IMPLEMENTER : 'checkpoint-judge';
+    const res = await runAgentAsync(config, { name, mode: 'read', task, cwd: config.root, timeoutSec: config.architectureReview.timeoutSec, usage: { stage: 'review', story: story.key, round: gate.nextRound(), step: `checkpoint-${role}` } });
+    return { output: res.output, entry: entryFor(config, { name }).name };
+  },
+});
 
 // The review sees the implementation without its tests (they are written after it approves), so a blocking finding that
 // only asks for tests cannot be resolved by the implementer it would go back to (dogfood C23 class). It becomes a required
@@ -310,6 +348,7 @@ function policyFinding(config, item) {
   const repeat = item.repeat_mistake ? ' (repeat mistake: this agent was denied for this rule before)' : '';
   return {
     severity: item.outcome === 'BLOCK' ? 'blocking' : 'minor',
+    harness: true,
     category: config.architectureReview.policy.categories?.[item.category] ?? 'fit',
     rule: item.rule_id,
     repeat: Boolean(item.repeat_mistake),
@@ -403,7 +442,7 @@ export function policyReview(config, story, round, { files, base, previousReview
 }
 
 // One review round: the policy gate first, then (unless it blocked) the LLM architecture-reviewer.
-export async function reviewRound(config, story, round) {
+export async function reviewRound(config, story, round, { gate = reviewGate(config, story) } = {}) {
   const state = loadState(config, story.key);
   const { base, files } = implChanges(config);
   // The review's council can ask for tests to be deleted: a protected test the change deleted is put back and the round
@@ -420,12 +459,13 @@ export async function reviewRound(config, story, round) {
   if (policy.verdict === 'CHANGES_REQUESTED' || policy.verdict === 'ESCALATE') return { ...policy, summary: `Architecture Policy Pack: ${policy.summary}` };
   // The review council's seats for the ticket: picked once by the stage's orchestrator under the selection rules, kept.
   await selectCouncil(config, 'architectureReview', { subject: story.key, shape: ticketShape({ key: story.key }), run: (o) => runAgentAsync(config, { ...o, cwd: config.root, timeoutSec: 300 }) });
-  const llm = await councilArchitectureReview(config, story, round, { derivedClasses: policy.derivedClasses ?? [] });
+  const llm = await councilArchitectureReview(config, story, round, { derivedClasses: policy.derivedClasses ?? [], gate });
   // A configured policy that could not run is never skipped silently: the change cannot be approved until it
   // runs (no Python with the modules, a broken policy). With no policy there is nothing to run.
   if (policy.verdict === 'ERROR' && !policy.notConfigured) {
     log(`${story.key}: Architecture Policy Pack could not run: ${policy.summary}`);
-    return { verdict: 'CHANGES_REQUESTED', findings: [{ severity: 'blocking', category: 'fit', file: null, line: null, issue: `The architecture policy (${path.relative(config.root, policyDir(config))}) could not run: ${policy.summary}`, fix: 'Make the policy engine runnable (`factory doctor` names the problem; `factory python setup` installs its Python), then finish again. Nothing in the code needs to change for this finding.' }], summary: `Architecture Policy Pack could not run: ${policy.summary}` };
+    const finding = { severity: 'blocking', harness: true, category: 'fit', file: null, line: null, issue: `The architecture policy (${path.relative(config.root, policyDir(config))}) could not run: ${policy.summary}`, fix: 'Make the policy engine runnable (`factory doctor` names the problem; `factory python setup` installs its Python), then finish again. Nothing in the code needs to change for this finding.' };
+    return { ...llm, verdict: 'CHANGES_REQUESTED', findings: [finding, ...llm.findings], facts: { ...llm.facts, open: [finding, ...(llm.facts?.open ?? [])] }, summary: `Architecture Policy Pack could not run: ${policy.summary}` };
   }
   const skipped = policy.notConfigured;
   if (skipped) log(`${story.key}: Architecture Policy Pack skipped: ${policy.summary}`);
@@ -471,12 +511,15 @@ export function resumeReview(config, story, { force = false } = {}) {
 // itself or returns them to the implement stage (the code agent, as before), with its guidance for whoever writes the
 // fix. Fixing itself, it runs as itself in the worktree with the code agent's instructions; the review then sits again
 // at once, by the same council (never by the orchestrator).
-async function requestChanges(config, story, review, result, { round, hash, payload }) {
+async function requestChanges(config, story, review, result, { gate, round, hash, payload }) {
+  // What the gate holds open is what the fix must answer: also a problem whose reviewer gave no answer this time.
+  const findings = [...gate.open, ...result.findings.filter((f) => !isBlocking(f) && !isPutOff(f))];
+  const { freshText } = gate;
   const lessons = result.lessons ? `\n\nYou have been denied for these rules before. Lessons from your review history (follow them for the rest of this story):\n\n${result.lessons}` : '';
-  const declare = fixDeclarationText(fixesFile(config.root, config.stateDir, { stage: 'architectureReview', story: story.key }), result.findings);
+  const declare = fixDeclarationText(fixesFile(config.root, config.stateDir, { stage: 'architectureReview', story: story.key }), findings);
   const actions = `\n\n${councilActionsText()}${declare ? `\n\n${declare}` : ''}`;
   // route: handOffTestGaps (in the review round: test-only findings went to feature verification)
-  const findingsText = `Architecture review round ${round}/${reviewMaxRounds(config)} for ${story.key} requested changes. ${result.summary}\n\n${formatFindings(result.findings)}${lessons}${actions}`;
+  const findingsText = `Architecture review round ${round}/${reviewMaxRounds(config)} for ${story.key} requested changes. ${result.summary}\n\n${formatFindings(findings)}${freshText ? `\n\n${freshText}` : ''}${lessons}${actions}`;
   const closing = '\n\nMake these corrections, then finish your turn; the review runs again automatically.';
   const recorded = (reason, more = {}) => updateState(config, story.key, (s) => Object.assign(s.review, { ...more, rounds: round, lastHash: hash, lastVerdict: 'CHANGES_REQUESTED', lastReason: reason, unchangedBlocks: 0 }));
   // Recorded before the orchestrator is asked, so a stop killed while it decides re-blocks on the findings as before.
@@ -498,7 +541,8 @@ async function requestChanges(config, story, review, result, { round, hash, payl
   const reason = `${findingsText}${guidance ? `\n\n${guidance}` : ''}${closing}`;
   // The council that reviews this fix checks it against the guidance its writer had (reviewTask).
   recorded(reason, { orchestrator: led, guidance: current.guidance ?? [] });
-  if (led.decision !== 'self') return block(reason);
+  // A fresh attempt is the code agent's: whoever fixed so far did not get there.
+  if (led.decision !== 'self' || freshText) return block(reason);
   log(`${story.key}: the architecture review's orchestrator fixes round ${round}'s findings itself`);
   runAgent(config, { mode: 'implement', cwd: config.root, timeoutSec: config.architectureReview.timeoutSec, usage: { stage: 'review', story: story.key, round, step: 'orchestrator-fix' }, ...producerRun(config, { agent: IMPLEMENTER, selfDo: led, task: reason }) });
   return hookStop(config, story, payload);
@@ -536,6 +580,7 @@ export async function hookStop(config, story, payload = {}) {
   if (!acquireLock(lock)) return notice(`Review: an architecture review of ${story.key} is already running (pid ${lockHolder(lock)}).`);
   let result;
   const round = review.rounds + 1;
+  const gate = reviewGate(config, story, { restart: review.rounds === 0 });
   try {
     // An earlier round of this code died mid-run: count it, and give up after recovery.maxRetries.
     const died = review.inProgress && !isProcessAlive(review.inProgress.pid, review.inProgress.boot) && review.inProgress.hash === hash;
@@ -547,12 +592,12 @@ export async function hookStop(config, story, payload = {}) {
     }
     if (died) log(`${story.key}: rerunning interrupted review round ${round} (attempt ${attempt.attempt}/${attempt.maxRetries})`);
     updateState(config, story.key, (s) => Object.assign(s.review, attempt.fields, { inProgress: { hash, round, ...selfProcess(), startedAt: nowIso() } }));
-    result = await reviewRound(config, story, round);
+    result = await reviewRound(config, story, round, { gate });
     updateState(config, story.key, (s) => Object.assign(s.review, { inProgress: null, recoveries: 0 }));
   } finally {
     releaseLock(lock);
   }
-  if (result.verdict === 'ERROR') {
+  if (result.verdict === 'ERROR' && result.unavailable) {
     return notice(`Review: the architecture review for ${story.key} failed to produce a verdict; it will run again next time the agent stops.`);
   }
   // Council members who contradict each other on the same subject two rounds running: a question for the ticket's owner.
@@ -578,11 +623,27 @@ export async function hookStop(config, story, payload = {}) {
     // not-an-agent: a notice that a person decides
     return notice(`Review: ${story.key} needs a person: ${formatFindings(result.findings.filter((f) => f.needsPerson))}\nSee .factory/state/escalations/${story.key}-review.md.`);
   }
-  if (result.verdict === 'CHANGES_REQUESTED') return requestChanges(config, story, review, result, { round, hash, payload });
+  if (result.verdict !== 'APPROVED') {
+    const { decision, action, reason } = gate.after(result.facts ?? { open: result.findings.filter(isBlocking) });
+    log(`${story.key}: review round ${round}: ${reason}${action === 'fresh' ? '; a fresh attempt follows' : ''}`);
+    if (action === 'stop') {
+      const lastReason = `${gate.history()}\n\n${formatFindings(gate.open)}`.trim();
+      updateState(config, story.key, (s) => Object.assign(s.review, { rounds: round, lastHash: hash, lastVerdict: 'ESCALATED', lastReason, unchangedBlocks: 0 }));
+      // not-an-agent: an escalation to a person
+      escalate(config, story, 'review', reason, lastReason);
+      return notice(`Review: ${story.key} was not approved after ${round} architecture review rounds: ${reason}. A human needs to decide; see .factory/state/escalations/${story.key}-review.md.`);
+    }
+    if (decision !== 'no-verdict') return requestChanges(config, story, review, result, { gate, round, hash, payload });
+    // The code is not the reason, so the council sits again at once.
+    updateState(config, story.key, (s) => (s.review.rounds = round));
+    return hookStop(config, story, payload);
+  }
+  gate.passed(gate.nextRound(), result.by);
   updateState(config, story.key, (s) => Object.assign(s.review, { rounds: 0, lastHash: hash, lastVerdict: 'APPROVED', lastReason: result.summary, approvedHash: hash, unchangedBlocks: 0, policyReviewId: null }));
   clearEscalation(config, story, 'review');
   // route: handOffTestGaps (notes; test gaps handed off already)
-  const extra = result.findings.length ? `\nNon-blocking notes:\n${formatFindings(result.findings)}` : '';
+  const notes = result.findings.filter((f) => !isPutOff(f));
+  const extra = notes.length ? `\nNon-blocking notes:\n${formatFindings(notes)}` : '';
   return notice(`Review: architecture review approved ${story.key} (round ${round}).${extra}`);
 }
 

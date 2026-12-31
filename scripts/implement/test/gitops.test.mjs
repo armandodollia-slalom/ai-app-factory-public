@@ -205,6 +205,12 @@ test('removeUnpushed takes off half an edit too, keeps it in its ref, and leaves
   removeUnpushed(dir, 'feat/x', start);
   assert.equal(git(dir, 'status', '--porcelain').trim(), 'M .factory/metrics/usage.jsonl');
   assert.deepEqual(['README.md', 'new.md'].map((f) => git(dir, 'show', `${refs()}:${f}`)), ['half\n', 'new\n']);
+  // Those its commits took with them too, and the ones written since.
+  write(dir, 'README.md', 'fixed\n');
+  git(dir, 'commit', '-qam', 'a fix');
+  write(dir, '.factory/metrics/usage.jsonl', '1\n2\n3\n');
+  removeUnpushed(dir, 'feat/x', start);
+  assert.deepEqual([git(dir, 'rev-parse', 'HEAD').trim(), git(dir, 'status', '--porcelain').trim(), fs.readFileSync(path.join(dir, '.factory/metrics/usage.jsonl'), 'utf8')], [start, 'M .factory/metrics/usage.jsonl', '1\n2\n3\n']);
 });
 
 test('removeUnpushed leaves a checkout in the middle of a merge as it is', () => {

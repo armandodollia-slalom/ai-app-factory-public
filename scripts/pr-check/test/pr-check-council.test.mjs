@@ -125,7 +125,7 @@ test('a PR check council: members critique beside the acceptance critic, a non-b
   // The fixer is told how to handle council findings.
   assert.match(prompts, /=== pr-check-fixer #1[\s\S]*### Council findings: deleting tests and rewrites/);
   // The non-blocking member was not waited for in round 1; its late review reached round 2 as feedback.
-  const rounds = fs.readFileSync(path.join(repo, '.factory/metrics/council-rounds.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  const rounds = fs.readFileSync(path.join(repo, '.factory/metrics/council-rounds.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((x) => x.kind !== 'gate');
   assert.deepEqual(rounds.map((x) => [x.round, x.pass, x.members.map((m) => `${m.name}:${m.status}:${m.score ?? '-'}`).join(' ')]), [
     [1, false, 'slow:late:- opus:ok:5 sol:ok:6 clean-code:ok:10'],
     [2, true, 'slow:late:- opus:ok:10 sol:ok:9 clean-code:ok:10'],
@@ -183,7 +183,7 @@ test('a PR check council does not block, in a later round, the fix of a finding 
   const prompts = fs.readFileSync(`${scriptFile}.prompts.log`, 'utf8');
   assert.match(prompts, /=== pr-check-flow@sol #2[\s\S]*### Findings the council upheld in earlier rounds[\s\S]*A malformed coupon code throws[\s\S]*Agreed fix: answer 400/);
   assert.match(prompts, /=== pr-check-fixer #1[\s\S]*### Say which lines answer which finding[\s\S]*council\/fixes\/prCheck--DEMO-1\.json[\s\S]*`OPUS-1-1`/);
-  const rounds = fs.readFileSync(path.join(repo, '.factory/metrics/council-rounds.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  const rounds = fs.readFileSync(path.join(repo, '.factory/metrics/council-rounds.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((x) => x.kind !== 'gate');
   assert.deepEqual(rounds.map((x) => [x.kind ?? 'round', x.round, x.pass ?? null, x.earlierRound ?? x.covered ?? 0]), [['round', 1, false, 0], ['adjudication', 2, null, 1], ['round', 2, true, 1]]);
   assert.match(prompts, /=== pr-check-flow@opus #3[\s\S]*# Council adjudication \(prCheck\)[\s\S]*Earlier finding `OPUS-1-1`/);
 });
@@ -281,22 +281,46 @@ test('a three-member PR check council: the judge\'s 8.9 with no lens scores and 
   }
 });
 
+// One report round (no fixes) of DEMO-1's check, its agents scripted.
+function reportRound(script) {
+  fs.writeFileSync(scriptFile, JSON.stringify(script));
+  for (const suffix of ['.calls.json', '.prompts.log']) fs.rmSync(scriptFile + suffix, { force: true });
+  const env = { ...process.env, FACTORY_METRICS_SHARD: '0', FACTORY_METRICS_SPOOL: '0', PIPELINE_AGENT_CMD: `"${process.execPath}" "${fakeAgent}"`, PIPELINE_FAKE_SCRIPT: scriptFile, PIPELINE_BASE_REF: 'main', TESTSTACK_STATE_HOME: leaseHome };
+  delete env.PIPELINE_CHILD;
+  delete env.PIPELINE_DISABLE;
+  return spawnSync(process.execPath, ['scripts/pr-check/pr-check.mjs', 'run', '--story', 'DEMO-1', '--no-fix', '--json'], { cwd: repo, encoding: 'utf8', env, timeout: 1_800_000 });
+}
+
+test('a three-member PR check council: two problems on near lines are two findings, each its own reviewer\'s for the judge', () => {
+  const found = (line, title) => ({ result: { score: 6, summary: 's', coverage: [], findings: [{ severity: 'blocking', title, detail: '', file: 'src/Basket/Coupons.cs', line, evidence: `src/Basket/Coupons.cs:${line}`, fix: title }] } });
+  const check = (first) => reportRound({
+    'pr-check-acceptance': [{ result: { score: 10, summary: 'all met', coverage: rowsMet, findings: [] } }],
+    'pr-check-flow@opus': [found(1, first)],
+    'pr-check-flow@sol': [found(2, 'Any signed-in caller reads every coupon')],
+    'pr-check-style@slow': [clean()],
+    'pr-check-judge': [{ result: { score: 6, lensScores: {}, summary: 's', rulings: ['OPUS-1-1', 'SOL-1-1'].map((id) => ({ id, ruling: 'upheld', severity: 'blocking', reason: 'real', fix: 'x' })) } }],
+  });
+  const r = check('The message has no test');
+  const { openFindings } = JSON.parse(r.stdout.slice(r.stdout.indexOf('{')));
+  assert.deepEqual(openFindings.map((f) => [f.id, f.title]), [['OPUS-1-1', 'The message has no test'], ['SOL-1-1', 'Any signed-in caller reads every coupon']], r.stderr.slice(-1500));
+  // Taken for one problem, because one noun is all the first says: the judge and what follows it still read both.
+  const joined = check('The coupon has no test');
+  const [{ title }] = JSON.parse(joined.stdout.slice(joined.stdout.indexOf('{'))).openFindings;
+  assert.equal(title, 'The coupon has no test Also reported as: Any signed-in caller reads every coupon (src/Basket/Coupons.cs:2)', joined.stderr.slice(-1500));
+  assert.match(fs.readFileSync(`${scriptFile}.prompts.log`, 'utf8'), /=== pr-check-judge[\s\S]*"detail": "The coupon has no test Also reported as: Any signed-in caller reads every coupon/);
+});
+
 test('a three-member PR check council: a problem a member sets aside is ruled on, and the round keeps the ruling', () => {
   const rounds = path.join(repo, '.factory/metrics/council-rounds.jsonl');
   const id = 'ASIDE-' + sha('Totals round down\u0000same on main').slice(0, 8).toUpperCase();
   const flow = clean();
-  fs.writeFileSync(scriptFile, JSON.stringify({
+  const r = reportRound({
     'pr-check-acceptance': [{ result: { score: 10, summary: 'all met', coverage: rowsMet, findings: [] } }],
     'pr-check-flow@opus': [{ ...flow, result: { ...flow.result, followUps: [{ title: 'Totals round down', reason: 'same on main' }] } }],
     'pr-check-flow@sol': [clean()],
     'pr-check-style@slow': [clean()],
     'pr-check-judge': [{ result: { score: 10, lensScores: {}, summary: 'ok', rulings: [{ id, ruling: 'dismissed', reason: 'same on main', followUp: 'Round totals to the cent' }] } }],
-  }));
-  for (const suffix of ['.calls.json', '.prompts.log']) fs.rmSync(scriptFile + suffix, { force: true });
-  const env = { ...process.env, FACTORY_METRICS_SHARD: '0', FACTORY_METRICS_SPOOL: '0', PIPELINE_AGENT_CMD: `"${process.execPath}" "${fakeAgent}"`, PIPELINE_FAKE_SCRIPT: scriptFile, PIPELINE_BASE_REF: 'main', TESTSTACK_STATE_HOME: leaseHome };
-  delete env.PIPELINE_CHILD;
-  delete env.PIPELINE_DISABLE;
-  const r = spawnSync(process.execPath, ['scripts/pr-check/pr-check.mjs', 'run', '--story', 'DEMO-1', '--no-fix', '--json'], { cwd: repo, encoding: 'utf8', env, timeout: 1_800_000 });
+  });
   assert.ok(r.stdout.includes('{'), r.stderr.slice(-1500));
   const last = JSON.parse(fs.readFileSync(rounds, 'utf8').trim().split('\n').at(-1));
   assert.deepEqual([last.ruled.settled, last.ruled.followUps.map((u) => u.title)], [[id], ['Round totals to the cent']], r.stderr.slice(-1500));
@@ -487,3 +511,23 @@ if (pid > 1) process.kill(pid, 'SIGKILL');
     }
   });
 }
+
+test('a three-member PR check council: a problem a pair\'s checkpoint put off does not reach the judge', () => {
+  const file = path.join(repo, '.factory/metrics/council-rounds.jsonl');
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const before = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
+  const text = 'The tooltip of a coupon stays when the pointer leaves the window';
+  fs.appendFileSync(file, `${JSON.stringify({ ts: new Date().toISOString(), kind: 'checkpoint', stage: 'pairVerify', step: 'self', story: 'DEMO-1', round: 2, rulings: [{ id: 'LATER-0000000A', title: text, outcome: 'follow-up', harm: 'other', reason: 'rare', raised: [{ member: 'x', id: 'x', file: 'src/Basket/Coupons.cs', line: 1, text }], problems: [] }] })}\n`);
+  try {
+    const r = reportRound({
+      'pr-check-acceptance': [{ result: { score: 10, summary: 'all met', coverage: rowsMet, findings: [] } }],
+      'pr-check-flow@opus': [{ result: { score: 7, summary: 's', coverage: [], findings: [{ severity: 'major', title: text, file: 'src/Basket/Coupons.cs', line: 1, evidence: 'src/Basket/Coupons.cs:1', fix: 'hide it' }] } }],
+      'pr-check-flow@sol': [clean()],
+      'pr-check-style@slow': [clean()],
+      'pr-check-judge': [{ result: { score: 10, lensScores: {}, summary: 'ok', rulings: [] } }],
+    });
+    assert.equal(JSON.parse(r.stdout.slice(r.stdout.indexOf('{'))).verdict, 'PASS', r.stderr.slice(-1500));
+  } finally {
+    fs.writeFileSync(file, before);
+  }
+});

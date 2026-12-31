@@ -88,6 +88,7 @@ test('confidence: high only when every pipeline signal is met; the agent estimat
   assert.equal(fv.high, false);
   assert.match(fv.reasons.join(), /Feature verification first try unmet/);
   assert.equal(confidence({ ...clean, pairRounds: 3 }, SETTINGS.confidence).high, false);
+  assert.equal(confidence({ ...clean, putOff: 1 }, SETTINGS.confidence).criteria.pairs, 'unmet', 'a pass that took a worth-it checkpoint');
   assert.equal(confidence({ ...clean, prCheckRounds: null, prCheckScore: 8 }, SETTINGS.confidence).criteria.prCheck, 'unmet');
   assert.equal(confidence({ ...clean, ci: 'pending' }, SETTINGS.confidence).criteria.ci, 'pending');
   // A doubtful agent alone can block high confidence, but not raise it.
@@ -102,7 +103,7 @@ test('ticket signals come from the story outcome, its subtask runs and its PR ch
     outcomes: [{ ts: '1', type: 'story', story: 'BUG-1', decisionId: 'd2', bugFixCycles: 0 }],
     subtaskRuns: [
       { story: 'BUG-1', decisionId: 'd1', rounds: [{}, {}, {}], approved: false },
-      { story: 'BUG-1', decisionId: 'd2', rounds: [{}, { outOfOwnsEdits: 1 }], approved: true, filesNeededOutsideOwns: [] },
+      { story: 'BUG-1', decisionId: 'd2', rounds: [{}, { outOfOwnsEdits: 1, putOff: 2 }], approved: true, filesNeededOutsideOwns: [] },
     ],
     prChecks: [
       { ts: '1', stories: ['BUG-1', 'BUG-2'], score: 8 },
@@ -110,7 +111,7 @@ test('ticket signals come from the story outcome, its subtask runs and its PR ch
     ],
   };
   const s = ticketSignals('BUG-1', metrics, { ci: 'success' });
-  assert.deepEqual({ ...s }, { bugFixCycles: 0, pairRounds: 2, pairsApproved: true, outsideOwns: 1, prCheckRounds: 2, prCheckScore: 10, questions: [], ci: 'success', agent: null });
+  assert.deepEqual({ ...s }, { bugFixCycles: 0, pairRounds: 2, pairsApproved: true, putOff: 2, outsideOwns: 1, prCheckRounds: 2, prCheckScore: 10, questions: [], ci: 'success', agent: null });
 });
 
 test('triage result: levels and reasons validated per ticket; one retry with the errors', () => {

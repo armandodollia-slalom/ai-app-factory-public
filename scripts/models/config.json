@@ -38,6 +38,7 @@
     "pr-check-video": "opus",
     "pr-check-defender": "opus",
     "pr-check-judge": "opus",
+    "checkpoint-judge": "opus",
     "pr-check-fixer": "opus",
     "bug-triage": "opus",
     "escalation-questions": "sonnet",

@@ -98,7 +98,7 @@ test('a PR is marked ready only by afterOpen, once its checks are green', () => 
   const fn = src.slice(src.indexOf('export async function afterOpen('));
   // ADV-31: on green every hold not yet released is released (a failed or unconfirmed one included).
   // A bug PR is released only when the PR's change on the host is the one rated (rated again first when it changed).
-  assert.match(fn, /if \(ci\.state === 'success' && holds\.some\(\(h\) => !h\.to\) && !fixComments\) \{[\s\S]*?if \(isBug && \(!current \|\| current !== ratedDiff\)\) \{[\s\S]*?if \(failed\) return failed;\s*\}\s*releaseAll\(\);/, 'released only on green, on a rated change');
+  assert.match(fn, /if \(ci\.state === 'success' && holds\.some\(\(h\) => !h\.to\) && !onGreen\) \{[\s\S]*?if \(isBug && \(!current \|\| current !== ratedDiff\)\) \{[\s\S]*?if \(failed\) return failed;\s*\}\s*releaseAll\(\);/, 'released only on green, on a rated change');
   assert.equal((fn.match(/\brelease\(h\)/g) ?? []).length, 1, 'release() is called only from releaseAll');
 });
 

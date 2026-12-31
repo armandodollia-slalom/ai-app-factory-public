@@ -12,7 +12,9 @@ import { councilPairVerdict } from '../../implement/lib/orchestrate.mjs';
 import { repeatedContradictions } from '../../feature-verification/lib/workflows.mjs';
 import { readJsonl, writeJson } from '../lib/util.mjs';
 import { councilArchitectureReview, reviewDisputesFile } from '../../review/lib/review.mjs';
-import { councilVerifier } from '../../feature-verification/lib/verify.mjs';
+import { councilVerifier, demoteUrlCaptionGaps } from '../../feature-verification/lib/verify.mjs';
+import { addRequired, enforceRequired, requiredFor } from '../../feature-verification/lib/required.mjs';
+import { openGate } from '../lib/progress-gate.mjs';
 import { councilLenses, scoreRound } from '../../pr-check/lib/loop.mjs';
 import { isResolvesQuestion, RESOLVES_ANSWER } from './fixtures/resolves-question.mjs';
 import { poolSettings, seatedCouncil } from './fixtures/pool.mjs';
@@ -58,7 +60,7 @@ test('review council: merged findings, the members\' own scores, and a dispute r
   assert.equal(r1.verdict, 'CHANGES_REQUESTED');
   assert.equal(r1.findings.filter((f) => f.severity === 'blocking').length, 1);
   assert.match(r1.findings[0].issue, /any user reads any order \[raised by opus, sol\]/);
-  assert.match(tasks.opus, /Review round: 1 of at most 5[\s\S]*## Council member/);
+  assert.match(tasks.opus, /Review round: 1 of at most 12[\s\S]*## Council member/);
   // The implementer disputes it (implement/lib/feedback.mjs writes this file); only opus and sol rule on it.
   writeJson(reviewDisputesFile(config, 'SHOP-1'), { open: [{ id: 'review-r1-1', issue: r1.findings[0].issue, kind: 'out-of-scope', reason: 'no AC' }], overruled: [], state: { 'review-r1-1': { disputes: 1, reasserts: 0 } } });
   const round2 = { opus: out({ verdict: 'APPROVED', score: 9, findings: [], disputes: [{ finding: 'review-r1-1', decision: 'accepted' }] }), sol: out({ verdict: 'APPROVED', score: 9, findings: [], disputes: [{ finding: 'review-r1-1', decision: 'accepted' }] }), tests: out({ verdict: 'APPROVED', score: 10, findings: [] }) };
@@ -79,7 +81,7 @@ test('test automation council: the stage\'s score-and-gaps contract, merged; pas
   const dir = repo({ members });
   const config = loadConfig('feature-verification', dir);
   const council = seatedCouncil(config, 'testAutomation', [members[0], members[2]]);
-  assert.equal(council.maxCouncilRounds, 5);
+  assert.equal(council.maxCouncilRounds, 12);
   const gap = { case: 'TC-SHOP-1-01', category: 'wrong-assertion', detail: 'asserts 200 only, never the body' };
   const answers = { opus: out({ score: 6, gaps: [gap] }), tests: out({ score: 7, gaps: [{ ...gap, detail: 'the body is never checked for the owner' }, { case: 'TC-SHOP-1-02', category: 'over-mocked', action: 'delete-test', severity: 'major', test: 'TC-SHOP-1-02 mocks the repository', detail: 'only checks the mock' }] }) };
   const v = await councilVerifier(config, { stage: 'automation', story: { key: 'SHOP-1' }, round: 1, task: 'verify the tests', producerVersion: 'p1', council, runMember: async (m) => answers[m.name] });
@@ -298,4 +300,48 @@ test('a test verifier with no valid score never passes, even at a pass score of 
   const council = seatedCouncil(config, 'testPlan', [decider]);
   const v = await councilVerifier(config, { stage: 'plan', story: { key: 'SHOP-1' }, round: 1, task: 't', producerVersion: 'p', council, runMember: async () => out({}) });
   assert.equal(v.passed, false);
+});
+
+test('a test verifier that looked at no keyframe, and a seat that gave no answer, are asked themselves: neither is a gap for the writer, and no caption noise stands in for them', async () => {
+  const dir = repo({ members });
+  const config = loadConfig('feature-verification', dir);
+  const council = seatedCouncil(config, 'testAutomation', [members[0], members[2]]);
+  const gate = openGate(config, { stage: 'testAutomation', story: 'SHOP-1', step: 'h', cwd: dir, cap: 12 });
+  const sit = (round, answers) => councilVerifier(config, { stage: 'automation', story: { key: 'SHOP-1' }, round, task: 't', producerVersion: 'p', council, gate, uiCases: ['TC-SHOP-1-01'], runMember: async (m) => answers[m.name] });
+  const seen = [{ case: 'TC-SHOP-1-01', keyframe: 'k/1.png', shows: 'the order', ok: true }];
+  const blind = await sit(1, { opus: out({ score: 10, gaps: [] }), tests: out({ score: 10, gaps: [], evidence: seen }) });
+  assert.equal(blind.passed, false);
+  assert.equal(gate.after({ council: blind.council, open: blind.open }).decision, 'no-verdict');
+  assert.match(gate.askText({ name: 'opus' }), /No evidence entry for UI case TC-SHOP-1-01: the verifier must name the keyframe it opened/);
+  assert.equal(gate.askText({ name: 'tests' }), '');
+
+  const caption = { case: 'TC-SHOP-1-01', category: 'visual-mismatch', detail: 'no keyframe shows the URL' };
+  const silent = await sit(2, { opus: out({ score: 7, gaps: [caption], evidence: seen }), tests: { status: 0, output: 'no result' } });
+  const demoted = demoteUrlCaptionGaps(silent, { navigationProven: () => true, requiredScore: 9 });
+  assert.deepEqual([demoted.passed, demoted.gaps], [false, []]);
+  const both = await sit(3, { opus: out({ score: 7, gaps: [caption], evidence: seen }), tests: out({ score: 10, gaps: [], evidence: seen }) });
+  assert.equal(demoteUrlCaptionGaps(both, { navigationProven: () => true, requiredScore: 9 }).passed, true);
+  // What a verifier only says is still open stands, whatever it scores; a required case nobody covered is the writer's.
+  const weak = await sit(4, { opus: out({ score: 6, gaps: [{ id: 'W-1', case: 'TC-SHOP-1-01', category: 'wrong-assertion', detail: 'status only' }], evidence: seen }), tests: out({ score: 10, gaps: [], evidence: seen }) });
+  gate.after({ council: weak.council, open: weak.open });
+  const still = await sit(5, { opus: out({ score: 10, gaps: [], evidence: seen, earlierStatus: [{ id: 'W-1', status: 'open', why: 'the body is not checked' }] }), tests: out({ score: 10, gaps: [], evidence: seen }) });
+  assert.deepEqual([still.passed, still.gaps.length], [false, 1]);
+  const unmet = enforceRequired(both, [{ id: 'REQ-1', source: 'pr-check', title: 'expired coupon', why: 'no case names it' }], { requiredScore: 9, stage: 'automation' });
+  assert.match(gate.after({ council: unmet.council, open: unmet.open.filter((f) => f.harness) }).reason, /REQ-1/);
+});
+
+test('one test gap is one required case, however often and under whatever id it is handed on; the later commit counts', () => {
+  const config = loadConfig('feature-verification', repo({ members }));
+  const gap = (id, title) => ({ id, source: 'review', title });
+  addRequired(config, 'SHOP-1', [gap('review-r1-1', 'an empty basket')], { head: 'a' });
+  addRequired(config, 'SHOP-1', [gap('review-r2-1', 'an empty basket'), gap('review-r2-2', 'an expired coupon')], { head: 'b' });
+  assert.deepEqual(requiredFor(config, 'SHOP-1').map((x) => [x.id, x.title, x.head]), [['review-r1-1', 'an empty basket', 'b'], ['review-r2-2', 'an expired coupon', 'b']]);
+});
+
+test('a verifier\'s own omission is never joined with another\'s real gap on the same case', async () => {
+  const config = loadConfig('feature-verification', repo({ members }));
+  const council = seatedCouncil(config, 'testAutomation', [members[0], members[2]]);
+  const answers = { opus: out({ score: 10, gaps: [] }), tests: out({ score: 6, gaps: [{ case: 'TC-SHOP-1-01', category: 'visual-mismatch', detail: 'The keyframe shows no order' }], evidence: [{ case: 'TC-SHOP-1-01', keyframe: 'k/1.png', shows: 'x', ok: true }] }) };
+  const v = await councilVerifier(config, { stage: 'automation', story: { key: 'SHOP-1' }, round: 1, task: 't', producerVersion: 'p', council, uiCases: ['TC-SHOP-1-01'], runMember: async (m) => answers[m.name] });
+  assert.deepEqual(v.gaps.map((g) => Boolean(g.unexplained)).sort(), [false, true]);
 });

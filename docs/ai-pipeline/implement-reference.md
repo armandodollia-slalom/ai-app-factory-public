@@ -16,7 +16,7 @@
 | `--no-plan`, `--plan` | `--no-plan` (`implement.epic.plan: false`) skips the epic plan: every ticket of the epic gets its own branch and PR, stacked on its blockers, and `--prs` is ignored. `--plan` forces the plan on. See [Delivery modes](implement.md#delivery-modes). |
 | `--standalone` | A ticket of an epic whose epic run is in progress gets its own branch and PR instead of joining the epic's branch. A ticket of a delivered bug group whose PR is still open, reopened by a person, joins that group again whatever this says ([Delivery modes](implement.md#delivery-modes)). |
 | `--force` | Also implement stories already implemented (their issue is closed, or this checkout's run record delivered them), and run stories whose [board](board.md) card is already in Pending Review or Done. |
-| `--comments` | Implement nothing: send the given tickets, already delivered from this checkout in a PR of their own, back to the wait after their PR's open, so the open comments of the accounts in `implement.ci.commentAccounts` get a fixing round ([A bot's comments on the PR](implement.md#a-bots-comments-on-the-pr)). |
+| `--recheck` | Implement nothing: send the given tickets, already delivered from this checkout in a PR of their own, back to the wait after their PR's open for one whole PR check ([A new check of a delivered PR](implement.md#a-new-check-of-a-delivered-pr)). Not with `--epic`, `--force` or `--takeover`. |
 | `--takeover` | Take over board cards another machine holds in In Progress or Testing (otherwise those stories, and stories stacked on them, are skipped). |
 
 ## Limits
@@ -26,9 +26,9 @@
 | `maxSubtasks` | 4 | Plan rejected: split the story |
 | `maxConcurrentPairs` | 2 | Further subtasks wait (per story) |
 | `maxConcurrentAgents` | 6 | Agent runs wait for a slot (machine-wide, across stories) |
-| `maxCouncilRounds` | 3 | The pair escalates to the orchestrator (the pair's council passes at `councilPassScore`, 9.5) |
+| `maxCouncilRounds` | 12 | The pair escalates to the orchestrator. A safety cap: the [progress gate](council.md#the-progress-gate-and-the-worth-it-checkpoint) usually ends a pair earlier (its council passes at `councilPassScore`, 9.5) |
 | `maxTakeovers` | 1 | A second takeover is refused; the subtask fails |
-| `maxAgentRunsPerStory` | 20 | Story ends `limit-agent-runs` (every harness-run agent counts, a council sitting as one, including the orchestrator's integration and fix runs; review and feature verification agents are their stages' own) |
+| `maxAgentRunsPerStory` | 20 | Story ends `limit-agent-runs` (every harness-run agent counts, a council sitting as one and a pair's worth-it checkpoint as two, including the orchestrator's integration and fix runs; review and feature verification agents are their stages' own) |
 | `storyWallClockSec` | 10800 | The usual budget; the story ends `limit-wall-clock` only at `agent.supervisor.ceilingFactor` (10) times it; agent limits are clipped to the time left |
 | `timeoutsSec.planner`, `orchestrator`, `pairImplementer`, `pairVerifier`, `pairUiVerifier`, `checks` | 1800, 3600, 1800, 600, 1200, 1800 | Per run: an agent is stopped when it makes no progress for `agent.supervisor.idleSec` (1800) or at `ceilingFactor` times its limit ([Slow agents](implement.md#slow-agents-never-change-an-outcome)) |
 

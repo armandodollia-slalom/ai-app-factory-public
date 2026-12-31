@@ -16,6 +16,7 @@ const verdict = (fs, disputes) => ({ verdict: fs.some((f) => f.severity !== 'min
 test('findings get stable ids; disputes match by id or quoted issue; follow-ups are kept', () => {
   assert.deepEqual(findings.map((f) => f.id), ['api-r1-1', 'api-r1-2']);
   assert.equal(withIds([{ id: 'keep', issue: 'x' }], { subtask: 'api', round: 2 })[0].id, 'keep');
+  assert.deepEqual(withIds([{ issue: 'the build failed' }, { id: 'api-r1-1', issue: 'x' }, { issue: 'y' }], { subtask: 'api', round: 1 }).map((f) => f.id), ['api-r1-2', 'api-r1-1', 'api-r1-3'], 'never one the council gave');
   const r = parseImplementerReport(
     {
       disputes: [

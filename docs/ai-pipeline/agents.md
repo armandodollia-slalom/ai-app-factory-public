@@ -37,6 +37,7 @@ An agent's prompt is built from three files, and only the first ships with the f
 | `retro` | [retro](retro.md) | `factory retro run` (by hand, or the retro CI job) | writes `.factory/lessons/`, plus the paths in `retro.allowedPaths` and, in a clone of the factory, `retro.factory.allowedPaths` (other edits are discarded) | aggregated metrics, the decision-log retro digest and existing lessons | updated lessons files (the repository's lessons PR, through the same delivery as every pipeline PR) and proposed factory changes (pushed as a branch for a person) |
 | `lessons-check` | [retro](retro.md) | the retro, after it edits lessons files | read-only | each lessons file and its agent's definition | the rules that contradict the definition (the harness removes them) |
 | `bug-triage` | [review-gate](review-gate.md) | review gate, once per bug-fix delivery, after CI is green on the branch and before the PR opens | read-only | every ticket of the PR, the systems it touches, its diff | Impact, Complexity and Fix risk per ticket with reasons, floor categories, its confidence |
+| `checkpoint-judge` | [council](council.md#is-each-problem-worth-fixing-now) | a pair or an architecture review that did not pass its second round, then every second round | read-only | the ticket's acceptance lines, the diff, the rounds so far, each open problem in every reviewer's words, the implementer's case | fix now, follow-up or drop per problem |
 | `pr-check` | [pr-check](pr-check.md) | you (Copilot or Claude Code) | runs `factory pr-check run` | the PR or branch | summary of the report |
 | `pr-check-acceptance` | [pr-check](pr-check.md) | PR check round | read-only | story, diff | lens score and findings |
 | `pr-check-flow` | [pr-check](pr-check.md) | PR check round | read-only | story, diff | lens score and findings |
@@ -94,7 +95,7 @@ Every agent runs on an entry of the model pool, `models.pool` ([models.md](model
 | every agent without its own entry (`default`) | `sonnet` |
 | `implementer` (the implement stage's orchestrator) and `stage-orchestrator` (every other stage's) | `orchestrator.model` (`opus`), or the stage's `<section>.orchestrator.model` ([orchestrators](orchestrators.md)) |
 | `pair-verifier`, `story-verifier`, `rule-discoverer`, `architecture-reviewer`, `test-planner`, `test-plan-verifier`, `test-automation`, `test-automation-verifier`, `pr-check-style`, `escalation-questions`, `demo-narrator`, `retro` | `sonnet` |
-| `pair-ui-verifier`, `bug-triage`, `rule-formaliser`, `rule-prover`, `story-writer`, `pr-check-acceptance`, `pr-check-flow`, `pr-check-design`, `pr-check-video`, `pr-check-defender`, `pr-check-judge`, `pr-check-fixer` | `opus` |
+| `pair-ui-verifier`, `bug-triage`, `rule-formaliser`, `rule-prover`, `story-writer`, `pr-check-acceptance`, `pr-check-flow`, `pr-check-design`, `pr-check-video`, `pr-check-defender`, `pr-check-judge`, `pr-check-fixer`, `checkpoint-judge` | `opus` |
 | `pair-implementer` | the entry the planner names for its subtask, from `implement.subtaskModels` (every entry by default) |
 | a council member | its seat's entry ([council.md](council.md)) |
 
