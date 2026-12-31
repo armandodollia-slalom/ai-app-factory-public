@@ -113,10 +113,11 @@ function recordFiles(settings, records, source, log) {
 //     left alone (`skipped`) and out of its manifest.
 // A file an earlier copy wrote that the overlay no longer has (or the interactive settings now) is removed when it is
 // unchanged since that copy, untracked, and not at or below a symbolic link (`removed`); a changed one is kept and
-// logged. Then the records (recordFiles), each only where the worktree has none and its HEAD tracks nothing, then the
-// manifest last. Symbolic links are not followed, modes are kept, and every skip is logged.
+// logged. Then the records (recordFiles), each only where the worktree has none and its HEAD tracks nothing, and not with
+// `records: false` (a delivered run's own are complete: a case it took out would come back). Then the manifest last.
+// Symbolic links are not followed, modes are kept, and every skip is logged.
 // Returns { copied, refreshed, removed, skipped: [{ path, why }] }.
-export function copyOverlay(root, worktree, { source = null, log = () => {} } = {}) {
+export function copyOverlay(root, worktree, { source = null, records: withRecords = true, log = () => {} } = {}) {
   const result = { copied: [], refreshed: [], removed: [], skipped: [] };
   const member = memberCheckout(root);
   if (!member) return result;
@@ -130,7 +131,7 @@ export function copyOverlay(root, worktree, { source = null, log = () => {} } = 
   const entries = Object.entries(manifest.files ?? {}).filter(([p, e]) => COPIED_KINDS.has(e?.kind) && !INTERACTIVE_SETTINGS.includes(p)).map(([p]) => p);
   const wanted = new Set(entries);
   const dropped = Object.keys(previous).filter((p) => previous[p]?.copied && !wanted.has(p));
-  const records = recordFiles(repoSettings(main), path.join(member.workspace, RECORDS_DIR, member.member), source, log);
+  const records = withRecords ? recordFiles(repoSettings(main), path.join(member.workspace, RECORDS_DIR, member.member), source, log) : { files: [], dirs: [] };
   const { tracked } = trackedOf(worktree, [...entries, ...dropped, ...records.dirs, MANIFEST_FILE]);
   const blocked = (p) => (tracked(p) ? 'tracked at the worktree\'s HEAD' : inTheWay(worktree, p));
   // The entries the worktree's manifest leaves out (the worktree's own files), and the hash of each copy it records.

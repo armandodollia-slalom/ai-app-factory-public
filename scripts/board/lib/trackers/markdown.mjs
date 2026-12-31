@@ -396,7 +396,11 @@ function adfInline(nodes, marks = []) {
     else if (n.type === 'em') out.push(...adfInline(n.children, [...marks, { type: 'em' }]));
     else if (n.type === 'strike') out.push(...adfInline(n.children, [...marks, { type: 'strike' }]));
     else if (n.type === 'link') out.push(...adfInline(n.children, [{ type: 'link', attrs: { href: n.href } }, ...marks]));
-    else if (n.type === 'image') out.push(adfText(n.alt || n.src, [{ type: 'link', attrs: { href: n.src, title: 'image' } }]));
+    else if (n.type === 'image') {
+      // A text has one link: a picture that links somewhere keeps its own address in the title.
+      const link = marks.find((m) => m.type === 'link');
+      out.push(adfText(n.alt || n.src, [{ type: 'link', attrs: link ? { href: link.attrs.href, title: `image ${n.src}` } : { href: n.src, title: 'image' } }]));
+    }
   }
   return out;
 }
@@ -452,7 +456,13 @@ function fromAdfInline(nodes) {
       let node = marks.some((m) => m.type === 'code') ? { type: 'code', text: n.text } : { type: 'text', text: n.text };
       for (const t of ['strike', 'em', 'strong']) if (marks.some((m) => m.type === t)) node = { type: t, children: [node] };
       const link = marks.find((m) => m.type === 'link');
-      if (link) node = link.attrs?.title === 'image' ? { type: 'image', src: link.attrs.href, alt: n.text === link.attrs.href ? '' : n.text } : { type: 'link', href: link.attrs?.href ?? '', children: [node] };
+      if (link) {
+        const href = link.attrs?.href ?? '';
+        const picture = /^image(?: (\S+))?$/.exec(link.attrs?.title ?? '');
+        const src = picture?.[1] ?? href;
+        if (picture) node = { type: 'image', src, alt: n.text === src ? '' : n.text };
+        if (!picture || picture[1]) node = { type: 'link', href, children: [node] };
+      }
       out.push(node);
     } else if (n.type === 'mention') out.push({ type: 'text', text: n.attrs?.text ?? `@${n.attrs?.id ?? ''}` });
     else if (n.type === 'emoji') out.push({ type: 'text', text: n.attrs?.text ?? n.attrs?.shortName ?? '' });
@@ -468,8 +478,13 @@ function fromAdfBlock(n) {
   switch (n.type) {
     case 'heading':
       return [{ type: 'heading', level: n.attrs?.level ?? 1, children: fromAdfInline(n.content) }];
-    case 'paragraph':
-      return [{ type: 'paragraph', children: fromAdfInline(n.content) }];
+    case 'paragraph': {
+      const children = fromAdfInline(n.content);
+      // A picture alone in its paragraph is a media node (adfBlock). As a text it is one whose link an earlier version did
+      // not keep: a link to the picture, never a picture the reader's browser may not load.
+      const [first, ...more] = children;
+      return [{ type: 'paragraph', children: first?.type === 'image' && !more.length ? [{ type: 'link', href: first.src, children: [{ type: 'text', text: first.alt || first.src }] }] : children }];
+    }
     case 'rule':
       return [{ type: 'rule' }];
     case 'codeBlock': {
@@ -733,7 +748,8 @@ export function parseWikiInline(src) {
       i += m[0].length;
       continue;
     }
-    if ((m = /^\[([^\]|]*)\|([^\]]+)\]/.exec(rest))) {
+    // The text may begin with a picture, whose own `|` does not end it.
+    if ((m = /^\[((?:![^\s!|]+(?:\|[^!]*)?!)?[^\]|]*)\|([^\]]+)\]/.exec(rest))) {
       flush();
       out.push({ type: 'link', href: m[2].trim(), children: parseWikiInline(m[1]) });
       i += m[0].length;

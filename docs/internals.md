@@ -178,7 +178,8 @@ tool-call check covers, since the harness writes there while agents run.
 `// overlay: none (<reason>)` directly above it. `scripts/pipeline/test/overlay-coverage.test.mjs` fails, naming
 `file:line function`, for any add that has neither. Today three carry the marker: `runAnalysisJobs` (CI's tree has no
 overlay), `exportOf` (the rule gate's export is exactly the commit) and `lessonsCommand` (its worktree is the
-workspace's).
+workspace's). A run that resumes after its PR opened copies it again into the worktree it has, without the workspace's
+records (`records: false`).
 
 **Records go back to the workspace.** `runMain` (`scripts/pipeline/lib/cli.mjs`) calls `syncRecords` after every
 stage command but `hook` and `git-hook`, which costs one or two git calls at exit. A failure is logged and never changes

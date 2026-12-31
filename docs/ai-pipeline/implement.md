@@ -238,6 +238,7 @@ person's commits on the branch are handled as in any [resume](#resume-and-interr
   under **Follow-ups** that says why and names what the check still holds open.
 - The checks by hand that the factory listed itself are [corrected](pr-check.md#problems-reviewers-set-aside), on the PR
   and in the ticket's ready-for-review comment. A check that was not accepted does that too, by the cases the branch has.
+  When a comment cannot be corrected (a ticket in a `tracker.handsOff` status, say), the run's log has the reason.
 - Notes on the ticket that the fixer corrected are published once the check accepts.
 
 ### Resume and interrupted runs
@@ -285,7 +286,9 @@ record's `pushedHead` at the branch CI, `provenHead` before the open, `delivered
 resume already brought forward still counts as moved). A person's commits are fast-forwarded into the checkout, or the
 resume stops (diverged, or local changes in the way); then the stages run again on them, with the known PR held first
 (one the earlier run opened but did not record is found on the host first, never adopted past the push). A record from
-before these heads were kept is compared with the local head. Otherwise:
+before these heads were kept is compared with the local head. Otherwise the run goes on from where it stopped (table).
+In a [workspace](../workspace.md#the-overlay) the ticket's worktree first gets the overlay as the main checkout has it
+now, so the agents of a later factory version have their own texts. Its plans, scenarios and state stay as they are.
 
 | Where it stopped | What the resume does |
 | --- | --- |

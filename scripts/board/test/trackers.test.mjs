@@ -78,7 +78,20 @@ describe('Markdown conversion', () => {
       assert.equal(from(to(once)), once, 'a second round trip changes nothing');
       for (const needle of ['* **Blocked by:** <KEY-1>, <KEY-2>', '| `code` | string | yes | 3-20 characters, letters and digits, case-insensitive |', '1. **Given** <state>', '[a link](https://x.y/z)', '```js\nconst a = 1;\n```', '  * child one', '<!-- pipeline-decisions:begin -->', 'snake_case and 3 * 4 and a [FE] tag', '> quoted **text**', '~~gone~~']) assert.ok(once.includes(needle), `${name} keeps ${needle}`);
     });
+
+    it(`${name}: a picture that links to its video comes back with its link, alone in its paragraph or in a text`, () => {
+      const [gif, webm] = ['https://e.x/items?path=%2Fa_b%2Fcart.gif&$format=octetStream&api-version=7.1', 'https://e.x/_git/shop?path=%2Fa_b%2Fcart.webm&version=GBpr-videos'];
+      for (const md of [`[![TC-1 Cart (two items)](${gif})](${webm})\n`, `See [![](${gif})](${webm}) and [![a](${gif}) the video](${webm})\n`, `[![Cart](${gif})](${gif})\n`, `![Cart](${gif})\n`, `See ![Cart](${gif})\n`, `![Cart](${gif}) and more\n`]) assert.equal(from(to(md)), md);
+    });
   }
+
+  it('ADF: the link of a picture opens its video; a picture an earlier version wrote without that link stays the link it is', () => {
+    const [text] = mdToAdf('[![Cart](https://e.x/cart.gif)](https://e.x/cart.webm)').content[0].content;
+    assert.deepEqual([text.text, text.marks.map((m) => [m.type, m.attrs.href])], ['Cart', [['link', 'https://e.x/cart.webm']]]);
+    const was = { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Cart', marks: [{ type: 'link', attrs: { href: 'https://e.x/cart.gif', title: 'image' } }] }] }] };
+    assert.equal(adfToMd(was), '[Cart](https://e.x/cart.gif)\n');
+    assert.equal(mdToAdf(adfToMd(was)).content[0].type, 'paragraph', 'no external picture, which a host with a login shows broken');
+  });
 
   it('writes each format natively', () => {
     const adf = mdToAdf('# T\n\n| a | b |\n| --- | --- |\n| 1 | **2** |\n');

@@ -281,7 +281,7 @@ export async function ciGate({ ciOptions = {}, fixTimeoutSec = null, fixRounds =
   // The fix round knows its PR (council C7, live #120): what it changed goes into the PR body's "Changed by the PR check"
   // section, the ticket's notes and the PR's side effects, not only onto the branch.
   const prNumber = String(pr ?? '').match(/(?:\/pull\/)?(\d+)\/?$/)?.[1];
-  const fixOut = run(process.execPath, [prCheckCli, 'run', ...(prNumber ? ['--pr', prNumber] : []), ...targetArgs, '--base', base, '--until', 'major', ...(seeded ? ['--fix-first', seedFile] : []), ...(whole ? ['--accepted-only'] : []), '--push', '--json'], { cwd, env, timeout: (fixTimeoutSec ?? 72000) * 1000 }); // a ceiling (10x the usual 2 h): its agents end on no progress
+  const fixOut = run(process.execPath, [prCheckCli, 'run', ...(prNumber ? ['--pr', prNumber] : []), ...targetArgs, '--base', base, '--until', 'major', ...(seeded ? ['--fix-first', seedFile] : []), ...(whole ? ['--accepted-only'] : []), '--push', '--json'], { cwd, env, timeout: (fixTimeoutSec ?? 72000) * 1000, stdio: ['pipe', 'pipe', 'inherit'] }); // a ceiling (10x the usual 2 h): its agents end on no progress; what it logs goes to the run's log
   // What the fix round did, for the person who decides when it could not fix the failures (council C7).
   const fixRun = (() => {
     try {

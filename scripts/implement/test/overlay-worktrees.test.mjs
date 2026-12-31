@@ -19,7 +19,7 @@ import { copyOverlay } from '../../pipeline/lib/overlay.mjs';
 import { hookDecision, preToolHook } from '../../pipeline/test/fixtures/workspace-member.mjs';
 import { prepareUnitWorktree } from '../lib/epic.mjs';
 import { createSubtaskWorktree } from '../lib/gitops.mjs';
-import { prepareWorktree } from '../lib/implement.mjs';
+import { implementStory, prepareWorktree, saveRun } from '../lib/implement.mjs';
 
 const INSTALL = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 const read = (dir, rel) => fs.readFileSync(path.join(dir, rel));
@@ -87,6 +87,35 @@ for (const [name, create] of CREATORS) {
     assert.equal(config.sessions.env.PROBE_ENV, 'on', 'the member settings of the workspace');
   });
 }
+
+for (const at of [{ phase: 'ci-wait' }, { phase: 'pre-open', opened: true }]) test(`a run that continues after its PR opened (${at.phase}) gets the overlay as it is now, before anything runs there, and keeps its own plans`, async (t) => {
+  const f = rendered(t);
+  const api = f.members.api;
+  const agent = '.claude/agents/api-helper.md';
+  const rendersAgent = (text) => (writeFile(f.ws, `members/api/${agent}`, text), renderWorkspace(f.ws, INSTALL, { member: 'api' }));
+  rendersAgent('# The old text\n');
+  const worktree = storyWorktree(f, 'FIX-1');
+  f.git(worktree, ['push', '-q', 'origin', 'feat/fix-1']);
+  const settings = JSON.parse(read(f.ws, 'members/api/.factory/config.json').toString());
+  writeFile(f.ws, 'members/api/.factory/config.json', JSON.stringify({ ...settings, implement: { ci: { wait: { timeoutSec: 1, pollSec: 1, settleSec: 1 } } } }));
+  rendersAgent('# The new text\n');
+  // The run took a case out of its plan, which the workspace's copy still has.
+  writeFile(f.ws, 'records/api/plans/fix-1/TC-FIX-1-02.md', 'taken out\n');
+  const bin = path.join(f.parent, 'bin');
+  writeFile(bin, 'gh', '#!/bin/sh\necho "no such pull request" >&2\nexit 1\n', 0o755);
+  const config = loadConfig('implement', api);
+  saveRun(config, 'FIX-1', { ...at, pr: 'https://github.com/acme/api/pull/7', branch: 'feat/fix-1', worktree, base: 'HEAD' });
+  const { PATH } = process.env;
+  process.env.PATH = `${bin}${path.delimiter}${PATH}`;
+  try {
+    await implementStory(config, { key: 'FIX-1', file: storyFile(f, 'FIX-1'), base: 'HEAD', branch: 'feat/fix-1', worktree, resume: true, pr: true });
+  } finally {
+    process.env.PATH = PATH;
+  }
+  assert.equal(read(worktree, agent).toString(), '# The new text\n');
+  assert.equal(exists(worktree, '.factory/plans/fix-1/TC-FIX-1-02.md'), false);
+  assert.equal(f.statusOf(worktree), '');
+});
 
 test('a plain repository: copyOverlay changes nothing', (t) => {
   const f = makeWorkspace({ vendor: false });

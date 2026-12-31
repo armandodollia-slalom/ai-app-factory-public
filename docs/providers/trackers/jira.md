@@ -28,6 +28,8 @@
 - **Keys and epics:** the key is the Jira key. A ticket the factory created is found by its `factory-key-<KEY>` label. Epics use `parent` (Cloud) or the Epic Link field (`tracker.fields.epicLink`, Data Center).
 - **Metadata:** kept in the issue property `factory.ticket`, so a person editing the description never loses it.
 - **Pull requests:** a pull request is a remote link.
+- **Pictures (Cloud):** a picture that links to its video is written as a text with that link. The picture's own address is in the
+  link's title, so the comment keeps both when the factory edits it.
 - **A lane as a label on a status:** for a workflow with no status of its own for a lane (most team workflows have no Failed), map the lane to a status plus a label: `"failed": { "label": "factory-failed", "status": "In Progress" }`. A ticket is in that lane while it has that status and that label (a ticket a person moved to another status with the label still on is in that status's lane). A move to the lane adds the label (and transitions when the status differs); a move to any other lane removes it, so a claim out of Failed only drops the label. The label can't contain spaces. Only Jira takes this form; any other tracker refuses it when the config loads.
 
 ## Board scope

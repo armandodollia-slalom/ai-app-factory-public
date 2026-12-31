@@ -1,5 +1,6 @@
 // Council C4: #99 was reported delivered with a red CI check. The run waits for CI and never calls a red PR delivered.
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -183,6 +184,17 @@ test('ciGate keeps what the fix round did: its verdict and the fixer\'s notes', 
   assert.equal(r.fixRun.verdict, 'ESCALATED');
   assert.equal(r.fixRun.fixerNotes[0].reason, 'option a or b');
   assert.equal(r.fixed, false);
+});
+
+test('what the PR check of a fixing round says is in the run\'s own log', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ci-said-'));
+  const file = (name, text) => (fs.writeFileSync(path.join(dir, name), text), path.join(dir, name));
+  const cli = file('pr-check.mjs', `console.error('[pr-check] X-1: the checks by hand were not corrected'); console.log(JSON.stringify({ verdict: 'PASS' }));`);
+  const gate = file('gate.mjs', `import { ciGate } from ${JSON.stringify(new URL('../lib/ci-wait.mjs', import.meta.url).href)};
+const r = await ciGate({ gh: () => ({ stdout: '[]' }), repo: 'a/b', pr: 'p', branch: 'b', cwd: ${JSON.stringify(dir)}, prCheckCli: ${JSON.stringify(cli)}, targetArgs: [], base: 'b', seedFile: ${JSON.stringify(path.join(dir, 's.json'))}, wait: async () => ({ state: 'success', failing: [], pending: [] }), flakyOf: () => ['TC-X'] });
+console.log(r.fixRun.verdict);`);
+  const r = spawnSync(process.execPath, [gate], { encoding: 'utf8' });
+  assert.deepEqual([r.stdout, r.stderr], ['PASS\n', '[pr-check] X-1: the checks by hand were not corrected\n']);
 });
 
 // Council C7 live (#120 on 0.2.53): the CI fix round committed a new middleware that no critic looked at, the run said

@@ -950,6 +950,8 @@ async function implementStoryInner(config, opts, holder) {
       return m.stop;
     }
   }
+  // The steps after the reviews start agents too (a PR check, a fixer), and prepareWorktree does not run for them.
+  if ((inWait || saved?.phase === 'pre-open') && !rerun && fs.existsSync(worktree)) copyOverlay(config.root, worktree, { records: false, log: (line) => log(`${key}: ${line}`) });
   if (inWait && !rerun) {
     log(`${key}: resuming at the CI wait of ${saved.pr} (the earlier run stopped after the PR opened)`);
     const wtResume = applyEnv(loadConfig('implement', worktree));
