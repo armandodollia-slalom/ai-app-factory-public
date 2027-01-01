@@ -211,6 +211,8 @@ test('a stopped run tells what its tickets had come to, and leaves the others id
     saveRun(e.config, 'A-3', { outcome: 'stopped', finishedAt: since });
     assert.equal(stopRecord(e.config, e.record(), { board: e.board }), true);
     assert.deepEqual(e.told, ['A-1 needs-decision', 'A-2 review', 'A-3 idle', 'A-4 idle']);
+    // Also one the run had not come to: nothing starts a stopped run's tickets again by itself.
+    assert.deepEqual(e.calls.slice(2), ['event A-3 idle --stopped', 'event A-4 idle --stopped']);
   } finally {
     e.cleanup();
   }
@@ -238,6 +240,30 @@ test('a death between two tries is no end: the ticket goes on where it was, a st
     await runTicket(config, story, { script, wait: async () => {} });
     assert.equal(endedIn(config, record, 'A-1').outcome, 'fv-interrupted');
     assert.match(planned().skip, /ended fv-interrupted in this run/);
+  } finally {
+    e.cleanup();
+  }
+});
+
+test('a full disk after a death between two tries: once answered, the ticket goes on where it was', () => {
+  const e = env();
+  const config = { ...e.config, baseRef: 'main', implement: { branchPrefix: 'feat/', worktreeDir: '../{repo}-wt' } };
+  const meta = path.join(e.inputs[0], 'meta.json');
+  const ticket = JSON.parse(fs.readFileSync(meta, 'utf8'));
+  fs.writeFileSync(meta, JSON.stringify({ ...ticket, issue: { ...ticket.issue, labels: ['story', 'escalation-resolved'] } }));
+  const after = (rec) => {
+    saveRun(config, 'A-1', { worktree: e.root, isRetrying: true, finishedAt: AT, phase: null, ...rec });
+    toSay(config, e.record(), [stopped('A-1', 'no-disk')]);
+    const [s] = plan(config, e.inputs.slice(0, 1), { checkPrState: false });
+    return [loadRun(config, 'A-1').outcome, loadRun(config, 'A-1').isRetrying, s.skip, s.resume];
+  };
+  try {
+    assert.deepEqual(after({ outcome: 'error', reason: 'died' }), ['no-disk', null, null, true]);
+    // The push was refused: the delivery goes on, and nothing is built again.
+    assert.deepEqual(after({ outcome: 'not-delivered', phase: 'push' }), ['not-delivered', true, null, true]);
+    // No agent had started there: it starts as it would have.
+    assert.deepEqual(after({ outcome: 'hold-failed' }), ['hold-failed', true, null, false]);
+    assert.deepEqual(after({ outcome: 'unresolved', isRetrying: null }), ['unresolved', null, null, false], 'a result that was final stays');
   } finally {
     e.cleanup();
   }

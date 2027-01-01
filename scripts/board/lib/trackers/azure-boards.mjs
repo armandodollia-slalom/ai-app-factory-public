@@ -22,7 +22,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { htmlToMd, mdToHtml } from './markdown.mjs';
 import { basicAuth, restClient } from './http.mjs';
-import { LANES, LEVELS, NUMBER_FIELDS, SELECT_FIELDS, TrackerError, UnsupportedError, boardItem, expandEnv, fieldNames, keyFromLabels, keyLabel, laneNames, laneOf, ticket as normalise, typeNames, typeOf } from './shared.mjs';
+import { LANES, LEVELS, NUMBER_FIELDS, SELECT_FIELDS, TrackerError, UnsupportedError, boardItem, expandEnv, fieldNames, isSameText, keyFromLabels, keyLabel, laneNames, laneOf, ticket as normalise, typeNames, typeOf } from './shared.mjs';
 import { metaFor } from '../ticket-format.mjs';
 import { parseStored } from './jira.mjs';
 
@@ -438,6 +438,11 @@ export function azureBoardsTracker(config, { send } = {}) {
         return { body: text, meta: metaFor(ticketInfo, text, { assets }), spilled: false };
       },
       parse: (tk) => parseStored(tk),
+      respell: (text) => htmlToMd(mdToHtml(text)),
+      survives({ raw }) {
+        const { html } = splitDescription(raw.fields['System.Description']);
+        return isSameText(mdToHtml(htmlToMd(html)), html);
+      },
     },
     board: {
       lanes: () => LANES.map((lane) => ({ lane, name: lanes()[lane], id: lanes()[lane] })),

@@ -70,7 +70,7 @@ function commandOf(config, record, entry) {
   // A dead run speaks for what it worked on itself. What it checked again has its ready comment from before.
   const own = record.hasDied ? ['--own', ...(record.recheck && entry.pr ? ['--pr', entry.pr] : [])] : [];
   const epic = record.epic ? ['--epic', record.epic.key] : [];
-  if (says !== 'stop') return ['event', key, 'idle', ...(says === 'waiting' ? ['--for', entry.waitsFor, ...epic, ...own] : [])];
+  if (says !== 'stop') return ['event', key, 'idle', ...(record.stoppedAt ? ['--stopped'] : []), ...(says === 'waiting' ? ['--for', entry.waitsFor, ...epic, ...own] : [])];
   const file = path.join(runsDir(config), 'stops', `${key}.json`);
   const { outcome, reason, findings, pr } = entry;
   writeJson(file, { ...loadRun(config, key), outcome, reason, findings, pr });

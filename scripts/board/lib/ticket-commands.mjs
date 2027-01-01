@@ -10,10 +10,10 @@ import { blockersOf } from '../../implement/lib/batch.mjs';
 import { epicSlugOf } from './board.mjs';
 import { isBug, kebab, walkFiles } from './legacy.mjs';
 import { STORY_FOOTER, applyMigration, deleteLocal, formatPlan, labelsFor, planMigration, verifyMigration, writeReport } from './migrate.mjs';
-import { boardAvailable, epicChildren, fetchTickets, issueIndex, readMeta, ticketFile, writeTicket } from './source.mjs';
+import { boardAvailable, epicChildren, fetchTickets, isKnownSource, issueIndex, readMeta, ticketFile, writeTicket } from './source.mjs';
 import { keepDecisions } from './escalation.mjs';
 import { keepTriage } from '../../review-gate/lib/triage-section.mjs';
-import { parseBody, sha256 } from './ticket-format.mjs';
+import { sha256 } from './ticket-format.mjs';
 import { trackerFor } from './trackers/index.mjs';
 
 // A tracker runner tests inject (a fake gh); null: the configured tracker as it is.
@@ -44,7 +44,7 @@ export function fetchCommand(config, { keys, epic, all, refresh, gh = defaultGh,
         wanted.push(epicKey, ...epicChildren(config, epicKey, { gh, index }));
       }
     } catch (error) {
-      log(`warning: GitHub unreachable (${error.message.split('\n')[0]}); using the cache`);
+      log(`warning: ${trackerOf(config, gh).label} unreachable (${error.message.split('\n')[0]}); using the cache`);
     }
   } else if (all || epic) {
     log('warning: the board is not reachable from this checkout; showing the cache');
@@ -68,8 +68,25 @@ export function fetchCommand(config, { keys, epic, all, refresh, gh = defaultGh,
   return failed ? 1 : 0;
 }
 
+// A ticket's source as its tracker gives it back, or null when it cannot be read.
+function sourceOf(tr, key, ticket) {
+  try {
+    return tr.format.parse({ ...ticket, key }).content;
+  } catch {
+    return null;
+  }
+}
+
+// What goes back to a ticket a person wrote: their text and the notes, without the heading that reading it put on top.
+function withoutAddedHeading(text, key, { title, body }) {
+  const added = `# ${key}: ${title}\n\n`;
+  return text.startsWith(added) && !String(body).startsWith(added.trimEnd()) ? text.slice(added.length) : text;
+}
+
 // board publish <KEY> [--force]: writes the cached story (for example with the implementer's
-// Implementation Notes) back to its issue. The assets stay pinned to the commit the issue already uses.
+// Implementation Notes) back to its issue. The assets stay pinned to the commit the issue already uses. A ticket a person
+// wrote stays theirs: it gets no metadata. A description that would not survive the way through Markdown (`format.survives`) is
+// left alone.
 export function publishCommand(config, { key, force = false, gh = defaultGh }) {
   const meta = readMeta(config, key);
   if (!meta || !fs.existsSync(ticketFile(config, key))) {
@@ -103,23 +120,23 @@ export function publishCommand(config, { key, force = false, gh = defaultGh }) {
   // Someone else changed the ticket when its source (the text between the markers) differs from what was
   // fetched. Comments and the generated parts (the pipeline's own board events, triage, decisions) move
   // updatedAt without touching the source, so updatedAt is the test only when the source cannot be read.
-  let remote = null;
-  try {
-    remote = parseBody(current.body).content;
-  } catch {
-    remote = null;
-  }
-  const changed = remote != null ? sha256(Buffer.from(remote, 'utf8')) !== meta.contentHash : current.updatedAt !== meta.issue.updatedAt;
+  const remote = sourceOf(tr, key, current);
+  const changed = remote != null ? !isKnownSource(config, tr, key, remote) : current.updatedAt !== meta.issue.updatedAt;
   if (changed && !force) {
-    console.error(`${key}: #${meta.issue.number} changed on GitHub since it was fetched (${current.updatedAt}); fetch it, merge your edits, or pass --force to overwrite.`);
+    console.error(`${key}: #${meta.issue.number} changed on ${tr.label} since it was fetched (${current.updatedAt}); fetch it, merge your edits, or pass --force to overwrite.`);
     return 1;
+  }
+  if (!force && tr.format.survives?.(current) === false) {
+    console.log(`${key}: its description has formatting that writing it back to ${tr.label} would lose; not published (--force overwrites).`);
+    return 0;
   }
   const ticket = { key, type: meta.type, title: meta.title, slug: meta.slug, source: meta.source, parent: meta.parent, blockedBy: ['story', 'bug'].includes(meta.type) ? blockersOf(text, key) : meta.blockedBy };
   // The ## Decisions a human recorded on the issue are outside the source; keep them.
   const rendered = tr.format.render(ticket, text, { assets: meta.assets, footer: ['story', 'bug'].includes(meta.type) ? STORY_FOOTER(config) : '' });
-  const body = keepTriage(keepDecisions(rendered.body, current.body), current.body);
+  const source = meta.native ? withoutAddedHeading(text, key, current) : rendered.body;
+  const body = keepTriage(keepDecisions(source, current.body), current.body);
   try {
-    tr.tickets.update(meta.issue.number, { body, meta: rendered.meta });
+    tr.tickets.update(meta.issue.number, { body, ...(meta.native ? {} : { meta: rendered.meta }) });
   } catch (error) {
     console.error(`${key}: updating #${meta.issue.number} failed: ${error.message.split('\n')[0]}`);
     return 1;

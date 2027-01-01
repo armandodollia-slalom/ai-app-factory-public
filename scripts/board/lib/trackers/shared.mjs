@@ -97,6 +97,10 @@ export const KEY_LABEL_PREFIX = 'factory-key-';
 export const keyLabel = (key) => `${KEY_LABEL_PREFIX}${key}`;
 export const keyFromLabels = (labels) => (labels ?? []).find((l) => String(l).startsWith(KEY_LABEL_PREFIX))?.slice(KEY_LABEL_PREFIX.length) ?? null;
 
+// Whether two texts differ in line endings and the blanks around them only.
+const trimmed = (text) => String(text ?? '').replace(/\r\n/g, '\n').trim();
+export const isSameText = (a, b) => trimmed(a) === trimmed(b);
+
 // A filesystem- and branch-safe key: letters, digits and dashes (`AB#4521` -> `AB-4521`).
 export const safeKey = (key) => String(key).replace(/[^A-Za-z0-9-]+/g, '-').replace(/^-+|-+$/g, '');
 

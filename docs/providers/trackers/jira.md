@@ -26,7 +26,8 @@
 **Mapping:**
 
 - **Keys and epics:** the key is the Jira key. A ticket the factory created is found by its `factory-key-<KEY>` label. Epics use `parent` (Cloud) or the Epic Link field (`tracker.fields.epicLink`, Data Center).
-- **Metadata:** kept in the issue property `factory.ticket`, so a person editing the description never loses it.
+- **Metadata:** kept in the issue property `factory.ticket`, so a person editing the description never loses it. A ticket a person wrote gets none.
+- **Descriptions (Cloud):** the factory adds to a description or changes its own part of it, and sends every other block back as Jira gave it (checkboxes, smart links, panels, macros). On Data Center, `board publish` leaves a ticket alone when its description has formatting Markdown has no word for.
 - **Pull requests:** a pull request is a remote link.
 - **Pictures (Cloud):** a picture that links to its video is written as a text with that link. The picture's own address is in the
   link's title, so the comment keeps both when the factory edits it.

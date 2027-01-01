@@ -27,9 +27,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { adfToMd, mdToAdf, mdToWiki, wikiToMd } from './markdown.mjs';
+import { adfToMd, keepBlocks, mdToAdf, mdToWiki, wikiToMd } from './markdown.mjs';
 import { basicAuth, bearerAuth, restClient } from './http.mjs';
-import { LANES, LEVELS, NUMBER_FIELDS, SELECT_FIELDS, TrackerError, UnsupportedError, boardItem, expandEnv, fieldNames, joinMarkers, keyFromLabels, keyLabel, laneLabel, laneNames, laneOf, safeKey, splitMarkers, ticket as normalise, typeNames, typeOf } from './shared.mjs';
+import { LANES, LEVELS, NUMBER_FIELDS, SELECT_FIELDS, TrackerError, UnsupportedError, boardItem, expandEnv, fieldNames, isSameText, joinMarkers, keyFromLabels, keyLabel, laneLabel, laneNames, laneOf, safeKey, splitMarkers, ticket as normalise, typeNames, typeOf } from './shared.mjs';
 import { metaFor } from '../ticket-format.mjs';
 import { sleepSync } from '../../../pipeline/lib/util.mjs';
 
@@ -346,7 +346,7 @@ export function jiraTracker(config, { send, sleep = sleepSync } = {}) {
     const ops = {};
     if (title != null) set.summary = title;
     let description;
-    if (body != null) set.description = description = toBody(body);
+    if (body != null) set.description = description = kind() === 'cloud' ? keepBlocks(call('GET', `/issue/${enc(key)}?fields=description`)?.fields?.description, body) : toBody(body);
     if (Array.isArray(labels)) set.labels = labels;
     else if (labels) ops.labels = [...(labels.add ?? []).map((l) => ({ add: l })), ...(labels.remove ?? []).map((l) => ({ remove: l }))];
     if (assignees != null) {
@@ -613,6 +613,9 @@ export function jiraTracker(config, { send, sleep = sleepSync } = {}) {
         return { body: text, meta, spilled: text.length > JIRA_BODY_LIMIT };
       },
       parse: (tk) => parseStored(tk),
+      respell: (text) => fromBody(toBody(text)),
+      // Cloud keeps what people made block by block (keepBlocks).
+      survives: ({ raw }) => kind() === 'cloud' || isSameText(mdToWiki(wikiToMd(raw.fields.description ?? '')), raw.fields.description),
     },
     board: {
       lanes: () => LANES.map((lane) => ({ lane, name: lanes()[lane], id: lanes()[lane] })),
@@ -661,19 +664,20 @@ export function jiraTracker(config, { send, sleep = sleepSync } = {}) {
 }
 
 // The source and metadata of a Jira or Azure Boards ticket (the tracker's `format.parse`): the meta
-// property / block, the factory's appended sections (Decisions, Triage) removed. A ticket a person
-// created by hand (no metadata) reads as `# <KEY>: <title>` plus its description.
-const SECTION_STARTS = ['<!-- pipeline-decisions:begin -->', '<!-- bug-triage:begin -->'];
+// property / block, the factory's appended sections (Decisions, Triage) removed, never a text somebody added
+// below them. A ticket a person created by hand (no metadata) reads as `# <KEY>: <title>` plus its description.
+const SECTIONS = /\s*<!-- (pipeline-decisions|bug-triage):begin -->[\s\S]*?<!-- \1:end -->\n*/g;
 export function parseStored(tk) {
-  const body = String(tk.body ?? '').replace(/\r\n/g, '\n');
+  const whole = String(tk.body ?? '').replace(/\r\n/g, '\n');
+  const rest = whole.replace(SECTIONS, '\n\n');
+  const body = rest === whole ? whole : rest.replace(/^\n+/, '');
   const meta = tk.meta;
   if (!meta) {
     const heading = /^#\s/m.test(body.split('\n').find((l) => l.trim()) ?? '') ? '' : `# ${tk.key}: ${tk.title}\n\n`;
-    return { meta: null, content: `${heading}${body.trimEnd()}\n`, legacy: true, spilled: null, edited: false };
+    return { meta: null, content: `${heading}${body.replace(/^\n+/, '').trimEnd()}\n`, legacy: true, spilled: null, edited: false };
   }
-  const starts = SECTION_STARTS.map((m) => body.indexOf(m)).filter((i) => i >= 0);
-  let content = starts.length ? body.slice(0, Math.min(...starts)).trimEnd() + (meta.finalNewline ? '\n' : '') : body;
-  if (!starts.length && sha256Text(content) !== meta.sourceHash) {
+  let content = body === whole ? body : body.trimEnd() + (meta.finalNewline ? '\n' : '');
+  if (body === whole && sha256Text(content) !== meta.sourceHash) {
     const trimmed = content.trimEnd() + (meta.finalNewline ? '\n' : '');
     if (sha256Text(trimmed) === meta.sourceHash) content = trimmed;
   }

@@ -1,6 +1,12 @@
 {
-  "$comment": "API list prices in USD per million tokens, used by scripts/pipeline/lib/usage.mjs to price every agent run when it is recorded. Never edit a past entry: when a price changes, append an entry with the date it took effect, so older runs keep the price they were billed at. effective null means since the model launched. cacheWrite5m/cacheWrite1h are the 5-minute and 1-hour prompt-cache write prices. longContext applies when the average prompt per request is above aboveInputTokens. OpenAI has one cache-write price, given as both cacheWrite5m and cacheWrite1h. Sources: Anthropic pricing page and release notes, checked 2026-11-10; OpenAI's model page (developers.openai.com/api/docs/models/gpt-6.1-sol), checked 2026-12-03.",
+  "$comment": "API list prices in USD per million tokens, used by scripts/pipeline/lib/usage.mjs to price every agent run when it is recorded. Never edit a past entry: when a price changes, append an entry with the date it took effect, so older runs keep the price they were billed at. effective null means since the model launched. cacheWrite5m/cacheWrite1h are the 5-minute and 1-hour prompt-cache write prices. longContext applies when the average prompt per request is above aboveInputTokens. OpenAI has one cache-write price, given as both cacheWrite5m and cacheWrite1h. Sources: Anthropic pricing page and release notes, checked 2027-01-01; OpenAI's model page (developers.openai.com/api/docs/models/gpt-6.1-sol), checked 2026-12-03.",
   "models": {
+    "claude-opus-5.6": [
+      { "effective": null, "input": 4, "output": 20, "cacheWrite5m": 5, "cacheWrite1h": 8, "cacheRead": 0.2 }
+    ],
+    "claude-sonnet-5.6": [
+      { "effective": null, "input": 2, "output": 10, "cacheWrite5m": 2.5, "cacheWrite1h": 4, "cacheRead": 0.1 }
+    ],
     "claude-opus-5.5": [
       { "effective": null, "input": 4, "output": 20, "cacheWrite5m": 5, "cacheWrite1h": 8, "cacheRead": 0.2 }
     ],

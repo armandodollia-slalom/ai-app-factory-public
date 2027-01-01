@@ -25,7 +25,8 @@ export const withoutNotes = (text) => {
     if (/^##\s+/.test(l)) skip = /^##\s+Implementation Notes\b/i.test(l);
     if (!skip) out.push(l);
   }
-  return out.join('\n').replace(/\n+$/, '\n');
+  // A space before the notes is one at the end of the story without them, where nobody keeps it.
+  return out.join('\n').replace(/\s+$/, '\n');
 };
 export const ticketSha = (text) => sha(withoutNotes(text));
 export const storyMatches = (stamp, text) => stamp === ticketSha(text) || stamp === storySha(text);

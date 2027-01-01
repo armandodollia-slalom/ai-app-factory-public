@@ -21,6 +21,7 @@ import { legacyRoot, legacyTicket } from './legacy.mjs';
 import { metaFor, parseBody, parseLegacyBody, sha256 } from './ticket-format.mjs';
 import { withoutNotes } from '../../pipeline/lib/stories.mjs';
 import { resetTrackers, trackerFor } from './trackers/index.mjs';
+import { canonical } from './trackers/markdown.mjs';
 import { setting } from '../../pipeline/lib/settings.mjs';
 
 export class TicketError extends Error {
@@ -39,6 +40,24 @@ const indexFile = (config) => path.join(ticketsRoot(config), 'index.json');
 // Story sha used by test plans (`story-sha`): the same function as stories.mjs storySha.
 const storySha = (text) => sha(text.replace(/\r\n/g, '\n'));
 const ticketSha = (text) => sha(withoutNotes(text));
+
+// A text as the tracker spells it (`*` for `-`, no bold around code): what it makes of it, until that stays the
+// same. Blanks at the end of a line say nothing.
+function spelledBy(tr, text) {
+  const respell = tr.format.respell ?? canonical;
+  let spelled = text;
+  for (let next = respell(text), tries = 0; next !== spelled && tries < 5; next = respell(next), tries++) spelled = next;
+  return spelled.replace(/[ \t]+$/gm, '');
+}
+
+// Whether `content`, the source as the tracker gives it back, is the story as it was fetched or published last. A tracker
+// with a format of its own gives a text back in its own spelling, which is nobody's change.
+export function isKnownSource(config, tr, key, content) {
+  const { contentHash, storySha: version } = readMeta(config, key);
+  if (sha256(Buffer.from(content, 'utf8')) === contentHash) return true;
+  const known = path.join(ticketDir(config, key), 'history', `${version}.md`);
+  return !tr.traits?.blockBody && fs.existsSync(known) && spelledBy(tr, fs.readFileSync(known, 'utf8')) === spelledBy(tr, content);
+}
 
 export function cachedKeys(config) {
   const root = ticketsRoot(config);
@@ -201,9 +220,9 @@ export function fetchTickets(config, keys, { refresh = false, gh = defaultGh, ru
     } catch (error) {
       for (const key of keys) {
         if (readMeta(config, key) && fs.existsSync(ticketFile(config, key))) {
-          log(`warning: GitHub unreachable (${error.message.split('\n')[0]}); using the cached ${key} from ${readMeta(config, key).fetchedAt}`);
+          log(`warning: ${tracker(config, gh).label} unreachable (${error.message.split('\n')[0]}); using the cached ${key} from ${readMeta(config, key).fetchedAt}`);
           results.push({ key, status: 'offline-cache', message: error.message });
-        } else results.push({ key, status: 'error', message: `cannot reach GitHub to fetch ${key} and it is not cached: ${error.message}` });
+        } else results.push({ key, status: 'error', message: `cannot reach ${tracker(config, gh).label} to fetch ${key} and it is not cached: ${error.message}` });
       }
       return results;
     }
@@ -235,7 +254,15 @@ export function fetchTickets(config, keys, { refresh = false, gh = defaultGh, ru
       // local copy or discards it with --refresh.
       const local = fs.existsSync(ticketFile(config, key)) ? fs.readFileSync(ticketFile(config, key), 'utf8') : null;
       if (local != null && cached && sha256(Buffer.from(local, 'utf8')) !== cached.contentHash && !refresh) {
-        const message = `${key} changed on GitHub and has unpublished local edits in ${path.relative(config.root, ticketFile(config, key))}; keeping the local copy (publish it with \`board publish ${key}\`, or --refresh to take GitHub's)`;
+        // Comments, labels and answers are no change of the story.
+        if (isKnownSource(config, tracker(config, gh), key, src.content)) {
+          writeJson(path.join(ticketDir(config, key), 'meta.json'), { ...cached, issue: issueSummary(issue) });
+          writeDecisionsFile(ticketDir(config, key), issue.body);
+          results.push({ key, status: 'unchanged' });
+          continue;
+        }
+        const { label } = tracker(config, gh);
+        const message = `${key} changed on ${label} and has unpublished local edits in ${path.relative(config.root, ticketFile(config, key))}; keeping the local copy (publish it with \`board publish ${key}\`, or --refresh to take ${label}'s)`;
         log(`warning: ${message}`);
         results.push({ key, status: 'conflict', message });
         continue;

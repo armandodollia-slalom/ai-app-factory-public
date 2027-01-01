@@ -389,12 +389,14 @@ export function plan(config, inputs, { base = config.baseRef, force: forced = fa
 
 // A story the batch never ran (skipped because a blocker failed, in epic delivery) has no run record of
 // its own, so `board fail` would describe it as "no result" and, with no finish time, post a new failure
-// comment on every run. Its outcome is recorded, keeping the first time it ended that way.
+// comment on every run. Its outcome is recorded, keeping the first time it ended that way. So is a limit that one met whose
+// next try was still to come: once answered, it goes on where it was. One that was at its delivery does so by its own record.
 export function recordUnrun(config, r) {
   const prev = loadRun(config, r.key);
-  if (prev && prev.outcome && prev.outcome !== 'skipped') return;
+  const isCutShort = prev?.isRetrying && goesOn(prev) && !openPending(prev) && LIMITS.has(r.outcome);
+  if (prev?.outcome && prev.outcome !== 'skipped' && !isCutShort) return;
   if (prev?.outcome === r.outcome && prev?.reason === (r.reason ?? null) && prev?.finishedAt) return;
-  saveRun(config, r.key, { outcome: r.outcome, reason: r.reason ?? null, status: 'finished', finishedAt: nowIso() });
+  saveRun(config, r.key, { outcome: r.outcome, reason: r.reason ?? null, status: 'finished', isRetrying: null, finishedAt: nowIso() });
 }
 
 export function describePlan(stories) {

@@ -54,7 +54,7 @@ Pipeline events move a card only along these transitions; any other event is ign
 | `product-bug` | the runner when feature verification reports bugs and a bug-fix cycle starts; the Stop hook | Testing, In Progress | In Progress |
 | `verified` | the runner once the PR is ready (`board review`); the Stop hook | In Progress, Testing, Pending Review, Failed (a story that failed in an earlier run and is verified, or only merged, by a later one) | Pending Review |
 | `failed` | `implement run` for every story that needs a person, and a PR check with a question for the ticket's owner (`board fail`) | no lane, Backlog, Ready, In Progress, Testing, Pending Review | Failed |
-| `idle` | a run that ended without a result for the story | any lane | the same lane, or Ready from In Progress for a story that waits for another (`--for <KEY>`) or still has `escalation-resolved`, because the run did not start it |
+| `idle` | a run that ended without a result for the story | any lane | the same lane, or Ready from In Progress for a story that waits for another (`--for <KEY>`) or still has `escalation-resolved`, because the run did not start it. Not one a person stopped with `implement stop` (`--stopped`): nothing starts it again by itself |
 | `closed` | `board sync`, or a person's `board event <KEY> closed` | any lane but Done | Done (board sync never sends it for a ticket in a finished status other than the Done lane's, [below](#board-sync)) |
 | `reopened` | `board sync` (the [review gate](review-gate.md#human-reopens)), when a person reopened a triaged bug fix | Pending Review, Done, In Progress | In Progress |
 
@@ -265,7 +265,7 @@ factory board fetch SHOP-12 SHOP-13      # or --epic <EPIC>, or --all; --refresh
 
 - An issue whose `updatedAt` did not change is not downloaded again; `--refresh` re-downloads.
 - Offline, the cached copy is used with a warning; a ticket that is neither cached nor on the board is a clear error that says how to create it.
-- Local edits to a cached story (the implementer's Implementation Notes) are never overwritten: if the issue changed too, fetch reports a conflict and keeps your copy until you `publish` it or fetch with `--refresh`.
+- Local edits to a cached story (the implementer's Implementation Notes) are never overwritten: if the story on the issue changed too, fetch reports a conflict and keeps your copy until you `publish` it or fetch with `--refresh`. Comments, labels and answers are no change of the story.
 - `factory start <KEY>`, `implement run <KEY>` and `fv plan <KEY>` re-check the issue themselves; hooks only read the cache, so no hook waits on GitHub.
 - With `git config fv.autoPlan true`, a fetch that brings a changed story starts its test plan in the background (commits do not: stories are not committed files).
 - `.factory/state/` is ignored by git; the cache is per checkout. `implement run` copies a story's cache folder into its worktree (and into each subtask worktree).
@@ -278,7 +278,9 @@ factory board new - --type spike < findings.md
 factory board publish SHOP-12            # the cached story (e.g. with Implementation Notes) back to its issue
 ```
 
-`new` takes the format in [writing-stories.md](writing-stories.md); the key comes from the heading (`# SHOP-14: ...`) or `--key`. It creates the issue with its labels, makes it a sub-issue of its epic, adds it to the project and caches it. `publish` refuses when the issue changed since you fetched it (`--force` overwrites). `implement run` publishes a finished story itself.
+`new` takes the format in [writing-stories.md](writing-stories.md); the key comes from the heading (`# SHOP-14: ...`) or `--key`. It creates the issue with its labels, makes it a sub-issue of its epic, adds it to the project and caches it. `publish` refuses when the story on the issue changed since you fetched it (`--force` overwrites). `implement run` publishes a finished story itself.
+
+A ticket a person wrote in the tracker gets the Implementation Notes below their text, and their text stays as it is. On Jira Cloud that holds block by block, for every text the factory writes into a description (notes, `## Decisions`, `## Triage`): checkboxes, smart links, panels and macros are kept. Azure Boards and Jira Data Center rewrite the whole text, so there `publish` leaves a ticket alone, and says so, when its description has formatting Markdown has no word for (`--force` overwrites).
 
 ## Migration
 

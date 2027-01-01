@@ -132,7 +132,7 @@ const resultId = ({ body }) => parseMarker(body)?.id ?? /^Pull request: <?(https
 // What an event makes of the ticket's comment: `says` a result, that the factory works on the ticket, that it does not
 // (idle), or which ticket it waits for, as a new comment (`isNew`) or an edit. Null: nothing. A ticket that waits goes back
 // to Ready where it never ran, and when its wait ends. So does one whose answer no run took (`isAnswered`): the requeue looks
-// there.
+// there. Not one whose run a person stopped: nothing starts that again by itself.
 function wayToSay({ event, isResult, isAnswered, item, state, current }) {
   const isDone = item.column === 'done';
   const isWorking = state === 'working';
@@ -142,7 +142,7 @@ function wayToSay({ event, isResult, isAnswered, item, state, current }) {
   // Nobody needs a ping about a ticket that is done, or a stop on it.
   if (isResult && !(isDone && event.type === 'failed')) return { says: 'result', isNew: !isDone && !item.handsOff };
   if (event.type === 'reopened') return state && !isWorking ? { says: 'idle', isNew: false } : null;
-  return isWorking && ['idle', 'verified', 'failed'].includes(event.type) ? { says: 'idle', isNew: false, ...(event.type === 'idle' && isAnswered && item.column === 'inProgress' ? { to: 'ready' } : {}) } : null;
+  return isWorking && ['idle', 'verified', 'failed'].includes(event.type) ? { says: 'idle', isNew: false, ...(event.type === 'idle' && isAnswered && !event.isStopped && item.column === 'inProgress' ? { to: 'ready' } : {}) } : null;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -264,7 +264,7 @@ function setLabels(config, number, isStop, { labels, comments }, { log }) {
 // (`waiting`) and the epic its run belongs to (`epic`). `isOwnOnly`: a dead run's, which speaks for the ticket only in place
 // of this machine's own working or idle comment, or, when it checked the pull request `pr` again, of its ready comment. An
 // `idle` with `waitsFor` says which ticket this one waits for, and one with `endsWaitFor` that it does so no longer, with
-// the label that has it run again.
+// the label that has it run again. `isStopped`: a person stopped the run.
 // Returns { status, ... } where status is one of applied, said (this result stands on the ticket already), stale, refused
 // (claimed by another machine), not-owner (another machine claimed it since), not-allowed (the table forbids it from the
 // current lane), not-own (isOwnOnly), nobody-asked (waitsFor: readBlocker, `why`), not-waiting (neither comment nor card changed), no-issue, out-of-scope (the ticket is not on the team's board: nothing is moved or written), hands-off

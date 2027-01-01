@@ -10,13 +10,15 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { adfToMd, htmlToMd, mdToAdf, mdToHtml, mdToWiki, wikiToMd } from '../lib/trackers/markdown.mjs';
+import { adfToMd, htmlToMd, keepBlocks, mdToAdf, mdToHtml, mdToWiki, wikiToMd } from '../lib/trackers/markdown.mjs';
 import { TrackerError, trackerFor, trackerType } from '../lib/trackers/index.mjs';
 import { expandEnv, laneOf } from '../lib/trackers/shared.mjs';
 import { metaBlock, splitDescription } from '../lib/trackers/azure-boards.mjs';
 import { githubTracker } from '../lib/trackers/github.mjs';
 import { fetchTickets, readMeta, ticketDir, ticketFile } from '../lib/source.mjs';
-import { newCommand } from '../lib/ticket-commands.mjs';
+import { newCommand, publishCommand } from '../lib/ticket-commands.mjs';
+import { extractDecisions, upsertDecisions } from '../lib/escalation.mjs';
+import { ticketSha } from '../../pipeline/lib/stories.mjs';
 import { SETTLED, applyEvent } from '../lib/flow.mjs';
 import { syncEpicColumns } from '../lib/board.mjs';
 import { readEpicEvidence, upsertEpicEvidence } from '../lib/epics.mjs';
@@ -111,6 +113,56 @@ describe('Markdown conversion', () => {
 });
 
 // ---------------------------------------------------------------------------------------------
+// What people make in Jira and Markdown has no word for.
+const p = (...content) => ({ type: 'paragraph', content: content.map((c) => (typeof c === 'string' ? { type: 'text', text: c } : c)) });
+const TASKS = { type: 'taskList', attrs: { localId: 't' }, content: [{ type: 'taskItem', attrs: { localId: 'a', state: 'DONE' }, content: [{ type: 'text', text: 'Agree on the limit' }] }] };
+const PANEL = { type: 'panel', attrs: { panelType: 'warning' }, content: [p('Mind the limit.'), p('It is 5.')] };
+const CARD = p('See ', { type: 'inlineCard', attrs: { url: 'https://acme.example/design' } });
+const MACRO = { type: 'extension', attrs: { extensionType: 'com.acme', extensionKey: 'diagram' } };
+const WRITTEN = { type: 'doc', version: 1, content: [MACRO, { type: 'heading', attrs: { level: 2, localId: 'h' }, content: [{ type: 'text', text: 'Goal' }] }, PANEL, TASKS, CARD, p(), p('Nothing else. ')] };
+
+describe('a description keeps what people made of it', () => {
+  const md = adfToMd(WRITTEN);
+  const notes = '## Implementation Notes\n\n* **Branch:** `feat/x`';
+
+  it('text added at the end leaves every block before it as it was', () => {
+    assert.deepEqual(keepBlocks(WRITTEN, `${md.trimEnd()}\n\n${notes}\n`).content, [...WRITTEN.content, ...mdToAdf(notes).content]);
+  });
+
+  it('a block whose text changed is written anew, one that is gone goes, and the others stay', () => {
+    const { content } = keepBlocks(WRITTEN, md.replace('## Goal', '## The goal').replace(/^\* \[x\].*\n/m, ''));
+    assert.deepEqual(content, [MACRO, { type: 'heading', attrs: { level: 2 }, content: [{ type: 'text', text: 'The goal' }] }, PANEL, CARD, p(), p('Nothing else. ')]);
+  });
+
+  it('blocks that moved stay as they were, and of two with the same text the one that is left is the later one', () => {
+    const same = [p('Given a user'), TASKS, CARD, { ...p('Given a user'), marks: [{ type: 'alignment', attrs: { align: 'end' } }] }];
+    const [one, tasks, card, two] = same.map((b) => adfToMd({ content: [b] }));
+    const keep = (...texts) => keepBlocks({ content: same }, texts.join('\n')).content;
+    assert.deepEqual(keep(card, one, tasks, two), [same[2], same[3], same[1], same[0]]);
+    assert.deepEqual(keep('Given an admin\n', tasks, card, two), [p('Given an admin'), ...same.slice(1)]);
+  });
+
+  it('whatever a person writes about fences takes nothing in that follows it', () => {
+    const code = (text, language) => ({ type: 'codeBlock', attrs: language ? { language } : {}, content: [{ type: 'text', text }] });
+    const list = (block) => ({ type: 'orderedList', attrs: { order: 1 }, content: [{ type: 'listItem', content: [block] }] });
+    for (const odd of [list(code('npm i\n\nnpm test', 'bash')), list(list(code('x'))), code('a\n\n```\n\nb'), p('``` some text'), p('```'), p('~~~'), p('one', { type: 'hardBreak' }, '```js'), p({ type: 'text', text: 'a `` b', marks: [{ type: 'code' }] })]) {
+      const was = { type: 'doc', version: 1, content: [odd, TASKS, CARD, PANEL] };
+      assert.deepEqual(keepBlocks(was, `${adfToMd(was)}\n${notes}\n`).content, [...was.content, ...mdToAdf(notes).content], JSON.stringify(odd));
+    }
+    assert.deepEqual(mdToAdf(adfToMd({ content: [p('```')] })).content, [p('```')]);
+  });
+
+  it('a text inside a code block is no block of its own', () => {
+    const was = { type: 'doc', version: 1, content: [p('one')] };
+    const text = '```\na\n\none\n\nb\n```\n\none\n';
+    assert.deepEqual(keepBlocks(was, text), mdToAdf(text));
+  });
+
+  it('no description before: the text as it converts', () => {
+    assert.deepEqual(keepBlocks(null, notes), mdToAdf(notes));
+  });
+});
+
 describe('tracker choice and shared helpers', () => {
   it('follows tracker.type, then the code host, and defaults to GitHub', () => {
     assert.equal(trackerType({}), 'github');
@@ -188,6 +240,122 @@ describe('Jira Cloud (REST v3, ADF)', () => {
     const parsed = tracker.format.parse(t);
     assert.equal(parsed.edited, true);
     assert.equal(parsed.meta.key, 'PROMO-3', 'the metadata survives the edit');
+  });
+
+  // A ticket a person wrote, fetched into a checkout, and what `board publish` and `board fetch` make of it.
+  async function written(key) {
+    const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'jira-publish-')));
+    temps.push(root);
+    const config = { ...baseConfig({ type: 'jira', deployment: 'cloud', url: fake.url, project: 'SHOP', auth: { user: '${TRACKER_TEST_JIRA_USER}', token: '${TRACKER_TEST_JIRA_TOKEN}' } }), root, tickets: { dir: '.factory/state/board', repo: null } };
+    await fake.seed({ issues: { [key]: { key, id: key.slice(5), fields: { summary: 'Limit', description: WRITTEN, issuetype: { name: 'Story' }, labels: [], status: { name: 'Testing', statusCategory: { key: 'indeterminate' } }, updated: '2026-11-01T00:00:00Z', issuelinks: [] } } } });
+    const file = ticketFile(config, key);
+    const said = [];
+    const quietly = (run) => {
+      const real = [console.log, console.error];
+      console.log = console.error = (m) => said.push(m);
+      try {
+        return run();
+      } finally {
+        [console.log, console.error] = real;
+      }
+    };
+    const edit = async (change) => {
+      const issue = (await fake.state()).issues[key];
+      change(issue.fields);
+      await fake.seed({ issues: { [key]: issue } });
+    };
+    return {
+      file,
+      said,
+      edit,
+      text: () => fs.readFileSync(file, 'utf8'),
+      fetch: (options) => fetchTickets(config, [key], { log: (m) => said.push(m), ...options })[0].status,
+      fileOf: (other) => ticketFile(config, other),
+      create: (story) => quietly(() => newCommand(config, { file: story })),
+      publish: (other = key) => quietly(() => publishCommand(config, { key: other })),
+      description: async () => (await fake.state()).issues[key].fields.description.content,
+    };
+  }
+
+  it('the notes reach a ticket a person wrote after the factory commented on it, and nothing of theirs changes', async () => {
+    const t = await written('SHOP-61');
+    assert.equal(t.fetch(), 'fetched');
+    const before = t.text();
+    fs.appendFileSync(t.file, '\n## Implementation Notes\n\n- **Branch:** `feat/x`\n');
+    await t.edit((f) => (f.updated = '2026-11-02T00:00:00Z'));
+    assert.equal(t.publish(), 0, t.said.join('\n'));
+    const after = await t.description();
+    assert.deepEqual(after.slice(0, WRITTEN.content.length), WRITTEN.content);
+    assert.deepEqual(after.slice(WRITTEN.content.length).map((b) => b.type), ['heading', 'bulletList'], 'no heading with the key and title');
+    assert.equal(t.fetch({ refresh: true }), 'fetched');
+    assert.equal(ticketSha(t.text()), ticketSha(before), 'a test plan made from it still holds');
+    // The notes change again, and then a person's text does.
+    fs.writeFileSync(t.file, t.text().replace('feat/x', 'feat/y'));
+    assert.equal(t.publish(), 0, t.said.join('\n'));
+    assert.match(JSON.stringify(await t.description()), /feat\/y/);
+    assert.deepEqual((await t.description()).slice(0, WRITTEN.content.length), WRITTEN.content);
+    await t.edit((f) => f.description.content.push(p('And one more thing.')));
+    fs.appendFileSync(t.file, '- more\n');
+    assert.equal(t.publish(), 1);
+    assert.match(t.said.at(-1), /changed on Jira since it was fetched/);
+    assert.match(JSON.stringify(await t.description()), /And one more thing/);
+  });
+
+  it('a tracker that gives a text back in its own spelling does not count as a person\'s change', async () => {
+    const t = await written('SHOP-62');
+    t.fetch();
+    await fake.seed({ completesDocuments: true });
+    for (const note of ['\n## Implementation Notes\n\n- one\n', '- two, in **`src/limit.ts`**, see <https://acme.example/b>\n', '- three, **keep `x` on**, **[the plan](https://acme.example/p)**, ~~`old`~~\n', '- four\n']) {
+      fs.appendFileSync(t.file, note);
+      assert.equal(t.publish(), 0, t.said.join('\n'));
+    }
+    await fake.seed({ completesDocuments: false });
+    assert.match(tracker.tickets.get('SHOP-62').body, /^\* one\n\* two, in `src\/limit\.ts`/m, 'Jira has no bold code');
+  });
+
+  it('a ticket the factory made can be published after an edit, in whatever spelling the tracker keeps', async () => {
+    await fake.seed({ completesDocuments: true });
+    const t = await written('SHOP-65');
+    const story = path.join(path.dirname(t.file), 'new.md');
+    fs.mkdirSync(path.dirname(story), { recursive: true });
+    fs.writeFileSync(story, '# PROMO-9: Limit\n\n- one, with **`POST /limit`** and <https://acme.example/c>\n');
+    assert.equal(t.create(story), 0, t.said.join('\n'));
+    fs.appendFileSync(t.fileOf('PROMO-9'), '- two\n');
+    assert.equal(t.publish('PROMO-9'), 0, t.said.join('\n'));
+    await fake.seed({ completesDocuments: false });
+  });
+
+  it('an answer under Decisions keeps the description, and is no part of the story; a text a person adds below it is', async () => {
+    const t = await written('SHOP-63');
+    t.fetch();
+    const before = t.text();
+    tracker.tickets.update('SHOP-63', { body: upsertDecisions(tracker.tickets.get('SHOP-63').body, { round: 1, by: 'ann', at: 't', answers: [{ id: 'Q1', title: 'Which?', said: 'This' }] }) });
+    assert.deepEqual((await t.description()).slice(0, WRITTEN.content.length), WRITTEN.content);
+    assert.equal(t.fetch({ refresh: true }), 'fetched');
+    assert.equal(t.text(), before);
+    await t.edit((f) => f.description.content.push(PANEL, TASKS, CARD, p('Below it.')));
+    t.fetch({ refresh: true });
+    assert.equal(t.text(), `${before}\n${adfToMd({ content: [PANEL, TASKS, CARD, p('Below it.')] })}`);
+    fs.appendFileSync(t.file, '\n## Implementation Notes\n\n- one\n');
+    assert.equal(t.publish(), 0, t.said.join('\n'));
+    const body = tracker.tickets.get('SHOP-63').body;
+    assert.match(extractDecisions(body), /Which\?/);
+    assert.deepEqual((await t.description()).slice(0, WRITTEN.content.length + 4), [...WRITTEN.content, PANEL, TASKS, CARD, p('Below it.')]);
+  });
+
+  it('notes that are not published yet stay when only comments or answers came; the answers are read', async () => {
+    const t = await written('SHOP-64');
+    t.fetch();
+    fs.appendFileSync(t.file, '\n## Implementation Notes\n\n- one\n');
+    const local = t.text();
+    tracker.tickets.update('SHOP-64', { body: upsertDecisions(tracker.tickets.get('SHOP-64').body, { round: 1, by: 'ann', at: 't', answers: [{ id: 'Q1', title: 'Which?', said: 'This' }] }) });
+    await t.edit((f) => (f.updated = '2026-11-03T00:00:00Z'));
+    assert.equal(t.fetch(), 'unchanged');
+    assert.equal(t.text(), local);
+    assert.match(fs.readFileSync(path.join(path.dirname(t.file), 'decisions.md'), 'utf8'), /Which\?/);
+    await t.edit((f) => Object.assign(f, { updated: '2026-11-04T00:00:00Z' }).description.content.unshift(p('New.')));
+    assert.equal(t.fetch(), 'conflict');
+    assert.match(t.said.at(-1), /changed on Jira and has unpublished local edits/);
   });
 
   it('comments: hidden markers in a comment property, upsert by marker, pagination', async () => {
@@ -339,6 +507,25 @@ describe('Jira Data Center (REST v2, wiki markup, self-hosted base path)', () =>
     assert.equal(results[0].status, 'fetched', results[0].message);
     assert.equal(fs.readFileSync(ticketFile(config, 'SHOP-9'), 'utf8'), '# SHOP-9: Native story\n\n## Goal\n\n* one\n* two\n');
     assert.equal(readMeta(config, 'SHOP-9').issue.number, 'SHOP-9');
+    fs.appendFileSync(ticketFile(config, 'SHOP-9'), '\n## Implementation Notes\n\n- one\n');
+    const log = console.log;
+    const said = [];
+    console.log = (m) => said.push(m);
+    try {
+      assert.equal(publishCommand(config, { key: 'SHOP-9' }), 0);
+      const published = (await fake.state()).issues['SHOP-9'];
+      assert.equal(published.fields.description.trimEnd(), 'h2. Goal\n\n* one\n* two\n\nh2. Implementation Notes\n\n* one');
+      // Wiki markup cannot be kept block by block, so what Markdown has no word for is not rewritten.
+      const panel = `${published.fields.description}\n{panel:title=Mind}{color:red}Staff{color}{panel}`;
+      await fake.seed({ issues: { 'SHOP-9': { ...published, fields: { ...published.fields, description: panel } } } });
+      fetchTickets(config, ['SHOP-9'], { refresh: true });
+      fs.appendFileSync(ticketFile(config, 'SHOP-9'), '- two\n');
+      assert.equal(publishCommand(config, { key: 'SHOP-9' }), 0);
+      assert.equal((await fake.state()).issues['SHOP-9'].fields.description, panel);
+    } finally {
+      console.log = log;
+    }
+    assert.match(said.at(-1), /SHOP-9: its description has formatting .* Jira would lose; not published/);
   });
 });
 
@@ -958,6 +1145,13 @@ describe('Azure Boards (Azure DevOps Server base path)', () => {
     assert.ok(tracker.tickets.history(story.id).includes(TEMPLATE));
     assert.equal(tracker.tickets.setParent(story.id, blocker.id), true);
     assert.equal(tracker.tickets.parent(story.id).id, blocker.id);
+  });
+
+  it('what a person formatted in a ticket the factory made is not rewritten', async () => {
+    const meta = { key: 'K-1', sourceHash: 'x' };
+    const survives = (html) => tracker.format.survives({ raw: { fields: { 'System.Description': `${html}${metaBlock(meta)}` } } });
+    assert.equal(survives(mdToHtml(TEMPLATE)), true);
+    assert.equal(survives(`${mdToHtml(TEMPLATE)}<p><u>Only</u> for <span style="color:red">staff</span></p>`), false);
   });
 
   it('the metadata block survives a person editing the description', () => {

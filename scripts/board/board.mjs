@@ -63,10 +63,11 @@ Cards
                                 claim the cards for this machine (In Progress); refused when another
                                 machine holds one in In Progress or Testing, unless --takeover;
                                 --force re-claims a card in Pending Review or Done (run it again)
-  event <story> <${CARD_EVENTS.join('|')}> [--id <id>] [--for <story> [--epic <epic>]] [--own [--pr <url>]] [--force] [--takeover]
+  event <story> <${CARD_EVENTS.join('|')}> [--id <id>] [--for <story> [--epic <epic>]] [--own [--pr <url>]] [--stopped] [--force] [--takeover]
                                 apply a pipeline event to the card (idle: a run ended without a result);
                                 what people hear goes through \`review\` or \`fail\`. idle --for says which
-                                ticket this one waits for, and exits 3 when nobody is asked there
+                                ticket this one waits for, and exits 3 when nobody is asked there; idle --stopped
+                                (a person stopped the run) never moves it to Ready
   fail <story> [--id <id>] [--waiting K1,K2] [--epic <epic>] [--own [--pr <url>]]
                                 Failed lane, needs-human label and the failure comment from the
                                 story's implement run record: up to 3 questions for a human (Sonnet),
@@ -278,7 +279,7 @@ async function main() {
         console.error(`Unknown event "${type}"; use one of ${CARD_EVENTS.join(', ')}${type === 'failed' ? ', or `board fail`, which says why' : ''}.`);
         return 2;
       }
-      const r = applyStoryEvent(config, story, { type, id: str(flags.id), force: Boolean(flags.force), takeover: Boolean(flags.takeover), waitsFor: str(flags.for)?.toUpperCase() ?? null, epic: str(flags.epic), isOwnOnly: Boolean(flags.own), pr: str(flags.pr) });
+      const r = applyStoryEvent(config, story, { type, id: str(flags.id), force: Boolean(flags.force), takeover: Boolean(flags.takeover), waitsFor: str(flags.for)?.toUpperCase() ?? null, epic: str(flags.epic), isOwnOnly: Boolean(flags.own), isStopped: Boolean(flags.stopped), pr: str(flags.pr) });
       if (r.status === 'nobody-asked') {
         console.error(`${r.why}.`);
         return 3;

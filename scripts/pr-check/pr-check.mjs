@@ -522,7 +522,7 @@ function publishTickets(config, ctx) {
   const board = path.join(INSTALL_ROOT, 'scripts/board/board.mjs');
   for (const t of ctx.tickets ?? []) {
     const p = spawnSync(process.execPath, [board, 'publish', t.key], { cwd: ctx.workRoot, encoding: 'utf8', env: { ...process.env, PIPELINE_ROOT: ctx.workRoot } });
-    log(`${t.key}: ${p.status === 0 ? 'ticket published with the updated notes' : `ticket not published (${String(p.stderr || p.stdout).trim().split('\n').pop()})`}`);
+    log(`${t.key}: ${p.status === 0 && !/not published/.test(p.stdout) ? 'ticket published with the updated notes' : `ticket not published (${String(p.stderr || p.stdout).trim().split('\n').pop()})`}`);
   }
 }
 

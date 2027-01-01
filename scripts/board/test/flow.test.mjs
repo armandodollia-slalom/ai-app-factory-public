@@ -1188,6 +1188,21 @@ test('a ticket waits only where somebody is asked or another machine works, and 
   }
 });
 
+test('a run that ends leaves a ticket whose answer it did not take to the next one; one a person stopped stays where it is', () => {
+  for (const [isStopped, column] of [[false, 'Ready'], [true, 'In Progress']]) {
+    const f = fixture();
+    try {
+      steps(f, claim());
+      f.edit((st) => st.issues[12].labels.push('escalation-resolved'));
+      assert.deepEqual(steps(f, { type: 'idle', isStopped }), ['applied']);
+      assert.equal(f.gh().issues[12].column, column);
+      assert.match(said(f)[0].body, IDLE);
+    } finally {
+      f.cleanup();
+    }
+  }
+});
+
 test('what a dead run says needs its own working comment; idle never changes another machine\'s', () => {
   const dead = (pr) => ({ ...failed('stop:dead'), isOwnOnly: true, pr });
   const f = fixture();

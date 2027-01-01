@@ -127,6 +127,11 @@ function indexLag(jql, issue) {
 // An uploader as the attachment field gives it: Cloud names the account id only, Data Center the key and the name.
 const authorOf = (who) => (state.deployment === 'Cloud' ? { accountId: who.accountId } : { key: who.key, name: who.name });
 
+// Jira completes the document it is given, so what it gives back is not what was sent.
+function completeDocument({ fields }) {
+  if (state.completesDocuments) fields.description?.content?.forEach((b, i) => (b.attrs = { localId: `l${i}`, ...b.attrs }));
+}
+
 // Cloud alone takes a comment's properties with its text; Data Center has a call of their own.
 function commentProperties(id, { properties = [] }) {
   if (state.deployment === 'Cloud' && properties.length) state.commentProps[id] = Object.fromEntries(properties.map((x) => [x.key, x.value]));
@@ -167,6 +172,7 @@ function jira(method, p, q, body) {
     const n = Object.keys(state.issues).length + 1;
     const key = `${body.fields.project.key}-${n}`;
     state.issues[key] = { key, id: String(10000 + n), fields: { summary: body.fields.summary, description: body.fields.description ?? null, issuetype: body.fields.issuetype, labels: body.fields.labels ?? [], status: statusObj('Backlog'), parent: body.fields.parent ?? null, customfield_10014: body.fields.customfield_10014 ?? null, updated: new Date().toISOString(), issuelinks: [], attachment: [], assignee: null, ...Object.fromEntries(Object.entries(body.fields).filter(([k]) => k.startsWith('customfield_'))) } };
+    completeDocument(state.issues[key]);
     return { status: 201, body: { id: state.issues[key].id, key, self: `${site}/rest/api/${v[1]}/issue/${key}` } };
   }
   if (path === '/issueLink' && method === 'POST') {
@@ -190,6 +196,7 @@ function jira(method, p, q, body) {
   }
   if (!sub && method === 'PUT') {
     Object.assign(issue.fields, body.fields ?? {});
+    completeDocument(issue);
     for (const op of body.update?.labels ?? []) {
       if (op.add) issue.fields.labels = [...new Set([...issue.fields.labels, op.add])];
       if (op.remove) issue.fields.labels = issue.fields.labels.filter((l) => l !== op.remove);

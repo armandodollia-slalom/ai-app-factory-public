@@ -300,7 +300,8 @@ function mdBlock(b) {
     case 'heading':
       return `${'#'.repeat(b.level)} ${mdInline(b.children)}`;
     case 'paragraph':
-      return mdInline(b.children);
+      // A line of text that reads as a fence would take in all that follows.
+      return mdInline(b.children).replace(/^\s*(?=(`{3,}|~{3,})\s*[^`\s]*\s*$)/gm, '$&\\');
     case 'rule':
       return '---';
     case 'code': {
@@ -379,6 +380,65 @@ function mdText(text) {
 export function mdToAdf(markdown) {
   return { version: 1, type: 'doc', content: parseMarkdown(markdown).map(adfBlock) };
 }
+
+// The blocks of a Markdown text as strings: what blank lines part, a fenced one whole (parseBlocks, also as a list's first).
+function chunksOf(markdown) {
+  const chunks = [[]];
+  let fence = null;
+  for (const line of String(markdown).replace(/\r\n/g, '\n').split('\n')) {
+    if (fence) {
+      if (line.trim().startsWith(fence) && /^\s*[`~]+\s*$/.test(line)) fence = null;
+      chunks.at(-1).push(line);
+      continue;
+    }
+    fence = FENCE.exec(line.replace(/^(\s*([*+-]|\d{1,9}[.)])\s+)+/, ''))?.[2] ?? null;
+    if (!isBlank(line)) chunks.at(-1).push(line);
+    else if (chunks.at(-1).length) chunks.push([]);
+  }
+  return chunks.filter((c) => c.length).map((c) => c.join('\n').trimEnd());
+}
+
+// The document for `markdown`, with every block of the document `was` whose text is still there taken over as it is, also
+// when it stands somewhere else now. Markdown has no word for much of what people make in Jira (checkboxes, smart links,
+// panels, macros), so a description that is written back whole loses it. A block that has no Markdown at all stays behind
+// the one before it: nobody can have taken it out.
+export function keepBlocks(was, markdown) {
+  const wanted = chunksOf(markdown);
+  const blocks = (was?.content ?? []).map((block) => ({ block, chunks: chunksOf(adfToMd({ content: [block] })) }));
+  const content = [];
+  let fresh = [];
+  const writeFresh = () => {
+    content.push(...mdToAdf(fresh.join('\n\n')).content);
+    fresh = [];
+  };
+  const take = (index) => content.push(...blocks.splice(index, 1).map((b) => b.block));
+  // The textless blocks from `index` on, up to the next one with a text.
+  const takeTextless = (index) => {
+    while (blocks[index] && !blocks[index].chunks.length) take(index);
+  };
+  takeTextless(0);
+  // Where the last block taken over stood: of two with the same text, the next one is meant.
+  let next = 0;
+  for (let at = 0; at < wanted.length; ) {
+    const isHere = ({ chunks }) => chunks.length && chunks.every((c, i) => c === wanted[at + i]);
+    const later = blocks.findIndex((b, i) => i >= next && isHere(b));
+    const index = later < 0 ? blocks.findIndex(isHere) : later;
+    if (index < 0) {
+      fresh.push(wanted[at++]);
+      continue;
+    }
+    writeFresh();
+    at += blocks[index].chunks.length;
+    take(index);
+    takeTextless(index);
+    next = index;
+  }
+  writeFresh();
+  return { version: 1, type: 'doc', content: [...content, ...blocks.filter((b) => !b.chunks.length).map((b) => b.block)] };
+}
+
+// Markdown in one spelling (`*` for `-`, `**` for `__`), to compare what a tracker gives back with what it was given.
+export const canonical = (markdown) => renderMarkdown(parseMarkdown(markdown));
 
 const adfText = (text, marks) => ({ type: 'text', text, ...(marks.length ? { marks } : {}) });
 
