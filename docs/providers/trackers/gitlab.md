@@ -29,6 +29,7 @@
 | `parentChild` | partial | an epic lists its children in its body; children name the epic in a label |
 | `attachments` | partial | files are linked from the repository's storage branch |
 | `commentEdit` | yes | nothing to change |
+| `commentDelete` | yes | nothing to change |
 | `bodyHistory` | no | a ticket edited after it was verified is fetched as it is now, and the plan is verified again |
 | `archive` | no | an abandoned ticket stays in its lane, closed |
 | `labels` | yes | nothing to change |

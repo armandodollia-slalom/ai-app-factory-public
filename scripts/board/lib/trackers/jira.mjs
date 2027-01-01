@@ -44,7 +44,7 @@ const sha = (s) => createHash('sha256').update(typeof s === 'string' ? s : JSON.
 
 // What Jira can do for the harness (providers/contracts.mjs CAPABILITIES.tracker). No archive (a closed ticket stays in
 // its column); the description history is the changelog.
-export const CAPABILITIES = { boardLanes: true, customFields: true, parentChild: true, attachments: true, commentEdit: true, bodyHistory: true, archive: false, labels: true, assignees: true };
+export const CAPABILITIES = { boardLanes: true, customFields: true, parentChild: true, attachments: true, commentEdit: true, commentDelete: true, bodyHistory: true, archive: false, labels: true, assignees: true };
 
 export function jiraTracker(config, { send, sleep = sleepSync } = {}) {
   const t = config.tracker ?? {};
@@ -387,7 +387,7 @@ export function jiraTracker(config, { send, sleep = sleepSync } = {}) {
       const page = call('GET', `/issue/${enc(key)}/comment?startAt=${startAt}&maxResults=100&expand=properties`);
       for (const c of page?.comments ?? []) {
         const markers = (c.properties ?? []).find((p) => p.key === MARKER_PROPERTY)?.value?.markers ?? [];
-        out.push({ id: c.id, author: c.author?.accountId ?? c.author?.name ?? c.author?.displayName ?? null, body: joinMarkers(fromBody(c.body).trimEnd(), markers), createdAt: c.created ?? null, url: `${base}/browse/${key}?focusedCommentId=${c.id}` });
+        out.push({ id: c.id, author: c.author?.accountId ?? c.author?.name ?? c.author?.displayName ?? null, body: joinMarkers(fromBody(c.body).trimEnd(), markers), createdAt: c.created ?? null, url: `${base}/browse/${key}?focusedCommentId=${c.id}`, ...(c.parentId ? { parent: String(c.parentId) } : {}) });
       }
       startAt += page?.comments?.length ?? 0;
       if (!page?.comments?.length || startAt >= (page.total ?? 0)) break;
@@ -395,12 +395,15 @@ export function jiraTracker(config, { send, sleep = sleepSync } = {}) {
     return out;
   }
 
-  function writeComment(key, commentId, body) {
+  // Cloud takes the markers with the text, so a run that dies never leaves a comment without them. Data Center needs a call of its own.
+  function writeComment(key, commentId, body, { quiet = false } = {}) {
     const { markers, text } = splitMarkers(body);
-    const payload = { body: toBody(text) };
-    const c = commentId ? call('PUT', `/issue/${enc(key)}/comment/${enc(commentId)}`, payload) : call('POST', `/issue/${enc(key)}/comment`, payload);
+    const isMarked = markers.length > 0 || Boolean(commentId);
+    const inOneCall = isMarked && kind() === 'cloud';
+    const payload = { body: toBody(text), ...(inOneCall ? { properties: [{ key: MARKER_PROPERTY, value: { markers } }] } : {}) };
+    const c = commentId ? call('PUT', `/issue/${enc(key)}/comment/${enc(commentId)}${quiet ? '?notifyUsers=false' : ''}`, payload) : call('POST', `/issue/${enc(key)}/comment`, payload);
     const cid = c?.id ?? commentId;
-    if (markers.length || commentId) call('PUT', `/comment/${enc(cid)}/properties/${enc(MARKER_PROPERTY)}`, { markers });
+    if (isMarked && !inOneCall) call('PUT', `/comment/${enc(cid)}/properties/${enc(MARKER_PROPERTY)}`, { markers });
     return cid;
   }
 
@@ -417,7 +420,15 @@ export function jiraTracker(config, { send, sleep = sleepSync } = {}) {
     return { id: cid, url: `${base}/browse/${key}?focusedCommentId=${cid}`, created: true };
   }
 
-  const editComment = (id, commentId, body) => writeComment(assertWritable(find(id) ?? id), commentId, body);
+  // `was`: the comment as its caller read it. A comment the factory wrote (it has its hidden markers) that still says that
+  // may be corrected or deleted in a hands-off status too. Every other write there is refused.
+  function writableCommentsTicket(id, commentId, was) {
+    const key = find(id) ?? id;
+    const isOwn = was != null && splitMarkers(was).markers.length > 0 && comments(assertInScope(key)).some((c) => c.id === commentId && c.body === was);
+    return isOwn ? key : assertWritable(key);
+  }
+  const editComment = (id, commentId, body, { was = null, quiet = false } = {}) => writeComment(writableCommentsTicket(id, commentId, was), commentId, body, { quiet });
+  const deleteComment = (id, commentId, { was = null } = {}) => call('DELETE', `/issue/${enc(writableCommentsTicket(id, commentId, was))}/comment/${enc(commentId)}`);
 
   // Attachments: multipart upload (X-Atlassian-Token: no-check).
   function attach(id, { name, data, file }) {
@@ -569,7 +580,7 @@ export function jiraTracker(config, { send, sleep = sleepSync } = {}) {
     capabilities: CAPABILITIES,
     traits: { keyFromTitle: false, blockBody: false, ticketNoun: 'issue' },
     setupSteps: () => [
-      'Credentials: Jira Cloud uses an account e-mail and an API token (id.atlassian.com > Security > API tokens): set `tracker.auth.user` to `${JIRA_EMAIL}` and `tracker.auth.token` to `${JIRA_API_TOKEN}`. Jira Data Center uses a personal access token only (`tracker.auth.token`, Bearer). The account needs Browse projects, Create issues, Edit issues, Transition issues, Add comments and Create attachments on the project.',
+      'Credentials: Jira Cloud uses an account e-mail and an API token (id.atlassian.com > Security > API tokens): set `tracker.auth.user` to `${JIRA_EMAIL}` and `tracker.auth.token` to `${JIRA_API_TOKEN}`. Jira Data Center uses a personal access token only (`tracker.auth.token`, Bearer). The account needs Browse projects, Create issues, Edit issues, Transition issues, Add comments, Delete own comments and Create attachments on the project (without Delete own comments, a comment that no longer holds is cut to one line).',
       'Set `tracker.url` (the site, https://<name>.atlassian.net, or the Data Center base URL), `tracker.project` (the project key) and `tracker.board.id` (the board the team uses; `factory board guide` cannot list boards without credentials).',
       'Lanes: map each pipeline lane to an existing workflow status in `tracker.lanes`, or a lane the workflow has no status for (Failed) to a status plus a label, `{ "label", "status" }`. A missing status is added to the workflow by a Jira administrator; setup never edits a workflow.',
       'Types: `tracker.types` to the project\'s issue types (Epic, Story, Bug, Task). Fields: `tracker.fields` to custom field ids (customfield_10050) for severity, impact, complexity, fixRisk, confidence and reopens; a Jira administrator creates missing ones (setup lists them).',
@@ -593,7 +604,7 @@ export function jiraTracker(config, { send, sleep = sleepSync } = {}) {
       const me = call('GET', '/myself');
       return { login: me.emailAddress ?? me.name ?? me.displayName, id: me.accountId ?? me.key ?? me.name };
     },
-    tickets: { get, find, list, search: searchTickets, create, update, children, parent: parentOf, setParent, comment, comments, editComment, attach, attachments, download, link, history: () => { throw new UnsupportedError('Jira keeps no copy of earlier descriptions the factory can read back; the cached history folder (.factory/state/board/<KEY>/history) is used instead'); } },
+    tickets: { get, find, list, search: searchTickets, create, update, children, parent: parentOf, setParent, comment, comments, editComment, deleteComment, attach, attachments, download, link, history: () => { throw new UnsupportedError('Jira keeps no copy of earlier descriptions the factory can read back; the cached history folder (.factory/state/board/<KEY>/history) is used instead'); } },
     labels: { ensure: () => false },
     format: {
       limit: JIRA_BODY_LIMIT,

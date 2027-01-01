@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
-import { API_EVIDENCE_DEFAULTS, cardValuesIn, cleanEvidenceText, cleanExchange, evidenceSection, isPaymentCardNumber, isPaymentExchange, PAYMENT_WITHHELD, reproductionComment, requestBlock, responseBlock } from '../lib/api-evidence.mjs';
+import { API_EVIDENCE_DEFAULTS, cardValuesIn, cleanEvidenceText, cleanExchange, evidenceSection, isPaymentCardNumber, isPaymentExchange, PAYMENT_WITHHELD, reproductionText, requestBlock, responseBlock } from '../lib/api-evidence.mjs';
 import { redactText } from '../../pipeline/lib/redact.mjs';
 
 // A Luhn-valid number of `len` digits that starts with `prefix`.
@@ -484,16 +484,16 @@ test('by default a payment exchange publishes its method, path without the query
   assert.equal(shown.path, '/api/catalog/items?pageSize=10');
   assert.equal(shown.responseBody, catalog.responseBody);
   assert.deepEqual(shown.responseHeaders, [['content-type', 'application/json']]);
-  // The evidence still shows the calls and statuses: the PR section and the ticket comment say the bodies were withheld.
+  // The evidence still shows the calls and statuses: the PR section and the reproduction say the bodies were withheld.
   const ev = { ok: true, pairs: [{ before: c, after: { ...c, status: 201 } }, { before: shown, after: shown }] };
   const prose = { preconditions: 'Signed in.', steps: ['Create an order', 'List the catalog'], difference: ['400 before, 201 after', 'unchanged'], wrong: ['it is refused', 'nothing'] };
-  const section = evidenceSection([{ key: 'BUG-9', title: 'Create order fails', ev, prose, comment: { posted: true } }], defaults);
+  const section = evidenceSection([{ key: 'BUG-9', title: 'Create order fails', ev, prose }], defaults);
   assert.match(section, /POST \/api\/orders\n```\n\n\(bodies withheld: payment data\)/);
   assert.match(section, /HTTP 400\n```\n\n\(bodies withheld: payment data\)/);
   assert.match(section, /HTTP 201/);
   assert.match(section, /"name":"Mug"/);
   assert.deepEqual(leaks(section, [pan, holder, cvv]), []);
-  assert.match(reproductionComment('BUG-9', ev, prose), /bodies withheld: payment data/);
+  assert.match(reproductionText(ev, prose), /bodies withheld: payment data/);
   assert.match(requestBlock(c), /^```[a-z]*\nPOST \/api\/orders\n```/);
   assert.match(responseBlock(c), /HTTP 400/);
 });

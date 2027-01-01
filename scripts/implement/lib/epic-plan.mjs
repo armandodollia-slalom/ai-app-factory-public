@@ -7,6 +7,7 @@ import { followUpsSection } from './follow-ups.mjs';
 import { sideEffectsSection } from './side-effects.mjs';
 import { allowedValues, defaultSettings } from '../../pipeline/lib/settings.mjs';
 import { PR_MARKER } from '../../pipeline/lib/util.mjs';
+import { decisionsBlock } from '../../pipeline/lib/human-decisions.mjs';
 
 const fence = (text, lang = '') => `\`\`\`\`${lang}\n${String(text ?? '').replace(/\r\n/g, '\n').trimEnd()}\n\`\`\`\``;
 const ID = /^[a-z0-9][a-z0-9-]{0,39}$/;
@@ -209,7 +210,7 @@ export const noteSchema = `{
 }`;
 
 // The orchestrator's task in EPIC PLAN mode (read mode, every ticket of the epic inline).
-export function epicPlanTask({ epic, stories, mockups = [], errors = null, groups = false, maxPerGroup = null, featureGroups = false }) {
+export function epicPlanTask({ epic, stories, mockups = [], decisions = null, errors = null, groups = false, maxPerGroup = null, featureGroups = false }) {
   const lines = [
     `Plan epic ${epic.key}: ${epic.title}`,
     '',
@@ -256,6 +257,7 @@ export function epicPlanTask({ epic, stories, mockups = [], errors = null, group
     fence(epic.text ?? '(no epic body)', 'markdown'),
   ];
   for (const s of stories) lines.push('', `### Story ${s.key}${s.blockedBy?.length ? ` (blocked by ${s.blockedBy.join(', ')})` : ''}`, '', fence(s.text ?? '', 'markdown'));
+  lines.push(...decisionsBlock(decisions, 'implement'));
   if (mockups.length) lines.push('', '### Mockups', '', ...mockups.map((m) => `- ${m}`));
   if (errors?.length) lines.push('', 'Your previous note was rejected. Fix these problems and return the whole note again:', '', ...errors.map((e) => `- ${e}`));
   return lines.join('\n');

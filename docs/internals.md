@@ -216,7 +216,8 @@ What it reads:
 
 `agents/<name>.agent.md` in the factory is the single source of every agent. The stages build their prompts
 from it (`scripts/pipeline/lib/agents.mjs`), adding the repository's addendum (`.factory/agents/<name>.md`),
-its lessons and the rules every agent gets (for example never to write a credential). For interactive sessions
+its lessons and the rules every agent gets (never to write a credential, and never to write on a ticket or a pull
+request: only the harness speaks to people, with a run's result). For interactive sessions
 `factory render` also writes `.claude/agents/<name>.md` (with Claude-only settings from
 `scripts/agents-claude.json`) and `.github/agents/<name>.agent.md`; a repository can override a whole definition
 with `.factory/agents/<name>.agent.md`. `factory check` fails when a generated copy was edited. Every agent ends
@@ -242,7 +243,7 @@ its final message with `AGENT_RESULT: {json}`, which the stage parses. See [agen
 
   | Stage | What is saved | Picked up by |
   | --- | --- | --- |
-  | implement | the batch (`batch.json`) and each story's phase | session start; `factory resume` or `implement resume` ([implement](ai-pipeline/implement.md#resume-and-interrupted-runs)) |
+  | implement | the batch (`batch.json`) and each story's phase | the requeue timer, `factory resume` or `implement resume`. Session start says so ([implement](ai-pipeline/implement.md#resume-and-interrupted-runs)) |
   | review | the round in progress | the next Stop ([review](ai-pipeline/review.md#interrupted-reviews)) |
   | feature-verification | plan and automation round and feedback | session start, Stop, `factory resume` ([feature verification](ai-pipeline/feature-verification.md#crash-recovery)) |
   | pr-check | the Stop-hook waiter; manual runs after each critique and fix | session start, Stop, `factory resume` ([PR check](ai-pipeline/pr-check.md#interrupted-checks)) |

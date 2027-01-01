@@ -28,7 +28,7 @@ import { gitlabTracker } from './gitlab.mjs';
 import { linearTracker } from './linear.mjs';
 import { createCustomAdapter } from '../../../pipeline/lib/providers/custom.mjs';
 import { TRACKER_TYPES, trackerTypeFor } from '../../../pipeline/lib/products.mjs';
-import { TrackerError, isLabelledLane } from './shared.mjs';
+import { TrackerError, isLabelledLane, joinMarkers, splitEnd } from './shared.mjs';
 import { omittedNote, postOmittedSync, sendWithReduction } from '../../../pipeline/lib/hosts/refusal.mjs';
 
 export { TRACKER_TYPES };
@@ -103,9 +103,13 @@ export function withRefusalFallback(tracker) {
   }
   if (comment) {
     t.comment = (id, body, opts) => {
+      const { text, markers } = splitEnd(body);
+      // What the factory says of a ticket is found by its markers, and says what it is about, also when it is shortened.
+      const lead = markers.length ? /^## .*(?:\n+Pull request: .*)?/.exec(text)?.[0] ?? '' : '';
+      const whole = (x) => (x === text ? String(body ?? '') : joinMarkers(x.startsWith(lead) ? x : `${lead}\n\n${x}`, markers));
       let sent;
       try {
-        sent = sendWithReduction((x) => comment(id, x.body, opts), '', body ?? '', GENERIC);
+        sent = sendWithReduction((x) => comment(id, whole(x.body), opts), '', text, { ...GENERIC, note: (st) => omittedNote(st, { comments: false }) });
       } catch (error) {
         throw error.code === 'refused' && !(error instanceof TrackerError) ? Object.assign(refused(error), { attempts: error.attempts }) : error;
       }

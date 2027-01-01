@@ -69,7 +69,7 @@ const policyName = ({ configuration: { type, settings = {} } }) => settings.disp
 
 // What Azure Repos can do for the harness (providers/contracts.mjs CAPABILITIES.host). No CODEOWNERS: required
 // reviewers per path are a branch policy a person adds; no labels on the gate's terms (PR tags, partial).
-export const CAPABILITIES = { requiredChecks: true, codeOwners: 'partial', autoMerge: true, mergeHeadGuard: true, cancelAutoMerge: true, drafts: true, labels: 'partial', checkAnnotations: false, commitStatus: true, attachments: true, botIdentity: true, diff: false, reviewCommentThreads: true, stateEvents: false, resolveThreads: true, startChecks: true };
+export const CAPABILITIES = { requiredChecks: true, codeOwners: 'partial', autoMerge: true, mergeHeadGuard: true, cancelAutoMerge: true, drafts: true, labels: 'partial', checkAnnotations: false, commitStatus: true, attachments: true, botIdentity: true, diff: false, reviewCommentThreads: true, commentDelete: true, stateEvents: false, resolveThreads: true, startChecks: true };
 
 // Azure DevOps' completion strategy for a merge method; a method it has none for gets the default method's.
 const STRATEGY = { squash: 'squash', merge: 'noFastForward', rebase: 'rebase' };
@@ -230,6 +230,10 @@ export function createAzureDevopsHost(settings, deps = {}) {
         }
         const t = await api('POST', `${PR(pr)}/threads`, { body: { comments: [{ parentCommentId: 0, content: body, commentType: 1 }], status: 4 } });
         return { id: `${t?.id}/${t?.comments?.[0]?.id ?? 1}`, url: `${webBase}/pullrequest/${numOf(pr)}?discussionId=${t?.id}` };
+      },
+      async deleteComment(pr, commentId) {
+        const [thread, comment] = String(commentId).split('/');
+        await api('DELETE', `${PR(pr)}/threads/${thread}/comments/${comment}`);
       },
       async comments(pr) {
         return textComments((await threads(pr)).filter((t) => !t.threadContext)).filter(({ c }) => !isFullDescription(c)).map(({ thread, c }) => ({ id: `${thread.id}/${c.id}`, author: c.author?.uniqueName ?? c.author?.displayName ?? null, body: c.content ?? '', createdAt: c.publishedDate ?? null }));

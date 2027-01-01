@@ -1,6 +1,7 @@
 // What a PR body leaves to people (single ticket and epic): the checks by hand and the follow-ups.
 import { HAND_CHECKS_INTRO, followUpsFromPrBody, handChecksFromPrBody, withoutFollowUps } from '../../board/lib/pr-lists.mjs';
 import { findIssue } from '../../board/lib/board.mjs';
+import { amend, parseMarker } from '../../board/lib/own-comments.mjs';
 import { trackerFor } from '../../board/lib/trackers/index.mjs';
 import { leftToPeople } from '../../pipeline/lib/set-aside.mjs';
 import { escapeRe, log, sha, withMarkedSection } from '../../pipeline/lib/util.mjs';
@@ -169,16 +170,21 @@ export function correctedNote(note, left) {
   const said = [...above, ...below].some((l) => l.trim() && !l.startsWith('The factory could not check these.'));
   return [...lines.slice(0, at < 0 ? from : at), ...(now.length || said ? ['### Check by hand', ...above, ...now, ...below] : []), ...lines.slice(to)].join('\n');
 }
-// Edits it in place on the tracker, for each ticket of a PR.
+// Whether a comment's list has an undone check the factory wrote.
+const hasOwnCheck = (note, left) => note.split('\n').some((line) => wordingsOf(line.replace(/^\*/, '-'), left));
+
+// Edits it in place on the tracker, for each ticket of a PR: the factory's own comment, by its marker. Where the ticket is
+// in a status that belongs to people, only a list that has the factory's checks is corrected (`was`: editComment).
 export function correctTicketNotes(config, keys) {
   for (const key of keys) {
     try {
       const issue = findIssue(config, key);
       const { tickets } = trackerFor(config);
-      const note = issue && tickets.comments(issue.number).findLast((c) => /^## Ready for review$/m.test(c.body ?? ''));
-      const body = note?.id ? correctedNote(note.body, leftToPeople(config, keys)) : null;
+      const note = issue && tickets.comments(issue.number).findLast((c) => parseMarker(c.body) && /^## (?:Ready for review|Merged)$/m.test(c.body));
+      const left = leftToPeople(config, keys);
+      const body = note?.id ? correctedNote(note.body, left) : null;
       if (body == null || body === note.body) continue;
-      tickets.editComment(issue.number, note.id, body);
+      amend({ config, key, number: issue.number }, note, body, hasOwnCheck(note.body, left) ? { was: note.body } : {});
       log(`${key}: the ticket's checks by hand are corrected`);
     } catch (error) {
       log(`${key}: the ticket's checks by hand were not corrected (${String(error.message).split('\n')[0]})`);

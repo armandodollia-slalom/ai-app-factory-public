@@ -20,10 +20,9 @@ import { changeScope } from './api-summary.mjs';
 import { changedSpecs, keyFolder, makePreview, publishFolder, recordedTests, renderSection, slug } from './pr-video.mjs';
 import { renderVideo } from './render.mjs';
 import { appendJsonl } from '../../pipeline/lib/util.mjs';
-import { trackerFor } from '../../board/lib/trackers/index.mjs';
 import { pruneRunLocal, removeBaseCheckout } from '../../factory/lib/prune.mjs';
 import { RUN_CONDITIONS_FILE, metricsFile } from '../../pipeline/lib/state.mjs';
-import { apiEvidenceSettings, apiTestOfCase, backendBugs, cardValuesIn, cleanExchange, commentNote, evidenceSection, issueNumberOf, reproductionComment, REPRO_MARKER, scanHits, verifyApiBefore, writeProse } from './api-evidence.mjs';
+import { apiEvidenceSettings, apiTestOfCase, backendBugs, cardValuesIn, cleanExchange, evidenceSection, reproductionText, scanHits, verifyApiBefore, writeProse } from './api-evidence.mjs';
 import { baseCheckout, bugPairSettings, namesCase, testOfCase, uiBugs, verifyBefore } from './bugpair.mjs';
 import { automaticScript, caseIdOf, headlineCases, planCases, recordedEvents, scriptSettings, scriptVideos, ticketFor } from './script.mjs';
 import { resolveTools } from './tools.mjs';
@@ -289,12 +288,15 @@ function preconditionsOf(file) {
 
 // Each backend bug's evidence: the case whose base run failed inside its reproduction and whose fixed run passed it,
 // its exchanges cleaned (redacted, headers allow-listed, credentials masked, bodies truncated), the wording from the
-// narrator (checked against the recording), the ticket's "Reproduction" comment posted or edited in place, and the
-// exchanges kept in the run records.
-function backendEvidence({ root, config, key, backend, before, afterManifest, settings, runAgent, postComment, env, log, stateDir, renderDir }) {
+// narrator (checked against the recording), the "Reproduction" left for the ticket's ready comment, and the exchanges
+// kept in the run records.
+function backendEvidence({ root, config, key, backend, before, afterManifest, settings, runAgent, env, log, stateDir, renderDir }) {
   const items = [];
   const findings = [];
+  const reproductionFile = (bug) => path.join(renderDir, `${bug}.reproduction.md`);
   for (const b of backend) {
+    // An earlier delivery's says nothing about this one.
+    fs.rmSync(reproductionFile(b.key), { force: true });
     const ticket = ticketFor(root, b.key, stateDir, { env });
     const verdicts = [];
     let chosen = null;
@@ -326,30 +328,13 @@ function backendEvidence({ root, config, key, backend, before, afterManifest, se
   const { prose, runs } = writeProse({ config, bugs: ok.map((i) => ({ key: i.key, ticket: i.ticket, case: i.case, preconditions: i.preconditions, pairs: i.ev.pairs })), runAgent, log, env });
   for (const i of ok) {
     i.prose = prose[i.key];
-    const body = reproductionComment(i.key, i.ev, i.prose);
-    writeText(path.join(renderDir, `${i.key}.reproduction.md`), `${body}\n`);
-    const hits = scanHits(body, { env });
-    if (hits.length) {
-      i.comment = { posted: false, why: `the scan gate flagged ${hits.join(', ')}` };
-    } else {
-      const issue = issueNumberOf(root, i.key, stateDir);
-      try {
-        i.comment = issue ? { posted: true, ...postComment(issue, body, { marker: REPRO_MARKER(i.key) }) } : { posted: false, why: 'the ticket has no issue in the ticket cache' };
-      } catch (error) {
-        i.comment = { posted: false, why: redactText(String(error?.message ?? error).split('\n')[0], { env }).text };
-      }
-    }
-    if (!i.comment.posted) {
-      log(`${i.key}: the reproduction comment was not posted: ${i.comment.why}`);
-      findings.push({ id: `API-REPRO-COMMENT-${i.key}`, severity: 'minor', title: `The reproduction comment for ${i.key} was not posted on the ticket`, detail: i.comment.why });
-    } else if (i.comment.reduced) {
-      const dropped = (i.comment.reduced.dropped ?? []).join(', ') || 'sections';
-      log(`${i.key}: the reproduction comment was shortened by the tracker's refusal fallback (dropped: ${dropped})`);
-      findings.push({ id: `API-REPRO-COMMENT-REDUCED-${i.key}`, severity: 'minor', title: `The reproduction comment for ${i.key} was shortened on the ticket`, detail: `dropped: ${dropped}` });
-    }
-    writeText(path.join(renderDir, `${i.key}.api-evidence.json`), `${JSON.stringify({ key: i.key, case: i.caseId, base: i.ev.base, pairs: i.ev.pairs, prose: i.prose, comment: i.comment }, null, 2)}\n`);
+    const text = reproductionText(i.ev, i.prose);
+    const hits = scanHits(text, { env });
+    if (hits.length) log(`${i.key}: its reproduction stays off the ticket: the scan gate flagged ${hits.join(', ')}`);
+    else writeText(reproductionFile(i.key), `${text}\n`);
+    writeText(path.join(renderDir, `${i.key}.api-evidence.json`), `${JSON.stringify({ key: i.key, case: i.caseId, base: i.ev.base, pairs: i.ev.pairs, prose: i.prose }, null, 2)}\n`);
     try {
-      appendJsonl(metricsFile({ root, metricsDir: '.factory/metrics', ...config }, RUN_CONDITIONS_FILE), [{ ts: new Date().toISOString(), story: key, kind: 'api-reproduction', ticket: i.key, case: i.caseId, base: i.ev.base, commentPosted: Boolean(i.comment.posted), ...(i.comment.posted ? {} : { commentWhy: i.comment.why }), ...(i.comment.reduced ? { commentReduced: true, commentDropped: i.comment.reduced.dropped ?? [] } : {}), pairs: i.ev.pairs.map((p) => ({ request: `${p.before.method} ${p.before.path}`, before: p.before.status, after: p.after.status })) }]);
+      appendJsonl(metricsFile({ root, metricsDir: '.factory/metrics', ...config }, RUN_CONDITIONS_FILE), [{ ts: new Date().toISOString(), story: key, kind: 'api-reproduction', ticket: i.key, case: i.caseId, base: i.ev.base, pairs: i.ev.pairs.map((p) => ({ request: `${p.before.method} ${p.before.path}`, before: p.before.status, after: p.after.status })) }]);
     } catch {
       // never stops the evidence
     }
@@ -474,7 +459,7 @@ export async function produceLocal({ root, config, base, key, headSha, host, tic
     if (scope.video) for (const u of unloaded) for (const spec of u.specs) entries.push({ title: spec, file: spec, ok: false, failed: true, blocked: redactText(u.why, { env }).text });
     const left = fitVideos(entries, stage, settings.maxTotalMb);
     if (left.length) log(`${key}: ${left.length} evidence video(s) left out to keep the PR's videos under ${settings.maxTotalMb} MB`);
-    const api = backendEvidence({ root, config, key, backend, before, afterManifest: readJsonFile(path.join(videosDir, 'manifest.json')), settings: apiSettings, runAgent, postComment: deps.postComment ?? ((issue, body, opts) => trackerFor(config).tickets.comment(issue, body, opts)), env, log, stateDir, renderDir });
+    const api = backendEvidence({ root, config, key, backend, before, afterManifest: readJsonFile(path.join(videosDir, 'manifest.json')), settings: apiSettings, runAgent, env, log, stateDir, renderDir });
     const findings = [
       ...entries.filter((e) => e.pair?.side === 'before' && e.missing).map((e) => ({ id: `DEMO-NO-REPRO-${e.pair.key}`, severity: 'minor', title: `The bug ${e.pair.key} could not be shown before the fix`, detail: e.missing })),
       ...api.findings,
@@ -484,14 +469,13 @@ export async function produceLocal({ root, config, base, key, headSha, host, tic
     const note = scope.video ? (entries.length ? null : 'The changed e2e specs recorded no video (API-only tests have no browser, or the run failed before any test started).') : 'No demo video: this change has no browser-visible part (backend only).';
     const evidence = api.items.length ? evidenceSection(api.items, apiSettings) : '';
     const hits = scanHits(evidence, { env });
-    const commentNotes = api.items.map((i) => commentNote(i.key, i.comment, { env })).filter(Boolean);
     const evidenceText = hits.length
-      ? ['## Before the fix / After the fix', '', `Not shown: the scan gate flagged the recorded exchanges (${hits.join(', ')}).`, ...(commentNotes.length ? ['', ...commentNotes] : [])].join('\n')
+      ? `## Before the fix / After the fix\n\nNot shown: the scan gate flagged the recorded exchanges (${hits.join(', ')}).`
       : evidence;
     section([renderSection({ repo: String(host.repo), fileUrl, branch: settings.storageBranch, headSha, specs: film.specs, videos: entries, note, folder, footer: LOCAL_FOOTER }), evidenceText].filter(Boolean).join('\n\n'));
     publish({ branch: settings.storageBranch, folder, stageDir: stage, message: `Demo videos of ${key}${headSha ? ` at ${headSha.slice(0, 7)}` : ''}` });
     log(`${key}: ${entries.filter((e) => !e.blocked).length} demo video(s) published to ${settings.storageBranch}/${folder}${entries.some((e) => e.blocked) ? `; ${entries.filter((e) => e.blocked).length} not published (the section says why)` : ''}${api.items.length ? `; request evidence for ${api.items.map((i) => i.key).join(', ')}` : ''}`);
-    return { video: scope.video ? 'published' : null, entries, note, narratorRuns: [...(entries.narratorRuns ?? []), ...api.runs], findings, block, apiEvidence: api.items.map((i) => ({ key: i.key, ok: Boolean(i.ev?.ok), why: i.why ?? null, case: i.caseId ?? null, comment: i.comment ?? null, prose: i.prose?.by ?? null })) };
+    return { video: scope.video ? 'published' : null, entries, note, narratorRuns: [...(entries.narratorRuns ?? []), ...api.runs], findings, block, apiEvidence: api.items.map((i) => ({ key: i.key, ok: Boolean(i.ev?.ok), why: i.why ?? null, case: i.caseId ?? null, prose: i.prose?.by ?? null })) };
   } finally {
     fs.rmSync(stage, { recursive: true, force: true });
   }

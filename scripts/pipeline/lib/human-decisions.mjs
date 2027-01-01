@@ -26,6 +26,12 @@ export function readDecisions(storyFile) {
   return TICKET_FILES.map((name) => readBeside(storyFile, name)).filter(Boolean).join('\n\n') || null;
 }
 
+// The decisions of several tickets, each under its key, for an agent whose work covers them all. `tickets`: [{ key, file }].
+export function decisionsOf(tickets) {
+  const all = tickets.map(({ key, file }) => [key, readDecisions(file)]).filter(([, text]) => text);
+  return all.map(([key, text]) => `#### ${key}\n\n${text}`).join('\n\n') || null;
+}
+
 const ROLE = {
   implement: 'Build what they decide. Where a decision and the story differ, the decision wins; say so in your Implementation Notes. Do not reopen or second-guess a decision.',
   verify: 'Hold the work to them: code that contradicts a decision is a blocking finding (quote the decision). Do not reopen a decision or raise a finding that asks for the opposite.',

@@ -92,7 +92,7 @@ const countDiff = (diff) => {
 // What GitLab can do for the harness (providers/contracts.mjs CAPABILITIES.host). Required checks: "Pipelines must
 // succeed" covers the whole merge request pipeline (and external status checks on Ultimate); code owner approval
 // needs Premium (doctor says when the tier refuses it).
-export const CAPABILITIES = { requiredChecks: true, codeOwners: 'partial', autoMerge: true, mergeHeadGuard: true, cancelAutoMerge: true, drafts: true, labels: true, checkAnnotations: 'partial', commitStatus: true, attachments: true, botIdentity: true, diff: true, reviewCommentThreads: true, stateEvents: true, resolveThreads: false, startChecks: false };
+export const CAPABILITIES = { requiredChecks: true, codeOwners: 'partial', autoMerge: true, mergeHeadGuard: true, cancelAutoMerge: true, drafts: true, labels: true, checkAnnotations: 'partial', commitStatus: true, attachments: true, botIdentity: true, diff: true, reviewCommentThreads: true, commentDelete: true, stateEvents: true, resolveThreads: false, startChecks: false };
 
 export function createGitlabHost(settings, deps = {}) {
   const url = String(settings.url ?? DEFAULT_URL).replace(/\/+$/, '');
@@ -187,6 +187,9 @@ export function createGitlabHost(settings, deps = {}) {
         const n = existing ? await api('PUT', `${MR(pr)}/notes/${existing.id}`, { body: { body } }) : await api('POST', `${MR(pr)}/notes`, { body: { body } });
         const web = typeof pr === 'string' && /^https?:/.test(pr) ? pr.replace(/#.*$/, '') : (await host.pr.get(pr))?.url;
         return { id: n?.id ?? existing?.id ?? null, url: web ? `${web}#note_${n?.id ?? existing?.id}` : null };
+      },
+      async deleteComment(pr, commentId) {
+        await api('DELETE', `${MR(pr)}/notes/${commentId}`);
       },
       async comments(pr) {
         return (await notes(pr)).map((n) => ({ id: n.id, author: n.author?.username ?? null, body: n.body ?? '', createdAt: n.created_at ?? null }));

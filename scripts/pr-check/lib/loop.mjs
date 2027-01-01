@@ -40,6 +40,7 @@ export const LENSES = {
 import { SEVERITIES, severityAtLeast } from '../../pipeline/lib/severity.mjs';
 import { INFRA_PATTERNS, diffStatus, infraSideEffects } from './infra-changes.mjs';
 import { setting } from '../../pipeline/lib/settings.mjs';
+import { decisionsBlock, decisionsOf } from '../../pipeline/lib/human-decisions.mjs';
 import { CLEAN_CODE_LENS, guidanceText, reviewerGuidance, ruleIdOf } from '../../pipeline/lib/clean-code.mjs';
 import { PR_CHECKS_FILE } from '../../implement/lib/decisions.mjs';
 import { isCommentFinding, isCommentRound } from '../../implement/lib/bot-comments.mjs';
@@ -409,7 +410,7 @@ function header(config, ctx, round, files) {
   ];
   if (ctx.video.unreadable.length) lines.push(`- Videos that could not be read: ${ctx.video.unreadable.map((u) => `${u.source} (${u.reason})`).join('; ')}`);
   if (files.previousRulings) lines.push(`- Upheld findings from the previous round: ${files.previousRulings}`);
-  lines.push(...ticketsBlock(ctx));
+  lines.push(...ticketsBlock(ctx), ...decisionsBlock(decisionsOf(ctx.tickets ?? []), 'verify'));
   const ruled = ctx.gate.askText({});
   if (ruled) lines.push('', ruled);
   // The lint and format check, run by the harness on the PR's changed lines (council C6: a read-only critic could not

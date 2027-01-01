@@ -158,7 +158,7 @@ Unchanged: `tickets.repo`, `board.owner`, `board.repo`, `board.projectNumber` (o
 }
 ```
 
-Token: Cloud, an **API token** (id.atlassian.com → Security → API tokens) of a user who can browse, create, edit, transition and comment on issues and add attachments in the project; `auth.user` is that user's email. Data Center, a **personal access token** of such a user (`auth.token` only; sent as a bearer token).
+Token: Cloud, an **API token** (id.atlassian.com → Security → API tokens) of a user who can browse, create, edit, transition and comment on issues, delete their own comments and add attachments in the project; `auth.user` is that user's email. Data Center, a **personal access token** of such a user (`auth.token` only; sent as a bearer token).
 
 By hand, once: the workflow statuses the lanes map to, and the transitions between them (Jira workflows are a project administrator's); custom fields for the review gate's ratings (Severity, Impact, Complexity, Fix risk, Confidence), on the project's screens, mapped in `tracker.fields`. `factory doctor` lists what `factory board setup` would create and what is left for a person (a dry run through the tracker adapter). Known limit: the pipeline's tracker automations run on a schedule (a Jira automation rule or webhook can call a CI trigger instead).
 

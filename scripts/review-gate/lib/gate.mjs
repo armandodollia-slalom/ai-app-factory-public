@@ -61,8 +61,8 @@ const confidenceProblems = (t) => (t.confidence?.reasons ?? []).filter((r) => !/
 // description, naming the number of approvals of this PR's head when more than one is required.
 export const settles = (n) => (Number(n) > 1 ? `${n} approvals of this PR's head by people settle it` : 'a person\'s approval of this PR settles it');
 
-// { action: 'auto-merge' | 'wait' | 'review', approvals, triggers: [text], wouldAutoMerge: [keys], reasons }
-export function decideGate(a, { settings, autoMerge, prior = null }) {
+// { action: 'auto-merge' | 'wait' | 'review', approvals, triggers: [text], wouldAutoMerge: [keys], reasons }. `isHeld`: isOnHold.
+export function decideGate(a, { settings, autoMerge, prior = null, isHeld = false }) {
   const triggers = [];
   const okTickets = [];
   for (const t of a.tickets) {
@@ -99,6 +99,7 @@ export function decideGate(a, { settings, autoMerge, prior = null }) {
     // Nothing merges before the delivery check (the retry check) has run on this head (council C8).
     const checked = a.deliveryChecked ?? prior?.deliveryChecked ?? null;
     if (!a.headSha || checked !== a.headSha) return { action: 'wait', approvals: 0, triggers, wouldAutoMerge: okTickets, reasons: ['waiting for the delivery check (no retried test) on the PR\'s head'] };
+    if (isHeld) return { action: 'wait', approvals: 0, triggers, wouldAutoMerge: okTickets, reasons: ['the pipeline still works on it'] };
     if (!autoMerge?.enabled) {
       const off = 'auto-merge is switched off (implement.autoMerge.enabled); it would have auto-merged';
       return { action: 'review', approvals: approvalsFor(settings.approvals, { cls: a.class, severity: a.severity.level }), triggers: [off], wouldAutoMerge: okTickets, reasons: [off] };
@@ -159,7 +160,7 @@ export function renderNotice(a, d, state) {
   const delivery = state?.delivery;
   if (delivery?.state) {
     const issues = (delivery.issues ?? []).length ? delivery.issues : a.tickets.map((t) => t.issue?.number).filter(Boolean);
-    lines.push(`> **Needs a person's decision: not delivered.** ${delivery.reason}.${delivery.flaky?.length ? ` Tests that passed only on a retry: ${delivery.flaky.map((t) => `\`${t}\``).join('; ')}.` : ''} The options are on the ticket${issues.length ? ` (${issues.map((n) => `#${n}`).join(', ')})` : ''} and in this PR's comments. This PR is never auto-merged until a person decides.`, '');
+    lines.push(`> **Needs a person's decision: not delivered.** ${delivery.reason}.${delivery.flaky?.length ? ` Tests that passed only on a retry: ${delivery.flaky.map((t) => `\`${t}\``).join('; ')}.` : ''} The options are on the ticket${issues.length ? ` (${issues.map((n) => `#${n}`).join(', ')})` : ''}. This PR is never auto-merged until a person decides.`, '');
     for (const n of delivery.fixerNotes ?? []) lines.push(`> - ${n.id}${n.title ? ` ${n.title}` : ''}: ${String(n.reason ?? '').replace(/\s+/g, ' ').slice(0, 600)}`);
     if ((delivery.fixerNotes ?? []).length) lines.push('');
   }
@@ -214,9 +215,13 @@ export function readPrState(gh, repo, pr) {
   return parseState(findComment(gh, repo, pr, MARKER)?.body);
 }
 
+// Whether a PR (prView's shape) is on hold: a draft, labeled, or closed meanwhile. The pipeline still works on it, so nobody is
+// asked to review it and nothing merges it.
+export const isOnHold = (config, view) => Boolean(view?.isDraft) || view?.state === 'CLOSED' || (view?.labels ?? []).includes(setting(config, 'implement.preOpen.wipLabel'));
+
 // Labels, reviewers and the notice for a PR that needs people, or just the notice otherwise. Returns
 // { reviewers, problems }.
-export function applyReview(config, gh, a, d, state, { assignees, codeowners, author, currentLabels = [] }) {
+export function applyReview(config, gh, a, d, state, { assignees, codeowners, author, currentLabels = [], isHeld = false }) {
   const s = config.implement.reviewGate;
   const repo = config.board.repo;
   const problems = [];
@@ -236,7 +241,7 @@ export function applyReview(config, gh, a, d, state, { assignees, codeowners, au
   const stale = currentLabels.filter((l) => l.startsWith(prefix) && l !== want);
   if (d.action === 'review') {
     attempt('labels', () => editPrLabels(prHost(config, gh), repo, a.pr, { add: [want, setting(config, 'implement.reviewGate.labels.needsHuman')], remove: stale }));
-    reviewers = attempt('reviewers', () => requestReviewers(prHost(config, gh), repo, a.pr, reviewersFor(a, { assignees, codeowners, author }))) ?? [];
+    if (!isHeld) reviewers = attempt('reviewers', () => requestReviewers(prHost(config, gh), repo, a.pr, reviewersFor(a, { assignees, codeowners, author }))) ?? [];
   } else if (!currentLabels.includes(want) || stale.length) attempt('labels', () => editPrLabels(prHost(config, gh), repo, a.pr, { add: currentLabels.includes(want) ? [] : [want], remove: stale }));
   attempt('notice', () => upsertComment(prHost(config, gh), repo, a.pr, MARKER, renderNotice(a, d, { ...state, reviewers })));
   return { reviewers, problems };

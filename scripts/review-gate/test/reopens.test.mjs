@@ -135,6 +135,6 @@ test('re-run placement: on the open PR\'s branch, else a follow-up branch from t
   const merged = placeReopened(config, { branch: 'feat/bug-3-x', worktree: '/w/bug-3' }, { prOf: () => null, exists: (b) => b === 'feat/bug-3-x-r1' });
   assert.deepEqual([merged.branch, merged.worktree, merged.followUp], ['feat/bug-3-x-r2', '/w/bug-3-r2', 2]);
   // A delivered bug epic's group still joins (its PR is open); batching keeps the unit.
-  const b = batchesFor(['BUG-3'], { ticketOf: () => ({ epic: 'epic-x' }), epicRunOf: () => ({ status: 'delivered', units: { g: { id: 'g', keys: ['BUG-3'], branch: 'bugfix/x/g' } } }) });
+  const b = batchesFor(['BUG-3'], { ticketOf: () => ({ epic: 'epic-x' }), epicRunOf: () => ({ status: 'delivered', units: { g: { id: 'g', keys: ['BUG-3'], branch: 'bugfix/x/g' } } }), isReopened: true });
   assert.deepEqual(b, [{ epic: 'epic-x', unit: 'g', keys: ['BUG-3'] }]);
 });

@@ -149,6 +149,6 @@ test('a PR check whose findings are all test gaps: the next Stop runs test autom
   assert.equal(await lane(), 'Pending Review');
   assert.equal(stop().message, '');
   const markers = Object.values((await fake.state()).commentProps).flatMap((p) => p['factory.markers']?.markers ?? []);
-  assert.deepEqual(markers.map((m) => JSON.parse(/pipeline-board:(\{.*\})/.exec(m)[1]).event), ['claim', 'testing', 'verified']);
+  assert.deepEqual(markers.map((m) => JSON.parse(/pipeline-board:(\{.*\})/.exec(m)[1]).event), ['idle'], 'one comment, which says that the factory is not at work any more');
   assert.ok(markers.every((m) => !m.includes('[redacted')), markers.join('\n'));
 });

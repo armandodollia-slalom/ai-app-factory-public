@@ -58,14 +58,13 @@ export function renderEpicEvidence(config, data, { maxChars = MAX_CHARS } = {}) 
     if (code) lines.push(`- ${code}`);
     if (s.video) lines.push(`- Feature video: ${s.video}`);
     if (s.screenshots?.length) lines.push(`- Screenshots: ${s.screenshots.map((u, i) => link(String(i + 1), u)).join(' ')}`);
-    if (s.apiEvidence) lines.push(`- API evidence: ${link('requests and responses', s.apiEvidence)}`);
     if (s.note) lines.push(`- ${s.note}`);
     return [...lines, ''].join('\n');
   };
   // Over the comment limit, every story shrinks to one line of links.
   const compact = (key) => {
     const s = data.stories[key];
-    return `- **${key}**${s.number ? ` (#${s.number})` : ''}: ${lane(s.status)}${[link('PR', s.pr), link('video', s.video), link('API evidence', s.apiEvidence)].filter(Boolean).map((l) => ` · ${l}`).join('')}`;
+    return `- **${key}**${s.number ? ` (#${s.number})` : ''}: ${lane(s.status)}${[link('PR', s.pr), link('video', s.video)].filter(Boolean).map((l) => ` · ${l}`).join('')}`;
   };
   // `--` cannot appear inside an HTML comment; JSON reads the escaped form back.
   const marker = `<!-- pipeline-epic-evidence:${JSON.stringify(data).replace(/--/g, '-\\u002d')} -->`;

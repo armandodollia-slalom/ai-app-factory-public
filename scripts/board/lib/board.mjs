@@ -107,7 +107,6 @@ export function syncEpicColumns(config, items = listItems(config), { log = () =>
 // epic assigns all of its stories. Tickets only: no board access needed (runs in CI).
 export const syncEpicAssignees = (config, number) => t(config).board.syncAssignees(number);
 
-export const comment = (config, number, body) => t(config).tickets.comment(number, body);
 export const addLabel = (config, number, label) => t(config).tickets.update(number, { labels: { add: [label] } });
 export const removeLabel = (config, number, label) => t(config).tickets.update(number, { labels: { remove: [label] } });
 

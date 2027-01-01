@@ -17,13 +17,14 @@ import { bootId, isProcessAlive, log, nowIso, readJson, run, selfProcess, setLog
 import { collectStories } from './lib/batch.mjs';
 import { DECISIONS_FILE, OUTCOMES_FILE, PR_CHECKS_FILE, SUBTASK_RUNS_FILE, formatDecisionReport, labelDecisions } from './lib/decisions.mjs';
 import { listSubtaskWorktrees, removeWorktree } from './lib/gitops.mjs';
-import { board, boardEvent, claimStories, failedResults, skipRefused, syncBoard } from './lib/board-events.mjs';
+import { board, claimStories, skipRefused, syncBoard, waitingFor } from './lib/board-events.mjs';
 import { autoPrune } from '../factory/lib/prune.mjs';
-import { epicBranchFor, epicShape, epicToJoin, formatEpicStatus, listEpicRuns, loadEpicRun, runEpic, saveEpicRun, unitDied } from './lib/epic.mjs';
+import { epicBranchFor, epicShape, epicToFinish, epicToJoin, forgetVerdicts, formatEpicStatus, listEpicRuns, loadEpicRun, runEpic, saveEpicRun, undeliveredKeys, unitDied } from './lib/epic.mjs';
 import { EPIC_PRS } from './lib/epic-plan.mjs';
-import { applyEnv, backgroundResumeArgs, batchFile, cleanDeliveredBatch, markHistoryUnknown, describePlan, recoverDeadRun, formatSummary, implementStory, loadRun, plan, recordUnrun, runBatch, runsDir, saveRun, startResolvedReruns } from './lib/implement.mjs';
+import { applyEnv, backgroundResumeArgs, batchFile, cleanDeliveredBatch, markHistoryUnknown, describePlan, recoverDeadRun, formatSummary, implementStory, isForced, loadRun, plan, runBatch, runsDir, skippedOutcome, startResolvedReruns, waitingForPerson } from './lib/implement.mjs';
 import { parallelFor } from './lib/resources.mjs';
 import { requeue } from './lib/requeue.mjs';
+import { activeRecord, endedIn, finish, giveUp, isWorkOver, putAside, toSay, unfinishedRecord } from './lib/run-record.mjs';
 import { stopRun } from './lib/stop.mjs';
 import { lspAdapter } from './lib/lsp.mjs';
 import { isReopened, prIsOpen } from './lib/reopen.mjs';
@@ -65,26 +66,29 @@ const USAGE = `Usage: node scripts/implement/implement.mjs <command> [options]
           grouped     PRs of tickets the orchestrator groups, at most implement.epic.maxTicketsPerGroup each
         A feature epic's PRs always verify its cross-story journeys once. --no-plan (implement.epic.plan false)
         skips the epic plan: each ticket gets its own branch and PR, and --prs is ignored. --plan forces the
-        plan on. A single ticket of an epic with an epic run in progress joins that epic's branch unless
-        --standalone.
+        plan on. A ticket of an epic whose run did not finish goes on with that run, its tickets and its
+        PR setting, unless --standalone; --force and --takeover are then for the given tickets only.
+        Tickets that wait for the answer on a given one run along with it.
   run <KEY...> --recheck [--dry-run]
         implements nothing: sends tickets already delivered in a PR of their own back to the wait after its
         open. Once CI is green, the PR is held for one whole PR check in fix mode, with the open comments of
         the accounts in implement.ci.commentAccounts in it. What the check accepts is pushed, its checks by
         hand are corrected, and the PR is ready again.
-  resume [KEY] [--parallel N] [--pr] [--keep] [--background] [--stopped]
+  resume [KEY] [--parallel N] [--pr] [--keep] [--background] [--stopped] [--give-up]
                                  continue the last run that did not finish: stories it finished are
-                                 kept, interrupted ones resume in their worktree, the rest run.
+                                 kept, interrupted ones resume in their worktree, the rest run. When
+                                 only its tickets were not told yet, they are, and nothing runs.
+                                 --give-up ends it: its tickets are told that it died
                                  --stopped also continues a story \`implement stop\` ended while it
                                  waited for its PR's CI, at that CI wait (never automatically)
                                  --background (used by \`pipeline resume\`) starts it detached, and
                                  only if it was interrupted (and includes KEY, if given)
   requeue [--requeue-only] [--dry-run] [--parallel N|auto] [--no-pr] [--base <ref>]
-                                 board sync, then run every ticket a human resolved on GitHub
+                                 continue a run that did not finish (recovery.maxRetries times at
+                                 most, then its tickets are told), board sync, then run every ticket a human resolved on GitHub
                                  (escalation-resolved, no needs-human) in one batch (tickets of an epic
                                  run in progress join their delivery unit). No-op when nothing is
-                                 resolved, an implement run is active or interrupted here, or the agent
-                                 provider is out. --requeue-only moves the cards and starts nothing;
+                                 resolved, an implement run is active here, or the agent provider is out. --requeue-only moves the cards and starts nothing;
                                  --dry-run prints the plan. Logs to .factory/state/logs/requeue-<time>.log.
   status [story]                 progress of the latest run, with each story's subtasks and each epic run
   stop                           end the current run and every process it started (feature verification,
@@ -107,18 +111,6 @@ Internal
 // The epic as the epic runner needs it: key, title, issue number and URL, and its cached ticket.
 const epicInfo = (ticket, key) => (ticket ? { ...ticket, number: ticket.issue?.number ?? null, url: ticket.issue?.url ?? null } : { key: String(key).startsWith('epic-') ? key : `epic-${key}`, title: key, number: null, url: null, file: null });
 
-// The batch of a run that is still going in this checkout, or null.
-const activeBatch = (config) => {
-  const batch = readJson(batchFile(config), null);
-  return batch && !batch.finishedAt && isProcessAlive(batch.pid, batch.boot) ? batch : null;
-};
-
-// The batch is saved so `resume` can repeat it after a crash; finishedAt marks a run that completed.
-const interruptedBatch = (config) => {
-  const batch = readJson(batchFile(config), null);
-  return batch && !batch.finishedAt && !isProcessAlive(batch.pid, batch.boot) ? batch : null;
-};
-
 // The Delivery line of an epic run, from the shape the run delivers (epicShape): what the units are, and how.
 function deliveryLine(config, epic, shape) {
   if (shape.kind === 'epic') return ['epic', `One branch ${epicBranchFor(config, epic.key)} and one PR for ${epic.key}.`];
@@ -127,7 +119,7 @@ function deliveryLine(config, epic, shape) {
   return shape.planned ? ['bug groups', 'Bug epic: the orchestrator groups the tickets into PRs.'] : ['bug groups (one per ticket)', 'Bug epic: one PR per ticket, in Blocked-by order.'];
 }
 
-async function runStories(config, inputs, { base, force = false, takeover = false, parallel, pr = false, keep = false, dryRun = false, extraSources = [], epicRun = null, delivery = 'story', resumeStopped = false, recheck = false }) {
+async function runStories(config, inputs, { base, force = false, takeover = false, parallel, pr = false, keep = false, dryRun = false, extraSources = [], epicRun = null, delivery = 'story', resumeStopped = false, recheck = false, resumed = null, named = null, isWholeEpic = false }) {
   // --keep: what a delivered run made on this machine stays (for debugging); every process of the run reads it.
   if (keep) process.env.FACTORY_KEEP_LOCAL = '1';
   // Every record this run writes (usage, decisions, outcomes) says how it was delivered.
@@ -137,18 +129,46 @@ async function runStories(config, inputs, { base, force = false, takeover = fals
   // featureVerification.slots.enabled (FV_USE_SLOTS 0 or 1 overrides it) decides for every agent of the run: the stack
   // guard and teststack read it from FV_USE_SLOTS.
   exportSlots(config);
-  const stories = plan(config, inputs, { base, force, resumeStopped, checkPrState: !dryRun, recheck });
+  // The tickets a run brought along itself are not the ones the person gave --force and --takeover for.
+  const isGiven = (key) => isWholeEpic || !named || named.includes(key);
+  const forced = force && named && !isWholeEpic ? new Set(named) : force;
+  // One run over all the lives of its process, whose tickets keep what they came to.
+  const last = resumed && !resumed.finishedAt ? resumed : null;
+  const stories = plan(config, inputs, { base, force: forced, resumeStopped, checkPrState: !dryRun, recheck, endedIn: (key) => last && endedIn(config, last, key) });
+  // Before the first claim: a ticket that says the factory works on it is in a record, whatever becomes of this process.
+  const record = { inputs: inputs.map((p) => path.resolve(p)), extraSources, base, parallel, pr, keep: Boolean(keep), delivery, epic: epicRun ? { key: epicRun.epic.key, only: epicRun.only ?? null, prs: epicRun.prs ?? null } : null, named, recheck: recheck || Boolean(last?.recheck), ...selfProcess(), startedAt: last?.startedAt ?? nowIso(), finishedAt: null, resumes: last?.resumes ?? 0, previous: resumed ? resumed.previous : unfinishedRecord(config) ?? undefined };
+  if (!dryRun) {
+    writeJson(batchFile(config), record);
+    const keysWhere = (test) => stories.filter(test).map((s) => s.key);
+    putAside(config, record, keysWhere((s) => !s.skip), { over: keysWhere((s) => s.skip && (s.doneBefore || s.implemented || s.abandoned)) });
+    writeJson(batchFile(config), record);
+  }
+  // Every return from here on: each ticket the run took up hears what became of it. Returns whether all of them did.
+  const end = (results) => {
+    const isOurs = (r) => taken.has(r.key) || r.waitsFor || !['done', 'skipped'].includes(r.outcome) || loadRun(config, r.key)?.unsaid;
+    record.toSay = toSay(config, record, results.filter(isOurs));
+    const isEnded = finish(config, record);
+    if (!isEnded) console.log('\nSome tickets were not told yet: `implement resume` (or the next requeue) tries again, and runs nothing for it.');
+    return isEnded;
+  };
+  const taken = new Set(stories.filter((s) => !s.skip).map((s) => s.key));
+  const skipped = () => stories.map((s) => ({ ...s, ...skippedOutcome(s) }));
   // Sent back for a new check of its PR, a ticket keeps its card and whatever a person decided on it.
   if (!dryRun && !recheck) {
     // The board: closed stories to Done and epics in step, then this machine claims the cards it runs.
     const synced = syncBoard(config.root);
     // A forced run, or one that claims cards the board could not sync first, may miss a person's rejection recorded only
     // on the board or on a PR the ticket's record does not name: its delivery needs a person's review (review gate).
-    if (force || !synced) markHistoryUnknown(config, stories.filter((s) => !s.skip), force ? 'a forced re-run (implement run --force): a rejection recorded only on the board or on a PR its record does not name may be missing' : 'the board could not be synced before the run claimed it: a rejection a person made since the last sync may be missing');
-    // A run resuming at its CI wait does no new work on the ticket: its card is already in review, where the
-    // interrupted run moved it, so it is not claimed again (council C8: resume skipped it as 'in review').
-    const claims = claimStories(config.root, stories.filter((s) => !s.skip && !s.ciResume).map((s) => s.key), { force, takeover });
-    for (const key of skipRefused(stories, claims)) log(`${key}: ${stories.find((s) => s.key === key).skip}; skipped.`);
+    if (force || !synced) markHistoryUnknown(config, stories.filter((s) => !s.skip && (!synced || isForced(forced, s.key))), force ? 'a forced re-run (implement run --force): a rejection recorded only on the board or on a PR its record does not name may be missing' : 'the board could not be synced before the run claimed it: a rejection a person made since the last sync may be missing');
+    // What is merged into a unit without its pull request is worked on too: the unit's delivery is its.
+    if (epicRun && !epicRun.only) for (const key of undeliveredKeys(config, epicRun.epic.key)) if (stories.find((s) => s.key === key)?.doneBefore) taken.add(key);
+    const [given, along] = [true, false].map((isNamed) => [...taken].filter((key) => isGiven(key) === isNamed));
+    const claims = new Map([...claimStories(config.root, given, { force, takeover }), ...claimStories(config.root, along)]);
+    for (const key of skipRefused(stories, claims, { named })) {
+      taken.delete(key);
+      log(`${key}: ${stories.find((s) => s.key === key).skip}; skipped.`);
+    }
+    if (epicRun) forgetVerdicts(config, epicRun.epic, stories.filter((s) => !s.skip && (s.resolved || isForced(forced, s.key))).map((s) => s.key));
     startResolvedReruns(config, stories, { pr });
   }
   if (epicRun) {
@@ -160,11 +180,14 @@ async function runStories(config, inputs, { base, force = false, takeover = fals
     console.log(stories.map((s, i) => `${String(i + 1).padStart(2)}. ${s.key.padEnd(10)} ${s.skip ? `skip: ${s.skip}` : `${s.branch} <- ${groups ? 'its group branch' : "the epic's branch"}`}${s.blockedBy.length ? `  (blocked by ${s.blockedBy.join(', ')})` : ''}`).join('\n'));
   } else console.log(describePlan(stories));
   if (dryRun) return 0;
-  if (stories.every((s) => s.skip) && !(epicRun && unitDied(config, epicRun.epic.key))) {
+  // Or every ticket is merged, and only the pull request is to come (the last one missing was closed by hand).
+  const isUndelivered = epicRun && !epicRun.only && undeliveredKeys(config, epicRun.epic.key).length > 0 && stories.every((s) => s.doneBefore || s.implemented || s.abandoned);
+  if (stories.every((s) => s.skip) && !(epicRun && (unitDied(config, epicRun.epic.key) || isUndelivered))) {
     // An epic none of whose tickets can run because they wait for a person is waiting, said out loud and saved, never a
     // silent success (council C8 proof: the epic run printed the skip and exited 0 with no epic outcome).
     const waiting = epicRun && !epicRun.only ? stories.filter((s) => /^waiting for a person/.test(s.skip ?? '')).map((s) => s.key) : [];
-    if (!waiting.length) return 0;
+    const isEnded = end(skipped());
+    if (!waiting.length) return isEnded ? 0 : 1;
     const reason = `${waiting.join(', ')} ${waiting.length === 1 ? 'waits' : 'wait'} for a person's decision (on the ticket)`;
     saveEpicRun(config, epicRun.epic.key, { status: 'waiting', outcome: 'waiting', reason, waiting, finishedAt: nowIso() });
     console.log(`\n${epicRun.epic.key}: waiting\n           ${reason}`);
@@ -180,68 +203,63 @@ async function runStories(config, inputs, { base, force = false, takeover = fals
   clearOutage();
   // Disk (dogfood: worktrees, stack images and old installs filled the disk): what no run needs goes first, then a run
   // that would start below prune.minFreeGb refuses to, and every new ticket, group or pair pauses while space is short.
-  if (!dryRun) {
-    const start = await autoPrune(config.root, { when: 'start', log });
-    if (!start.room.ok) {
-      console.error(`Not started: only ${start.room.freeGb} GB free, below prune.minFreeGb (${start.room.minFreeGb} GB), after pruning what no run needs. \`factory prune --dry-run\` lists what the pipeline still holds; free space and run again.`);
+  const start = await autoPrune(config.root, { when: 'start', log });
+  if (!start.room.ok) {
+    const reason = `only ${start.room.freeGb} GB free, below prune.minFreeGb (${start.room.minFreeGb} GB), after pruning what no run needs`;
+    console.error(`Not started: ${reason}. \`factory prune --dry-run\` lists what the pipeline still holds; free space and run again.`);
+    // A new check that did not start changes nothing about a delivered ticket.
+    if (recheck) {
+      finish(config, record);
       return 75;
     }
-    if (start.room.minFreeGb) {
-      process.env.FACTORY_DISK_MIN_GB = String(start.room.minFreeGb);
-      process.env.FACTORY_DISK_ROOT = config.root;
-      process.env.FACTORY_DISK_WORKTREES = path.resolve(config.root, config.implement.worktreeDir.replace('{repo}', path.basename(config.root)));
-    }
+    const [first] = taken;
+    end(skipped().map((s) => (!taken.has(s.key) ? s : { ...s, outcome: 'no-disk', reason, ...(s.key === first ? {} : { waitsFor: first }) })));
+    return 75;
   }
-  const batch = { inputs: inputs.map((p) => path.resolve(p)), extraSources, base, parallel, pr, keep: Boolean(keep), delivery, epic: epicRun ? { key: epicRun.epic.key, only: epicRun.only ?? null, prs: epicRun.prs ?? null } : null, ...selfProcess(), startedAt: nowIso(), finishedAt: null };
-  writeJson(batchFile(config), batch);
+  if (start.room.minFreeGb) {
+    process.env.FACTORY_DISK_MIN_GB = String(start.room.minFreeGb);
+    process.env.FACTORY_DISK_ROOT = config.root;
+    process.env.FACTORY_DISK_WORKTREES = path.resolve(config.root, config.implement.worktreeDir.replace('{repo}', path.basename(config.root)));
+  }
   let results;
   let epicSummary = null;
   if (epicRun) {
-    const r = await runEpic(config, { ...epicRun, inputs, base, parallel, pr, force, script: SCRIPT });
+    const r = await runEpic(config, { ...epicRun, inputs, base, parallel, pr, force: forced, turnedDown: new Map(stories.filter((s) => s.skip && !s.doneBefore).map((s) => [s.key, skippedOutcome(s)])), script: SCRIPT });
     results = r.results;
     epicSummary = r.epic;
   } else results = await runBatch(config, stories, { parallel, pr, script: SCRIPT });
   // An agent provider outage interrupts the run: no card moves to Failed, and the batch stays
   // unfinished so `implement resume` continues it.
-  const outage = readOutage(Date.parse(batch.startedAt));
+  const outage = readOutage(Date.parse(record.startedAt));
   if (outage) {
+    writeJson(batchFile(config), { ...record, outage });
     console.log(`\n${formatSummary(results)}`);
     console.log(`\nStopped: the agent provider is unavailable (${outage.cli}, ${outage.agent}: ${outage.reason}).\nUnfinished stories keep their cards. Run \`node scripts/pipeline/pipeline.mjs implement resume\` once it is back.`);
     return 75;
   }
-  writeJson(batchFile(config), { ...batch, finishedAt: nowIso() });
-  // Every story that did not finish goes to Failed with its outcome, reason and findings.
-  // (Epic delivery has no PR per story, so a done story is never failed for a missing PR.)
-  for (const r of failedResults(results, { pr: pr && !epicRun })) {
-    recordUnrun(config, r);
-    // An owner decision (council C6): its questions are the findings the escalation-questions agent turns into options.
-    // A delivery a person must decide (council C7: retried tests, red or unverified CI, an escalated fix round) likewise.
-    if (r.outcome === 'needs-decision' || r.delivery) saveRun(config, r.key, { outcome: r.outcome, reason: r.reason ?? null, findings: r.findings ?? r.delivery?.findings ?? [], pr: r.pr ?? null, status: 'finished', finishedAt: nowIso() });
-    boardEvent(config.root, r.key, ['fail', r.key]);
-  }
-  // The run's end leaves every surface current without a person's `board sync` (council C9: both tickets still said
-  // their feature video was pending hours after it was published): the sync links the published videos to the
-  // tickets and evaluates the gate of every open PR again with the CI that has finished since.
+  const isEnded = end(results);
+  // The run's end leaves every surface current without a person's `board sync`: it evaluates the gate of every open PR again
+  // with the CI that has finished since.
   if (results.some((r) => r.pr)) syncBoard(config.root);
   // What each delivered ticket made here (its manifest) goes once nothing in the batch or a saved resume builds on it.
-  if (!dryRun && !epicRun) await cleanDeliveredBatch(config, stories);
+  if (!epicRun) await cleanDeliveredBatch(config, stories);
   // The run's own build output and superseded images go once it no longer needs them.
-  if (!dryRun) await autoPrune(config.root, { when: 'end', log });
+  await autoPrune(config.root, { when: 'end', log });
   console.log(`\n${formatSummary(results)}`);
   if (epicSummary) console.log(`\n${epicSummary.key}: ${epicSummary.outcome}${epicSummary.prs?.length ? `  ${epicSummary.prs.join(' ')}` : ''}${epicSummary.reason ? `\n           ${epicSummary.reason}` : ''}`);
   const storiesOk = results.every((r) => ['done', 'skipped'].includes(r.outcome)) && results.some((r) => r.outcome === 'done');
-  return storiesOk && (!epicSummary || ['done', 'joined'].includes(epicSummary.outcome)) ? 0 : 1;
+  return isEnded && storiesOk && (!epicSummary || ['done', 'joined'].includes(epicSummary.outcome)) ? 0 : 1;
 }
 
 // `pipeline resume` fans out to every stage and waits for each, so the batch restarts detached.
 function resumeInBackground(config, key, { keep = false } = {}) {
-  const batch = interruptedBatch(config);
+  const batch = unfinishedRecord(config);
   if (!batch) {
     console.log('No interrupted implement run.');
     return 0;
   }
   const inputs = batch.inputs.filter((p) => fs.existsSync(p));
-  if (key && !collectStories(inputs).some((s) => s.key === key.toUpperCase())) {
+  if (key && !isWorkOver(batch) && !collectStories(inputs).some((s) => s.key === key.toUpperCase())) {
     console.log(`The interrupted implement run does not include ${key}.`);
     return 0;
   }
@@ -280,7 +298,7 @@ async function main() {
       // One run per checkout: a second one would overwrite the batch record the first needs to resume, and treat the
       // first one's stories as interrupted (dogfood C15).
       if (!flags['dry-run']) {
-        const active = activeBatch(config);
+        const active = activeRecord(config);
         if (active) {
           console.error(`Not started: an implement run is active in this checkout (pid ${active.pid}, started ${active.startedAt}). Wait for it to finish, or stop it with \`implement stop\`.`);
           return 75;
@@ -288,6 +306,9 @@ async function main() {
       }
       // A previous run that was killed: its daemons and unshipped metrics are dealt with first (council C11).
       if (!flags['dry-run']) await recoverDeadRun(config);
+      const isKey = (arg) => /^[A-Z][A-Z0-9]*-\d+$/i.test(arg) && !fs.existsSync(arg);
+      // What the person names, before the run adds to it.
+      const named = positional.flatMap((arg) => (isKey(arg) ? [arg.toUpperCase()] : collectStories([arg]).map((s) => s.key)));
       // --epic <EPIC> stands for the epic's stories on the board (its sub-issues), fetched into the cache.
       let epicDir = null;
       if (flags.plan && flags['no-plan']) {
@@ -327,8 +348,9 @@ async function main() {
       // A story key (SHOP-3) stands for its ticket, fetched from the board into the cache (re-checked
       // when already cached, so the run works from the issue's current text).
       const given = [];
+      let pr = recheck || Boolean(flags.pr);
       for (const [i, arg] of positional.entries()) {
-        if (/^[A-Z][A-Z0-9]*-\d+$/i.test(arg) && !fs.existsSync(arg)) {
+        if (isKey(arg)) {
           const story = loadTicket(config, arg.toUpperCase(), { update: true });
           if (!story || !['story', 'bug'].includes(story.type)) {
             console.error(`${arg} is not a story on the board (\`node scripts/board/board.mjs fetch ${arg}\` shows why).`);
@@ -338,13 +360,48 @@ async function main() {
           given.push(story);
         }
       }
-      // A single ticket (or a few) of an epic whose epic run is in progress joins that epic's branch
-      // (or its PR group's branch) instead of getting a branch and PR of its own, unless --standalone.
-      if (!epicRun && !recheck && planned && given.length === positional.length) {
-        // A reopened bug fix of a delivered bug epic joins its PR group again while that PR is open.
-        const reopen = given.some((t) => isReopened(config, t));
-        const join = epicToJoin(config, given, { standalone: Boolean(flags.standalone), reopen, prOpen: (url) => prIsOpen(config, url) === true });
-        if (join) {
+      if (!epicRun && !recheck) {
+        const answered = given.filter((t) => flags.force || !waitingForPerson(config, t));
+        for (const { key, epic, waiting } of waitingFor(config.root, answered.map((t) => t.key))) {
+          const at = given.findIndex((t) => t.key === key);
+          if (epic && flags.standalone) continue;
+          if (epic && !loadEpicRun(config, epic)) {
+            console.log(`${key} is part of a run of ${epic} on another machine, which goes on with it there (--standalone runs it here on its own).`);
+            positional.splice(positional.indexOf(config.abs(given[at].file)), 1);
+            given.splice(at, 1);
+          } else if (!epic) {
+            const along = waiting.filter((k) => !given.some((t) => t.key === k)).map((k) => loadTicket(config, k, { update: true })).filter(Boolean);
+            if (along.length) console.log(`${along.map((t) => t.key).join(', ')} waited for ${key} and ${along.length === 1 ? 'runs' : 'run'} along with it.`);
+            given.push(...along);
+            positional.push(...along.map((t) => config.abs(t.file)));
+          }
+        }
+        if (!positional.length) return 0;
+      }
+      if (!epicRun && !recheck && planned && !flags.standalone && given.length === positional.length) {
+        // A reopened bug fix joins its PR group again while that PR is open. Any other ticket of an epic whose run did not
+        // finish goes on with that run.
+        const reopening = { reopen: given.some((t) => isReopened(config, t)), prOpen: (url) => prIsOpen(config, url) === true };
+        const found = epicToFinish(config, given, reopening);
+        // No ticket of that run was given: nothing of it goes on, and these run on their own.
+        const isApart = Boolean(found) && !given.some((t) => found.keys.includes(t.key));
+        const unfinished = isApart ? null : found;
+        const join = found ? null : epicToJoin(config, given, reopening);
+        if (unfinished) {
+          const { state, keys, unknown, others } = unfinished;
+          if (others.length) {
+            console.error(`Not started: ${given.filter((t) => t.epic === state.epic).map((t) => t.key).join(', ')} goes on with the unfinished run of ${state.epic}, and ${others.join(', ')} is no part of it. Run them apart (--standalone runs a ticket of the epic on its own).`);
+            return 2;
+          }
+          if (unknown.length) console.log(`${unknown.join(', ')} is not in the unfinished run of ${state.epic}, and is not run (--standalone runs it on its own).`);
+          const tickets = keys.map((key) => given.find((t) => t.key === key) ?? loadTicket(config, key, { update: true })).filter(Boolean);
+          const epic = loadTicket(config, state.epic, { fetch: false });
+          if (epic) epicDir = config.abs(epic.dir);
+          console.log(`Going on with the unfinished run of ${state.epic}: ${keys.join(', ')}`);
+          positional.splice(0, positional.length, ...tickets.map((t) => config.abs(t.file)));
+          epicRun = { epic: epicInfo(epic, state.epic), tickets, prs: null, shape: epicShape(config, state.epic, tickets) };
+          pr ||= Boolean(state.pr);
+        } else if (join) {
           const epic = loadTicket(config, join.state.epic, { fetch: false });
           if (epic) epicDir = config.abs(epic.dir);
           epicRun = { epic: epicInfo(epic, join.state.epic), tickets: given, only: given.map((t) => t.key), shape: join.state.shape };
@@ -352,7 +409,7 @@ async function main() {
       }
       if (!flags['dry-run'] && config.baseRef.startsWith('origin/') && git(config.root, ['fetch', '-q', 'origin']).status !== 0) log('git fetch origin failed; using the local refs.');
       const parallel = parallelFor(config, flags.parallel, { dryRun: Boolean(flags['dry-run']) });
-      return runStories(config, positional, { base: flags.base ?? config.baseRef, force: Boolean(flags.force), takeover: Boolean(flags.takeover), parallel, recheck, pr: recheck || Boolean(flags.pr), keep: Boolean(flags.keep), dryRun: Boolean(flags['dry-run']), extraSources: epicDir ? [epicDir] : [], epicRun, delivery: epicRun ? 'epic' : delivery });
+      return runStories(config, positional, { base: flags.base ?? config.baseRef, force: Boolean(flags.force), takeover: Boolean(flags.takeover), parallel, recheck, named, isWholeEpic: typeof flags.epic === 'string', pr, keep: Boolean(flags.keep), dryRun: Boolean(flags['dry-run']), extraSources: epicDir ? [epicDir] : [], epicRun, delivery: epicRun ? 'epic' : delivery });
     }
 
     case 'resume': {
@@ -371,9 +428,19 @@ async function main() {
         console.log('No implement run to resume.');
         return 0;
       }
-      if (!batch.finishedAt && isProcessAlive(batch.pid, batch.boot)) {
+      // A resume in the background is started with the record already in its name.
+      if (!batch.finishedAt && batch.pid !== process.pid && isProcessAlive(batch.pid, batch.boot)) {
         console.error(`The last implement run is still going (pid ${batch.pid}).`);
         return 1;
+      }
+      if (isWorkOver(batch) || (flags['give-up'] && !batch.finishedAt)) {
+        if (!isWorkOver(batch)) giveUp(config, batch);
+        Object.assign(batch, selfProcess());
+        const isEnded = finish(config, batch);
+        const refused = batch.toSay.filter((e) => e.isRefused).map((e) => e.key);
+        if (refused.length) console.log(`Not told, something else stands there by now: ${refused.join(', ')}.`);
+        console.log(isEnded ? 'Nothing of the last run is left to tell or to run.' : 'Some tickets could not be told. The next resume tries again.');
+        return isEnded ? 0 : 1;
       }
       const inputs = batch.inputs.filter((p) => fs.existsSync(p));
       if (!inputs.length) {
@@ -392,7 +459,7 @@ async function main() {
         const prs = batch.epic.prs ?? null;
         epicRun = { epic: epicInfo(epic, batch.epic.key), tickets, only: batch.epic.only ?? null, prs, shape: epicShape(config, batch.epic.key, tickets, prs) };
       }
-      return runStories(config, inputs, { base: batch.base, parallel, pr: Boolean(flags.pr ?? batch.pr), keep: Boolean(flags.keep ?? batch.keep), extraSources: batch.extraSources ?? [], epicRun, delivery: batch.delivery ?? 'story', resumeStopped: Boolean(flags.stopped) });
+      return runStories(config, inputs, { base: batch.base, parallel, pr: Boolean(flags.pr ?? batch.pr), keep: Boolean(flags.keep ?? batch.keep), extraSources: batch.extraSources ?? [], epicRun, delivery: batch.delivery ?? 'story', resumeStopped: Boolean(flags.stopped), resumed: batch, named: batch.named ?? null });
     }
 
     case 'requeue': {
@@ -424,7 +491,7 @@ async function main() {
 
     case 'hook': {
       if (positional[0] !== 'session-start' || isDisabled()) return 0;
-      if (interruptedBatch(config)) process.stdout.write('The last implement run was interrupted (crash, kill or reboot). Run `node scripts/pipeline/pipeline.mjs resume` to continue it in the background.');
+      if (unfinishedRecord(config)) process.stdout.write('The last implement run was interrupted (crash, kill or reboot). Run `node scripts/pipeline/pipeline.mjs resume` to continue it in the background.');
       return 0;
     }
 
@@ -459,7 +526,7 @@ async function main() {
       const dir = runsDir(config);
       const keys = positional.length ? positional : fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => /^[A-Z][A-Z0-9]*-\d+\.json$/.test(f)).map((f) => f.slice(0, -5)) : [];
       if (!keys.length && !listEpicRuns(config).length) console.log('No implement runs.');
-      if (interruptedBatch(config)) console.log('The last implement run was interrupted. Continue it with `node scripts/pipeline/pipeline.mjs implement resume`.');
+      if (unfinishedRecord(config)) console.log('The last implement run was interrupted. Continue it with `node scripts/pipeline/pipeline.mjs implement resume`.');
       for (const key of keys) {
         const r = loadRun(config, key);
         if (!r) continue;

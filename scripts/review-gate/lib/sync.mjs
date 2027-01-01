@@ -9,13 +9,14 @@ import { appendJsonl, nowIso, run } from '../../pipeline/lib/util.mjs';
 import { recordMisses } from '../../pipeline/lib/findings.mjs';
 import { metricsFile, readMetricsLocal } from '../../pipeline/lib/state.mjs';
 import { extractDecisions, upsertDecisions } from '../../board/lib/escalation.mjs';
+import { isOwn } from '../../board/lib/own-comments.mjs';
 import { OUTCOMES_FILE, PR_CHECKS_FILE } from '../../implement/lib/decisions.mjs';
 import { addTicketLabel, setTicketBody, setTriageFields, ticketAssignees, ticketBody } from './fields.mjs';
 import { confidence, ticketSignals } from './confidence.mjs';
 import { ciFlaky } from '../../implement/lib/ci-wait.mjs';
 import { applyDeliveryCheck } from './delivery-check.mjs';
 import { failedTestsIn, originLine, pipelineOrigin } from './ci-origin.mjs';
-import { MARKER, applyReview, decideGate, gateState, isMergeTrigger, readPrState, renderNotice } from './gate.mjs';
+import { MARKER, applyReview, decideGate, gateState, isMergeTrigger, isOnHold, readPrState, renderNotice } from './gate.mjs';
 import { checksState, prFiles, disableAutoMerge, prCommits, prHost, prReviewComments, prReviews, prView, toReview, upsertComment } from './github.mjs';
 
 import { gateEffects, mergeAtBoundary, readCodeowners } from './publish.mjs';
@@ -62,9 +63,7 @@ export function recordReopen(config, gh, { key, issue, reopen }, { metricsConfig
   safe(() => addTicketLabel(config, gh, issue.number, setting(config, 'implement.reviewGate.labels.reopened')), null, (e) => log(`${key}: label not added: ${e.message.split('\n')[0]}`));
   appendJsonl(metricsFile(metricsConfig, OUTCOMES_FILE), { ts: reopen.at, type: 'reopen', story: key, pr: reopen.pr ?? null, source: reopen.source, detail: reopen.detail ?? null, by: reopen.by ?? null, afterMerge: Boolean(reopen.afterMerge), reopens: next.reopens.length, severity: next.severity?.level ?? null, severityBase: next.severity?.base ?? null });
   if (applyEvent) {
-    const n = next.reopens.length;
-    const comment = `Human reopen #${n} (${reopen.detail ?? reopen.source}${reopen.pr ? `, ${reopen.pr}` : ''}). ${next.severity?.level ? `Severity is now **${next.severity.level}** (${next.severity.explanation}); ` : ''}rejected by a person: this ticket can no longer auto-merge. ${reopen.afterMerge ? 'Its PR already merged, so `implement requeue` runs the fix again as a follow-up PR through the same gate.' : '`implement requeue` runs it again on its PR\'s branch.'} The reason is recorded under **Decisions** in the issue body for the re-run.`;
-    safe(() => applyEvent(key, { type: 'reopened', id: `reopen:${key}:${n}`, body: comment }), null, (e) => log(`${key}: card not moved: ${e.message.split('\n')[0]}`));
+    safe(() => applyEvent(key, { type: 'reopened', id: `reopen:${key}:${next.reopens.length}` }), null, (e) => log(`${key}: card not moved: ${e.message.split('\n')[0]}`));
   }
   log(`${key}: human reopen #${next.reopens.length} (${reopen.source}); severity ${next.severity?.level ?? 'not assessed'}.`);
   return next;
@@ -192,10 +191,11 @@ export function regate(config, gh, pr, { prior, cwd = config.root, log = () => {
   }
   // A person's rejection, read now from the ticket and the host, on this path too (a direct regate after the CI wait).
   Object.assign(a, withCurrentRejections(config, gh, a, { cwd }));
-  let decision = decideGate(a, { settings: config.implement.reviewGate, autoMerge: config.implement.autoMerge, prior });
+  const isHeld = isOnHold(config, a.view);
+  let decision = decideGate(a, { settings: config.implement.reviewGate, autoMerge: config.implement.autoMerge, prior, isHeld });
   let state = { ...gateState(a, decision, prior), ...extraState };
   const assignees = Object.fromEntries(a.tickets.map((t) => [t.key, t.issue ? safe(() => ticketAssignees(config, gh, t.issue.number), []) : []]));
-  const context = { assignees, codeowners: readCodeowners(cwd, config.baseRef), author: a.view.author, currentLabels: a.view.labels ?? [] };
+  const context = { assignees, codeowners: readCodeowners(cwd, config.baseRef), author: a.view.author, currentLabels: a.view.labels ?? [], isHeld };
   gateEffects(config, gh, { ...a, pr }, decision, { log });
   if (decision.action === 'auto-merge') {
     const r = mergeAtBoundary(config, gh, a, decision, state, context, { cwd, prior });
@@ -246,7 +246,7 @@ export function syncGate(config, deps) {
         // (the re-run's review) does not count it twice. The pipeline never closes an issue; a merge does (then Done).
         if (found.source === 'issue' && marker?.column !== 'done' && (triage?.reopens ?? []).some((r) => r.source === 'issue')) return;
         const pr = triage?.pr ? safe(() => prView(prHost(config, gh), config.board.repo, triage.pr), null) : null;
-        const feedback = (deps.commentsOf?.(item.number) ?? []).filter((c) => !/<!-- pipeline-board:/.test(c.body ?? '') && (!marker?.at || String(c.createdAt ?? '') > marker.at)).map((c) => `${c.author ? `@${c.author}: ` : ''}${String(c.body ?? '').replace(/\s+/g, ' ').trim()}`).join(' / ');
+        const feedback = (deps.commentsOf?.(item.number) ?? []).filter((c) => !isOwn(c.body) && (!marker?.at || String(c.createdAt ?? '') > marker.at)).map((c) => `${c.author ? `@${c.author}: ` : ''}${String(c.body ?? '').replace(/\s+/g, ' ').trim()}`).join(' / ');
         recordReopen(config, gh, { key: item.key, issue: { number: item.number, url: item.url }, reopen: { at, source: found.source, detail: found.detail, pr: triage?.pr ?? null, afterMerge: pr?.state === 'MERGED', feedback: feedback || null } }, deps);
         out.reopens.push(item.key);
         if (pr?.state === 'OPEN') regate_.add(pr.url);

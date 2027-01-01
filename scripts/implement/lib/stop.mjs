@@ -1,14 +1,15 @@
 // `implement stop`: ends the current implement run and everything it started, and marks it stopped so no
 // recovery path starts it again. Without it, killing the runner left its batch process retrying the story
 // as one that "died", and the detached feature verification and PR check processes running on (dogfood
-// step 5). The run's records (batch.json, each story's run record, the story's stage states) say "stopped";
-// `implement run <KEY> --force` starts a story again.
+// step 5). The run's records (batch.json, each story's run record, the story's stage states) say "stopped", and its tickets
+// no longer say that the factory works on them; `implement run <KEY> --force` starts a story again.
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { loadState, updateState } from '../../pipeline/lib/state.mjs';
 import { INSTALL_ROOT } from '../../pipeline/lib/config.mjs';
 import { isProcessAlive, nowIso, readJson, writeJson } from '../../pipeline/lib/util.mjs';
+import { stopRecord } from './run-record.mjs';
 
 const ACTIVE = new Set(['running', 'starting', 'waiting']);
 
@@ -50,7 +51,7 @@ export function defaultCleanup(config) {
 }
 
 /** { stopped: [pids], stories: [keys], cleaned: { daemons, slots } } */
-export function stopRun(config, { runsDir, batchFile, kill = defaultKill, alive = isProcessAlive, cleanup = defaultCleanup } = {}) {
+export function stopRun(config, { runsDir, batchFile, kill = defaultKill, alive = isProcessAlive, cleanup = defaultCleanup, board } = {}) {
   const batch = readJson(batchFile, null);
   if (!batch) return { stopped: [], stories: [], reason: 'no implement run' };
   const pids = new Map();
@@ -76,7 +77,7 @@ export function stopRun(config, { runsDir, batchFile, kill = defaultKill, alive 
   }
   const stopped = [];
   for (const [pid] of pids) if (kill(pid)) stopped.push(pid);
-  writeJson(batchFile, { ...batch, stoppedAt: nowIso(), finishedAt: batch.finishedAt ?? nowIso() });
+  if (!batch.finishedAt) stopRecord(config, batch, { board });
   let cleaned = { daemons: 0, slots: [] };
   try {
     cleaned = cleanup(config) ?? cleaned;

@@ -196,6 +196,35 @@ test('board sync merges a waiting PR once its checks pass; failing checks send i
   assert.match(f.pr.comments[0].body, /checks are failing/);
 });
 
+test('the gate never merges a PR the pipeline holds: it waits, and merges once the hold is over', () => {
+  for (const hold of [{ labels: ['work-in-progress'] }, { isDraft: true }, { state: 'CLOSED' }]) {
+    const w = lowPr();
+    Object.assign(w.pr, hold);
+    const { decision } = w.publish();
+    assert.deepEqual([decision.action, w.gh.merges.length], ['wait', 0], JSON.stringify(hold));
+    assert.match(w.pr.comments[0].body, /the pipeline still works on it/);
+    // (A close nobody recorded as the pipeline's is a person's rejection from then on.)
+    if (hold.state) continue;
+    const sync = () => syncGate(w.config, { gh: w.gh.gh, items: [], metricsConfig: w.config, markerOf: () => null });
+    sync();
+    assert.equal(w.gh.merges.length, 0, 'board sync, with its own delivery check');
+    Object.assign(w.pr, { isDraft: false, labels: w.pr.labels.filter((l) => l !== 'work-in-progress') });
+    sync();
+    assert.equal(w.gh.merges.length, 1, `${JSON.stringify(hold)}: ${w.pr.comments[0].body}`);
+  }
+});
+
+test('a hold that comes between the decision and the merge stops it', () => {
+  const w = lowPr();
+  const { gh } = w.gh;
+  // The merge state is the last thing read before the merge.
+  w.gh.gh = (args, o) => {
+    if (args.some((a) => /mergeStateStatus/.test(a)) && args[0] === 'pr' && args[1] === 'view' && !args.some((a) => /headRefOid/.test(a))) w.pr.labels = [...new Set([...w.pr.labels, 'work-in-progress'])];
+    return gh(args, o);
+  };
+  assert.deepEqual([w.publish().decision.action, w.gh.merges.length], ['wait', 0]);
+});
+
 test('a push to a waiting PR before its checks pass sends it to review instead of merging', () => {
   const w = lowPr({ checks: 'pending' });
   w.publish();

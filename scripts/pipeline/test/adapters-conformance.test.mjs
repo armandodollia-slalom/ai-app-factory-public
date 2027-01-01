@@ -30,7 +30,11 @@ async function fake(kind, auth) {
   const url = `http://127.0.0.1:${port}`;
   return { url, state: async () => (await fetch(`${url}/__fake/state`)).json(), seed: (s) => fetch(`${url}/__fake/seed`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(s) }), limit: (times) => fetch(`${url}/__fake/limit`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ times }) }) };
 }
-const noFail = (r) => assert.deepEqual(r.results.filter((x) => x.status === 'fail').map((x) => `${x.op}: ${x.detail}`), [], `${r.type}: ${JSON.stringify(r.summary)}`);
+const noFail = (r) => {
+  assert.deepEqual(r.results.filter((x) => x.status === 'fail').map((x) => `${x.op}: ${x.detail}`), [], `${r.type}: ${JSON.stringify(r.summary)}`);
+  // An operation an adapter lacks is only reported (unsupported): every adapter tried here can delete.
+  for (const x of r.results.filter((y) => /deleteComment$/.test(y.op) && y.status !== 'skipped')) assert.equal(x.status, 'pass', x.detail);
+};
 const fakeGit = { head: () => SHA, pushBranch: () => true, deleteBranch: () => true };
 const tmpRoot = () => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'conf-')));
 
@@ -93,6 +97,16 @@ test('Linear tracker: read and write against the fake GraphQL server; states are
   t.board.move(child.id, 'done');
   assert.equal(t.tickets.get(child.id).state, 'closed');
   assert.throws(() => t.tickets.attach(child.id, { name: 'x.png', data: Buffer.from('x') }), /signed upload/);
+  // A reply names the comment it answers, and a comment that is deleted takes its replies along.
+  const asked = t.tickets.comment(child.id, 'Asked.');
+  t.tickets.comment(child.id, 'Later.');
+  const { linIssues } = await ln.state();
+  const { comments } = linIssues.find((i) => i.identifier === child.id);
+  comments.push({ id: 'reply-1', body: 'Answered.', createdAt: new Date().toISOString(), user: { email: 'dana@acme.test' }, parent: { id: asked.id } });
+  await ln.seed({ linIssues });
+  assert.deepEqual(t.tickets.comments(child.id).map((c) => [c.body, c.parent]), [['Asked.', undefined], ['Later.', undefined], ['Answered.', asked.id]]);
+  t.tickets.deleteComment(child.id, asked.id);
+  assert.deepEqual(t.tickets.comments(child.id).map((c) => c.body), ['Later.']);
 });
 
 test('CI systems: GitLab CI, Azure Pipelines, Jenkins, CircleCI and Bitbucket Pipelines give expected pipelines, runs by commit and logs', async () => {

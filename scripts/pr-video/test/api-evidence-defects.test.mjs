@@ -1,6 +1,6 @@
 // Tests for backend bug evidence: header allow-list & credential masking (D7),
-// reproduction check validation & setup-failure wording (D1, D8), and non-blocking
-// reporting of failed ticket Reproduction comment posts (D6).
+// reproduction check validation & setup-failure wording (D1, D8), and a
+// reproduction the secret scan flags (D6).
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
@@ -317,7 +317,9 @@ test('D1: verifyApiBefore validates apiRepro.failed.kind and rejects non-check /
   assert.equal(valid.pairs.length, 1);
 });
 
-async function runApiBugFixture({ specBody, baseMode = 'buggy', postComment, config = {} }) {
+const REPRODUCTION = '.factory/state/demo-videos/branch-fix-bug-1/BUG-1.reproduction.md';
+
+async function runApiBugFixture({ specBody, baseMode = 'buggy', config = {} }) {
   let mode = 'fixed';
   const server = http.createServer((req, res) => {
     const url = new URL(req.url, 'http://x');
@@ -355,7 +357,6 @@ async function runApiBugFixture({ specBody, baseMode = 'buggy', postComment, con
     fs.writeFileSync(path.join(root, '.factory/state/board/BUG-1/meta.json'), JSON.stringify({ type: 'bug', issue: { number: 101, url: 'https://example.invalid/issues/101' } }));
 
     const published = [];
-    const comments = [];
     const env = { ...process.env, BASE_URL: `http://127.0.0.1:${server.address().port}` };
     const recordCmd = `node ${JSON.stringify(path.join(INSTALL, 'node_modules/@playwright/test/cli.js'))} test -c playwright.config.ts {specs}`;
     const deps = {
@@ -369,7 +370,6 @@ async function runApiBugFixture({ specBody, baseMode = 'buggy', postComment, con
       stackDown: () => {},
       sh: (cmd, e) => new Promise((resolve) => spawn('sh', ['-c', cmd], { cwd: root, env: e, stdio: 'ignore' }).on('close', resolve)),
       runAgent: () => ({ ok: false, status: 1, output: '' }),
-      postComment: postComment ?? ((issue, body, opts) => (comments.push({ issue, body, opts }), { id: 1, url: 'https://example.invalid/c/1', created: true })),
     };
     const r = await produceLocal({
       root,
@@ -390,7 +390,8 @@ async function runApiBugFixture({ specBody, baseMode = 'buggy', postComment, con
       .map((f) => path.join(root, '.factory', String(f)))
       .filter((f) => fs.statSync(f).isFile())
       .flatMap((f) => fs.readFileSync(f, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)));
-    return { r, published, comments, beforeManifest, runConditions };
+    const hasReproduction = fs.existsSync(path.join(root, REPRODUCTION));
+    return { r, published, hasReproduction, beforeManifest, runConditions };
   } finally {
     server.close();
     fs.rmSync(root, { recursive: true, force: true });
@@ -410,7 +411,7 @@ test('TC-BUG-1-01 typo inside repro', async ({ request }) => {
 `;
   const typo = await runApiBugFixture({ specBody: typoSpec });
   assert.equal(typo.r.apiEvidence[0].ok, false);
-  assert.equal(typo.comments.length, 0);
+  assert.equal(typo.hasReproduction, false);
   assert.match(typo.r.apiEvidence[0].why, /failed outside the reproduction check/i);
   assert.equal(typo.beforeManifest?.tests?.[0]?.apiRepro?.failed?.kind, 'error');
 
@@ -426,7 +427,7 @@ test('TC-BUG-1-01 network error inside repro', async ({ request }) => {
 `;
   const net = await runApiBugFixture({ specBody: netSpec });
   assert.equal(net.r.apiEvidence[0].ok, false);
-  assert.equal(net.comments.length, 0);
+  assert.equal(net.hasReproduction, false);
   assert.match(net.r.apiEvidence[0].why, /failed outside the reproduction check/i);
   assert.equal(net.beforeManifest?.tests?.[0]?.apiRepro?.failed?.kind, 'error');
 
@@ -443,7 +444,7 @@ test('TC-BUG-1-01 assertion before response', async ({ request }) => {
 `;
   const preAssert = await runApiBugFixture({ specBody: preAssertSpec });
   assert.equal(preAssert.r.apiEvidence[0].ok, false);
-  assert.equal(preAssert.comments.length, 0);
+  assert.equal(preAssert.hasReproduction, false);
   assert.match(preAssert.r.apiEvidence[0].why, /failed outside the reproduction check/i);
   assert.equal(preAssert.beforeManifest?.tests?.[0]?.apiRepro?.failed?.kind, 'error');
 });
@@ -462,7 +463,7 @@ test('TC-BUG-1-01 soft precondition fails before any response in the block', asy
 `;
   const out = await runApiBugFixture({ specBody: spec });
   assert.equal(out.r.apiEvidence[0].ok, false, 'a soft precondition must not count as the reproduction');
-  assert.equal(out.comments.length, 0);
+  assert.equal(out.hasReproduction, false);
   assert.notEqual(out.beforeManifest?.tests?.[0]?.apiRepro?.failed?.kind, 'check');
 });
 
@@ -481,7 +482,7 @@ test('TC-BUG-1-01 forged matcherResult', async ({ request }) => {
 `;
   const forged = await runApiBugFixture({ specBody: forgedSpec });
   assert.equal(forged.r.apiEvidence[0].ok, false, 'forged matcherResult must be refused');
-  assert.equal(forged.comments.length, 0);
+  assert.equal(forged.hasReproduction, false);
   assert.equal(forged.beforeManifest?.tests?.[0]?.apiRepro?.failed?.kind, 'error');
   assert.ok(!forged.published.at(-1).includes('ECONNRESET'), 'non-assertion error message must not be posted');
 
@@ -497,7 +498,7 @@ test('TC-BUG-1-01 soft assertion inside repro', async ({ request }) => {
   const soft = await runApiBugFixture({ specBody: softSpec });
   assert.equal(soft.r.apiEvidence[0].ok, true, `expect.soft should be accepted, got: ${soft.r.apiEvidence[0].why}`);
   assert.equal(soft.beforeManifest?.tests?.[0]?.apiRepro?.failed?.kind, 'check');
-  assert.equal(soft.comments.length, 1);
+  assert.equal(soft.hasReproduction, true);
 
   // 3. Assertion in nested reproduction() (outer made the call, inner asserted) -> accepted.
   const nestedSpec = `import { test, expect, reproduction } from './fixtures';
@@ -571,42 +572,11 @@ test('TC-BUG-1-01 crashes before running', async ({ request }) => {
   assert.match(preManifest.r.apiEvidence[0].why, /setup failed before the case ran/i);
 });
 
-// ---- D6: failed ticket Reproduction comment post is recorded in PR evidence section, findings and run record ----------
+// ---- D6: a text the secret scan flags -------------------------------------------------------------------------------
 
-test('D6: a failed Reproduction comment post reaches the PR evidence section, findings and run record without blocking', { timeout: 120_000 }, async () => {
-  const validSpec = `import { test, expect, reproduction } from './fixtures';
-test('TC-BUG-1-01 reproduces bad order', async ({ request }) => {
-  await reproduction('Place invalid order', async () => {
-    const r = await request.post('/api/orders', { data: { cardTypeId: 99 } });
-    expect(r.status()).toBe(400);
-  });
-});
-`;
-  const res = await runApiBugFixture({
-    specBody: validSpec,
-    config: { video: { bugPair: { requireBefore: true } } },
-    postComment: () => {
-      throw new Error('HTTP 502 Bad Gateway');
-    },
-  });
-  assert.equal(res.r.apiEvidence[0].ok, true);
-  assert.deepEqual(res.r.apiEvidence[0].comment, { posted: false, why: 'HTTP 502 Bad Gateway' });
-  assert.equal(res.r.block, null, 'a failed ticket comment post must never block delivery even when requireBefore is on');
-  const finding = res.r.findings.find((f) => f.id === 'API-REPRO-COMMENT-BUG-1');
-  assert.ok(finding, `expected API-REPRO-COMMENT-BUG-1 finding, got: ${JSON.stringify(res.r.findings)}`);
-  assert.equal(finding.severity, 'minor');
-  assert.match(finding.detail, /HTTP 502 Bad Gateway/);
-  const section = res.published.at(-1);
-  assert.match(section, /## Before the fix \/ After the fix[\s\S]*Reproduction comment was not posted[\s\S]*HTTP 502 Bad Gateway/i);
-  const row = res.runConditions.find((x) => x.kind === 'api-reproduction' && x.ticket === 'BUG-1');
-  assert.ok(row, 'api-reproduction row recorded in run-conditions.jsonl');
-  assert.equal(row.commentPosted, false);
-  assert.match(row.commentWhy, /HTTP 502 Bad Gateway/);
-});
-
-test('ADV-14 (D6): keeps comment-not-posted note when evidence section is scan-flagged, and reports tracker refusal-fallback reduced comments', { timeout: 120_000 }, async () => {
+test('ADV-14 (D6): a comment the tracker took only without some sections says which', async () => {
   const { withRefusalFallback } = await import('../../board/lib/trackers/index.mjs');
-  // 1. withRefusalFallback on tracker.tickets.comment returns `reduced` when sections were dropped.
+  // withRefusalFallback on tracker.tickets.comment returns `reduced` when sections were dropped.
   const tracker = {
     tickets: {
       comment: (_id, body) => {
@@ -620,35 +590,18 @@ test('ADV-14 (D6): keeps comment-not-posted note when evidence section is scan-f
   assert.equal(reducedRes.id, 77);
   assert.ok(reducedRes.reduced, 'reduced metadata must be returned when refusal fallback dropped sections');
   assert.deepEqual(reducedRes.reduced.dropped, ['details']);
-
-  // 2. End-to-end: reduced comment is noted in PR evidence section, findings, and run-conditions without blocking.
-  const validSpec = `import { test, expect, reproduction } from './fixtures';
-test('TC-BUG-1-01 reproduces bad order', async ({ request }) => {
-  await reproduction('Place invalid order', async () => {
-    const r = await request.post('/api/orders', { data: { cardTypeId: 99 } });
-    expect(r.status()).toBe(400);
-  });
 });
-`;
-  const reducedRun = await runApiBugFixture({
-    specBody: validSpec,
-    config: { video: { bugPair: { requireBefore: true } } },
-    postComment: () => ({ id: 77, url: 'https://example.invalid/c/77', reduced: { dropped: ['reproduction'], attempts: [] } }),
-  });
-  assert.equal(reducedRun.r.block, null);
-  assert.match(reducedRun.published.at(-1), /shortened by the tracker's refusal fallback \(dropped: reproduction\)/i);
-  assert.ok(reducedRun.r.findings.some((f) => f.id === 'API-REPRO-COMMENT-REDUCED-BUG-1' && f.severity === 'minor'));
-  const reducedRow = reducedRun.runConditions.find((x) => x.kind === 'api-reproduction' && x.ticket === 'BUG-1');
-  assert.equal(reducedRow.commentReduced, true);
 
-  // 3. When the evidence section itself is flagged by scanHits (so replaced by "Not shown"), the comment-not-posted note is kept.
+test('a reproduction the secret scan flags is not left for the ticket, nor is the one of an earlier delivery', { timeout: 120_000 }, async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'adv14-flagged-'));
   try {
-    fs.mkdirSync(path.join(root, '.factory/plans/BUG-1-x'), { recursive: true });
-    fs.writeFileSync(path.join(root, '.factory/plans/BUG-1-x/TC-BUG-1-01-x.md'), `---\nid: TC-BUG-1-01\ntype: sad\nlayer: e2e\npriority: P1\ncovers: ["AC1"]\n---\n\n# TC-BUG-1-01: Order\n`);
-    fs.mkdirSync(path.join(root, '.factory/state/board/BUG-1'), { recursive: true });
-    // Ticket title passes general redactText (no field masking) but triggers evidence scanHits on the rendered section.
+    // Title and preconditions pass the general redaction (no field masking) and trigger the evidence scan.
     const cvcPart = ['7', '3', '9'].join('');
+    fs.mkdirSync(path.dirname(path.join(root, REPRODUCTION)), { recursive: true });
+    fs.writeFileSync(path.join(root, REPRODUCTION), 'of an earlier delivery');
+    fs.mkdirSync(path.join(root, '.factory/plans/BUG-1-x'), { recursive: true });
+    fs.writeFileSync(path.join(root, '.factory/plans/BUG-1-x/TC-BUG-1-01-x.md'), `---\nid: TC-BUG-1-01\ntype: sad\nlayer: e2e\npriority: P1\ncovers: ["AC1"]\n---\n\n# TC-BUG-1-01: Order\n\n## Preconditions\n\nThe card has card[cvc]=${cvcPart}\n`);
+    fs.mkdirSync(path.join(root, '.factory/state/board/BUG-1'), { recursive: true });
     fs.writeFileSync(path.join(root, '.factory/state/board/BUG-1/story.md'), `# BUG-1: reject card[cvc]=${cvcPart}\n`);
     fs.writeFileSync(path.join(root, '.factory/state/board/BUG-1/meta.json'), JSON.stringify({ type: 'bug', issue: { number: 101 } }));
     fs.mkdirSync(path.join(root, 'e2e'), { recursive: true });
@@ -682,7 +635,6 @@ test('TC-BUG-1-01 reproduces bad order', async ({ request }) => {
           return 0;
         },
         runAgent: () => ({ ok: false, status: 1, output: '' }),
-        postComment: () => { throw new Error('HTTP 503 Unavailable'); },
         publish: (o) => published.push(fs.readFileSync(path.join(o.stageDir, 'section.md'), 'utf8')),
       },
       log: () => {},
@@ -690,7 +642,7 @@ test('TC-BUG-1-01 reproduces bad order', async ({ request }) => {
     });
     const sec = published.at(-1);
     assert.match(sec, /Not shown: the scan gate flagged the recorded exchanges/i);
-    assert.match(sec, /Reproduction comment was not posted on ticket BUG-1: HTTP 503 Unavailable/i);
+    assert.equal(fs.existsSync(path.join(root, REPRODUCTION)), false);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

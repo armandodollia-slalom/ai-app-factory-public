@@ -6,17 +6,17 @@ import os from 'node:os';
 import path from 'node:path';
 import { parseArgs, readPayload, requireStory, runMain } from '../pipeline/lib/cli.mjs';
 import { SCRIPTS_DIR, loadConfig } from '../pipeline/lib/config.mjs';
-import { currentBranch } from '../pipeline/lib/git.mjs';
+import { currentBranch, git } from '../pipeline/lib/git.mjs';
 import { loadState, updateState } from '../pipeline/lib/state.mjs';
 import { activeStory, listStories, resolveStory } from '../pipeline/lib/stories.mjs';
 import { log, nowIso, readJson, setLogTag } from '../pipeline/lib/util.mjs';
 import { runAgent } from '../pipeline/lib/agents.mjs';
 import { COLUMNS, findIssue, isActive, issueItem, listItems, moveStory, project, removeLabel, setup, storyKind, syncEpicAssignees } from './lib/board.mjs';
-import { decisionForPr, supersedingStop, failureComment, resolveCheck, resolvedLabel } from './lib/escalation.mjs';
+import { failureComment, resolveCheck, resolvedLabel } from './lib/escalation.mjs';
 import { HAND_CHECKS_INTRO, fileFollowUps, followUpsFromPrBody, handChecksFromPrBody, upsertEpicEvidence } from './lib/epics.mjs';
-import { captureApiEvidence, featureVideo } from './lib/evidence.mjs';
+import { captureApiEvidence, reproductionOf, videoFromPrBody } from './lib/evidence.mjs';
 import { fetchCommand, migrateCommand, newCommand, publishCommand } from './lib/ticket-commands.mjs';
-import { EVENTS, SETTLED, applyEvent, bugComment, cardFlow, claimComment, eventsForState, failStory, issueComments, ownerLabel, readFlow, testingComment } from './lib/flow.mjs';
+import { EVENTS, SETTLED, applyEvent, cardFlow, eventsForState, waitingFor } from './lib/flow.mjs';
 import { resolvedItems, syncBoard } from './lib/sync.mjs';
 import { linkPullRequest } from './lib/link.mjs';
 import { trackerFor } from './lib/trackers/index.mjs';
@@ -24,9 +24,14 @@ import { hostFor } from '../pipeline/lib/hosts/index.mjs';
 import { ticketId } from './lib/trackers/shared.mjs';
 import { setting } from '../pipeline/lib/settings.mjs';
 import { attachTraceBundle, nextRun } from '../pipeline/lib/trace-bundle.mjs';
+import { hasDecision, withDecision } from '../pr-check/lib/decision-body.mjs';
+import { NO_BOARD } from '../implement/lib/board-events.mjs';
 
 setLogTag('board');
 const CONFIG_FILE = path.join(SCRIPTS_DIR, 'board', 'config.json');
+
+// A person has to hear of a failure, so it has a command of its own (`fail`).
+const CARD_EVENTS = EVENTS.filter((e) => e !== 'failed');
 
 const USAGE = `Usage: node scripts/board/board.mjs <command> [options]
 
@@ -54,15 +59,25 @@ Tickets (the issue body is the source of truth; see docs/ai-pipeline/board.md)
 
 Cards
   mine                          the stories assigned to you and their columns
-  claim <story>... [--force] [--takeover] [--how <text>] [--json]
+  claim <story>... [--force] [--takeover] [--json]
                                 claim the cards for this machine (In Progress); refused when another
                                 machine holds one in In Progress or Testing, unless --takeover;
                                 --force re-claims a card in Pending Review or Done (run it again)
-  event <story> <${EVENTS.join('|')}> [--id <id>] [--force] [--takeover]
-                                apply a pipeline event (JSON payload on stdin: {"bugs": [...]})
-  fail <story> [--id <id>]      Failed lane, needs-human label and the failure comment from the
+  event <story> <${CARD_EVENTS.join('|')}> [--id <id>] [--for <story> [--epic <epic>]] [--own [--pr <url>]] [--force] [--takeover]
+                                apply a pipeline event to the card (idle: a run ended without a result);
+                                what people hear goes through \`review\` or \`fail\`. idle --for says which
+                                ticket this one waits for, and exits 3 when nobody is asked there
+  fail <story> [--id <id>] [--waiting K1,K2] [--epic <epic>] [--own [--pr <url>]]
+                                Failed lane, needs-human label and the failure comment from the
                                 story's implement run record: up to 3 questions for a human (Sonnet),
-                                the details collapsed and a Resolved checkbox
+                                the details collapsed and a Resolved checkbox. Said once per --id.
+                                --waiting names the tickets that wait for its answer, --epic the epic its
+                                run belongs to. --own (a run that died): only on this machine's own work,
+                                or on the ready comment of the pull request it checked again.
+                                Exits 3 when the ticket was not told (hands-off, off the board, ...)
+  waiting <story>... [--json]   the tickets that wait for the given ones and can run with them, as their
+                                stops name them (not those that are closed, hands-off or wait for a
+                                person themselves); changes nothing
   resolve-check <issue> [--actor <login>] [--comment <id>] [--label]
                                 validate the answers of the latest failure comment once Resolved is
                                 ticked (run by the board-escalation-resolve workflow; issues only):
@@ -74,11 +89,14 @@ Cards
                                 (what \`board sync\` re-queues); changes nothing
   move <story> <column> [--force]
                                 move a card by hand (${COLUMNS.join(', ')}); only forward unless --force
-  review <story> [--pr <url>] [--epic-branch <branch>] [--id <id>]
-                                move to Pending Review and attach the evidence (API requests and
+  review <story> [--pr <url>] [--epic-branch <branch>]
+                                move to Pending Review and say that the ticket is ready, once per pull
+                                request (exits 3 like \`fail\`), with the evidence (API requests and
                                 responses, or the UI video) to the issue and to its epic; with
                                 metrics.ticketBundles.enabled, the ticket's trace bundle too (and the
                                 epic's once its last story is in review)
+  link <story> --pr <url>       tie an open pull request to its ticket (the line that closes it, or the
+                                tracker's own link), and say nothing on it
   follow-ups <story> --pr <url> file the follow-ups the pull request lists as tickets, one each (an
                                 open ticket with the same title is reused)
   epic-pr <epic issue> --pr <url> [--branch <name>] [--video <url>] [--group <id> [--title <text>] [--tickets K1,K2]]
@@ -115,7 +133,7 @@ async function reportDelivery(r, id) {
 
 async function main() {
   const [command, ...rest] = process.argv.slice(2);
-  const { positional, flags } = parseArgs(rest, new Set(['pr', 'id', 'how', 'branch', 'video', 'epic-branch', 'epic', 'type', 'key', 'mockups', 'group', 'title', 'tickets', 'actor', 'comment', 'result']));
+  const { positional, flags } = parseArgs(rest, new Set(['pr', 'id', 'branch', 'video', 'epic-branch', 'epic', 'type', 'key', 'mockups', 'group', 'title', 'tickets', 'actor', 'comment', 'result', 'for', 'waiting']));
   if (!command || command === 'help' || flags.help) {
     console.log(USAGE);
     return 0;
@@ -241,7 +259,7 @@ async function main() {
         if (!isActive(config)) r = { status: 'inactive' };
         else {
           try {
-            r = claim(config, key, { force: Boolean(flags.force), takeover: Boolean(flags.takeover), how: str(flags.how) ?? 'pipeline implement run', id: str(flags.id) });
+            r = claim(config, key, { force: Boolean(flags.force), takeover: Boolean(flags.takeover), id: str(flags.id) });
           } catch (error) {
             r = { status: 'error', reason: error.message.split('\n')[0] };
           }
@@ -256,12 +274,22 @@ async function main() {
       requireActive(config);
       const story = requireStory(config, positional[0]);
       const type = positional[1];
-      if (!EVENTS.includes(type)) {
-        console.error(`Unknown event "${type}"; use one of ${EVENTS.join(', ')}.`);
+      if (!CARD_EVENTS.includes(type)) {
+        console.error(`Unknown event "${type}"; use one of ${CARD_EVENTS.join(', ')}${type === 'failed' ? ', or `board fail`, which says why' : ''}.`);
         return 2;
       }
-      const r = applyStoryEvent(config, story, { ...(await readPayload()), type, id: str(flags.id), force: Boolean(flags.force), takeover: Boolean(flags.takeover) });
+      const r = applyStoryEvent(config, story, { type, id: str(flags.id), force: Boolean(flags.force), takeover: Boolean(flags.takeover), waitsFor: str(flags.for)?.toUpperCase() ?? null, epic: str(flags.epic), isOwnOnly: Boolean(flags.own), pr: str(flags.pr) });
+      if (r.status === 'nobody-asked') {
+        console.error(`${r.why}.`);
+        return 3;
+      }
       console.log(describe(config, story.key, type, r));
+      return 0;
+    }
+
+    case 'waiting': {
+      requireActive(config);
+      for (const w of waitingFor(config, positional.map((k) => k.toUpperCase()), listItems(config))) console.log(flags.json ? JSON.stringify(w) : `${w.key}: ${w.waiting.join(', ') || 'nothing'}${w.epic ? ` (${w.epic})` : ''}`);
       return 0;
     }
 
@@ -272,70 +300,17 @@ async function main() {
       // questions on an open PR, council C6).
       const result = str(flags.result) ? readJson(path.resolve(str(flags.result)), {}) : readJson(path.join(config.root, config.stateDir, 'implement', `${story.key}.json`), {});
       const id = str(flags.id) ?? `failed:${result.finishedAt ?? result.updatedAt ?? nowIso()}`;
-      // A replayed failure is not posted again, so its questions are not asked again either.
-      const flow = readFlow(config, story.key);
-      const replay = Boolean(flow.ids?.[id] && flow.ids[id] <= (flow.applied ?? 0));
-      let body = 'The pipeline stopped.';
-      if (!replay) {
-        let comments = [];
-        try {
-          const issue = findIssue(config, story.key);
-          if (issue) comments = issueComments(config, issue.number);
-        } catch (error) {
-          log(`${story.key}: could not read the issue's comments: ${error.message}`);
-        }
-        const text = story.file && fs.existsSync(config.abs(story.file)) ? fs.readFileSync(config.abs(story.file), 'utf8') : null;
-        body = failureComment(config, story.key, result, { runAgent, comments, story: text, host: os.hostname(), log });
-      }
-      const r = failStory(config, story.key, { id, body }, { log });
-      // A failed ticket with an open PR: the same decision on the PR, and the PR labeled for a person (council C7). A
-      // ticket already in Failed (still waiting for its owner) keeps its card; its open decision goes on the PR if the
-      // PR does not carry it yet.
-      const prHost = (() => {
-        try {
-          return hostFor(config).sync;
-        } catch {
-          return null;
-        }
-      })();
-      const prNumber = result.pr && prHost?.ownsPr(result.pr) ? String(result.pr).match(/(\d+)\/?$/)?.[1] : null;
-      const waiting = r.status === 'not-allowed' && r.from === 'failed';
-      // A ticket already waiting in Failed that now stops for something else gets the new decision posted on it, and its
-      // PR a new copy (council C12).
-      let superseded = null;
-      if (!replay && waiting) {
-        try {
-          superseded = supersedingStop({ body, issueComments: issueComments(config, r.issue.number).map((c) => c.body) });
-          if (superseded) {
-            trackerFor(config).tickets.comment(r.issue.number, superseded);
-            log(`${story.key}: the ticket was already waiting in Failed; the new decision is posted on it`);
-          }
-        } catch (error) {
-          log(`${story.key}: could not post the new decision on the ticket: ${error.message.split('\n')[0]}`);
-        }
-      }
-      if (!replay && prNumber && (r.status === 'applied' || waiting)) {
-        try {
-          const onPr = prHost.pr.comments(prNumber).map((c) => c.body);
-          const text = decisionForPr({ key: story.key, issue: r.issue?.number ?? null, applied: r.status === 'applied' || Boolean(superseded), body: superseded ?? body, issueComments: waiting ? issueComments(config, r.issue.number).map((c) => c.body) : [], prComments: onPr });
-          if (text) prHost.pr.comment(prNumber, text);
-          // Held for a person: the review-quorum check needs an approval while the PR has no approvals:N of at least 1
-          // (a feature PR has no gate notice of its own).
-          const labels = prHost.pr.get(prNumber)?.labels ?? [];
-          const pattern = setting(config, 'implement.reviewGate.labels.approvals');
-          const held = labels.some((l) => { const m = new RegExp(`^${pattern.replace('{n}', '(\\d+)')}$`).exec(l); return m && Number(m[1]) >= 1; });
-          const add = [setting(config, 'implement.reviewGate.labels.needsHuman'), ...(held ? [] : [pattern.replace('{n}', '1')])];
-          const zero = pattern.replace('{n}', '0');
-          for (const l of add) prHost.repo.ensureLabel?.(l, {});
-          prHost.pr.update(prNumber, { labels: { add, remove: labels.includes(zero) ? [zero] : [] } });
-          log(`${story.key}: the decision is on PR #${prNumber} too`);
-        } catch (error) {
-          log(`${story.key}: could not post the decision on PR #${prNumber}: ${error.message.split('\n')[0]}`);
-        }
-      }
+      const text = story.file && fs.existsSync(config.abs(story.file)) ? fs.readFileSync(config.abs(story.file), 'utf8') : null;
+      const body = (ticket) => failureComment(config, story.key, result, { runAgent, ...ticket, story: text, host: os.hostname(), log });
+      const r = applyEvent(config, story.key, { type: 'failed', id, body, waiting: str(flags.waiting)?.split(',').filter(Boolean), epic: str(flags.epic), isOwnOnly: Boolean(flags.own), pr: str(flags.pr) }, { log });
+      // Another machine took the ticket over, or this one never had it: its pull request is not this one's to hold.
+      if (!['not-owner', 'not-own'].includes(r.status)) holdPrForDecision(config, story.key, result, isTold(r) ? [r.issue.number] : null);
       if (r.status === 'applied') updateEpic(config, r.issue.number, story.key, { status: 'failed', branch: result.branch, note: `Stopped: ${result.outcome ?? 'no result'}${result.reason ? ` (${result.reason})` : ''}` });
-      console.log(describe(config, story.key, 'failed', r));
-      return 0;
+      if (r.isUnlabelled) {
+        console.error(`${story.key} (#${r.issue.number}): the stop is on the ticket, but the label ${config.board.blockedLabel} could not be set. The same command sets it later: \`board sync\` finds the answer by it.`);
+        return 1;
+      }
+      return tell(describe(config, story.key, 'failed', r), r);
     }
 
     case 'resolve-check': {
@@ -389,7 +364,16 @@ async function main() {
     case 'review': {
       requireActive(config);
       const story = requireStory(config, positional[0]);
-      console.log(markReadyForReview(config, story, { pr: str(flags.pr), epicBranch: str(flags['epic-branch']), id: str(flags.id) }).message);
+      const { message, result } = markReadyForReview(config, story, { pr: str(flags.pr), epicBranch: str(flags['epic-branch']) });
+      return tell(message, result);
+    }
+
+    case 'link': {
+      requireActive(config);
+      const story = requireStory(config, positional[0]);
+      const issue = findIssue(config, story.key);
+      if (issue) linkPullRequest(config, issue, str(flags.pr), story, { log });
+      console.log(issue ? `${story.key} (#${issue.number}): linked to ${str(flags.pr)}.` : `${story.key} has no issue; nothing to link.`);
       return 0;
     }
 
@@ -415,7 +399,7 @@ async function main() {
         return 2;
       }
       const group = str(flags.group) ? { id: str(flags.group), pr: str(flags.pr), branch: str(flags.branch), title: str(flags.title), tickets: str(flags.tickets)?.split(',').filter(Boolean) ?? null, followUps: followUpList(str(flags['follow-ups'])) } : null;
-      const r = upsertEpicEvidence(config, group ? { epicNumber: number, group } : { epicNumber: number, epic: { pr: str(flags.pr), branch: str(flags.branch), video: str(flags.video) } });
+      const r = upsertEpicEvidence(config, group ? { epicNumber: number, group } : { epicNumber: number, epic: { pr: str(flags.pr), branch: str(flags.branch), video: str(flags.video) ?? videoFromPrBody(hostFor(config).sync.pr.get(str(flags.pr))?.body)?.url } });
       console.log(`Epic #${number}: evidence comment ${r.created ? 'posted' : 'updated'} (${r.url}).`);
       return 0;
     }
@@ -441,7 +425,7 @@ async function main() {
 function requireActive(config) {
   if (isActive(config)) return;
   console.error('The board is not set up for this checkout: run `node scripts/board/board.mjs setup` (with the tracker credentials the setup-board skill names), and make sure origin is the board repo and PIPELINE_BOARD is not 0.');
-  process.exit(2);
+  process.exit(NO_BOARD);
 }
 
 const lane = (config, c) => config.board.columns[c] ?? c ?? '(no column)';
@@ -450,8 +434,18 @@ const outOfScope = (key) => `${key}: not on the team's board; the factory leaves
 // A ticket in a status that belongs to people (Jira `tracker.handsOff`): never claimed, moved or commented on.
 const handsOff = (key) => `${key}: in a hands-off status (a person's); the factory leaves it where it is.`;
 
+const isTold = (r) => ['applied', 'said'].includes(r.status);
+// Prints how a result reached its ticket. Exits 3 when the ticket does not have it: its caller has to say it instead.
+function tell(message, r) {
+  if (isTold(r)) console.log(message);
+  else console.error(message);
+  return isTold(r) ? 0 : 3;
+}
+
 function describe(config, key, type, r) {
   switch (r.status) {
+    case 'said':
+      return `${key} (#${r.issue.number}): ${type} is on the ticket already.`;
     case 'applied':
       return `${key} (#${r.issue.number}) ${r.moved ? 'moved to' : 'stays in'} ${lane(config, r.to)} (${type}, event #${r.seq}).`;
     case 'stale':
@@ -467,6 +461,10 @@ function describe(config, key, type, r) {
       return outOfScope(key);
     case 'hands-off':
       return handsOff(key);
+    case 'not-own':
+      return `${key}: ${type} ignored: what stands on the ticket is not this run's.`;
+    case 'not-waiting':
+      return `${key}: ${type} ignored: nothing on the ticket says that the factory works on it.`;
     default:
       return `${key}: ${type}: ${r.status}`;
   }
@@ -481,17 +479,39 @@ function describeClaim(config, o) {
   return `${o.key}: claimed (${o.status}).`;
 }
 
-function claim(config, key, { force, takeover, how, id }) {
-  return applyEvent(config, key, { type: 'claim', id: id ?? `claim:${nowIso()}`, force, takeover, body: claimComment(config, { who: ownerLabel(config), how }) }, { log });
+const claim = (config, key, { force, takeover, id }) => applyEvent(config, key, { type: 'claim', id: id ?? `claim:${nowIso()}`, force, takeover }, { log });
+
+// A pipeline event of the card. The person of an interactive session has its result in front of them, so `verified` says
+// nothing on the ticket: `board review` does.
+function applyStoryEvent(config, story, { type, id, force, takeover, ...rest }) {
+  if (type === 'claim') return claim(config, story.key, { force, takeover, id });
+  const r = applyEvent(config, story.key, { type, id, force, ...rest }, { log });
+  if (type === 'verified' && r.status === 'applied') updateEpic(config, r.issue.number, story.key, { status: 'review' });
+  return r;
 }
 
-// A pipeline event with its comment. `verified` posts the review notes and the evidence.
-function applyStoryEvent(config, story, event) {
-  if (event.type === 'verified') return markReadyForReview(config, story, { id: event.id, pr: event.pr ?? null, epicBranch: event.epicBranch ?? null }).result;
-  if (event.type === 'claim') return claim(config, story.key, { force: event.force, takeover: event.takeover, how: event.how ?? 'board event', id: event.id });
-  if (event.type === 'failed') return failStory(config, story.key, { id: event.id, body: event.body ?? 'The pipeline stopped.' }, { log });
-  const body = event.type === 'testing' ? testingComment(config) : event.type === 'product-bug' ? bugComment(config, event.bugs ?? [], { cycle: event.cycle }) : null;
-  return applyEvent(config, story.key, { type: event.type, id: event.id, force: event.force, body }, { log });
+// An open pull request of a ticket that stopped: labeled for a person, and its body opens with the decision (the PR check
+// and the run write it with more detail, so one with this stop's reason stays).
+function holdPrForDecision(config, key, result, issues) {
+  if (!result.pr) return;
+  try {
+    const { pr, repo, ownsPr } = hostFor(config).sync;
+    const number = ownsPr(result.pr) ? String(result.pr).match(/(\d+)\/?$/)?.[1] : null;
+    const open = number && pr.get(number);
+    if (open?.state !== 'open') return;
+    // Held for a person: the review-quorum check needs an approval while the PR has no approvals:N of at least 1
+    // (a feature PR has no gate notice of its own).
+    const pattern = setting(config, 'implement.reviewGate.labels.approvals');
+    const isHeld = open.labels.some((l) => { const m = new RegExp(`^${pattern.replace('{n}', '(\\d+)')}$`).exec(l); return m && Number(m[1]) >= 1; });
+    const add = [setting(config, 'implement.reviewGate.labels.needsHuman'), ...(isHeld ? [] : [pattern.replace('{n}', '1')])];
+    const zero = pattern.replace('{n}', '0');
+    for (const l of add) repo.ensureLabel?.(l, {});
+    const body = hasDecision(open.body, result.reason ?? result.outcome) ? {} : { body: withDecision(open.body, { keys: [key], outcome: result.outcome, reason: result.reason, issues }) };
+    pr.update(number, { ...body, labels: { add, remove: open.labels.includes(zero) ? [zero] : [] } });
+    log(`${key}: PR #${number} says that it waits for the decision`);
+  } catch (error) {
+    log(`${key}: ${result.pr} does not say that it waits for a decision: ${error.message.split('\n')[0]}`);
+  }
 }
 
 function updateEpic(config, number, key, story) {
@@ -516,7 +536,7 @@ async function hook(config, [event, key]) {
       const story = resolveStory(config, key);
       if (!story) return 0;
       updateState(config, story.key, (s) => (s.board = { applied: [], at: nowIso() }));
-      const r = claim(config, story.key, { force: false, how: 'pipeline start' });
+      const r = claim(config, story.key, { force: false });
       if (['applied', 'refused', 'not-allowed', 'out-of-scope', 'hands-off'].includes(r.status)) console.log(`Board: ${describe(config, story.key, 'claim', r)}${r.status === 'refused' ? ` Take it over with \`node scripts/board/board.mjs claim ${story.key} --force\`.` : ''}`);
       return 0;
     }
@@ -561,44 +581,47 @@ function followUpList(text) {
 
 const filedLine = (f) => `- ${f.url}${f.existing ? ' (already open)' : ''}`;
 
-function markReadyForReview(config, story, { pr, epicBranch = null, id = null }) {
-  const issue = findIssue(config, story.key);
-  if (!issue) return { message: `${story.key} has no issue on the board; nothing to update.`, result: { status: 'no-issue' } };
-  const text = fs.readFileSync(path.join(config.root, story.file), 'utf8');
-  const kind = storyKind(text);
-  const lines = ['## Ready for review', '', ...(pr ? [`Pull request: ${pr}${epicBranch ? ` (merged into the epic branch \`${epicBranch}\`)` : ''}`, ''] : []), '- Architecture review: approved', '- Test plan and automated tests: verified', ''];
+function markReadyForReview(config, story, { pr, epicBranch = null }) {
+  const kind = storyKind(fs.readFileSync(path.join(config.root, story.file), 'utf8'));
+  const branch = currentBranch(config.root) || null;
   let video = null;
-  if (kind === 'ui') {
-    const found = featureVideo(config, story, { pr });
-    video = found?.url ?? null;
-    // The demo video workflow publishes after the PR opens; `board sync` posts the video once it exists.
-    lines.push(found ? `### Feature video\n\n${found.markdown}` : '### Feature video\n\n_Pending: the PR demo video workflow records it after the PR opens; `board sync` links it here once it is published._', '');
-  }
-  if (kind === 'api') {
-    let evidence;
-    try {
-      evidence = captureApiEvidence(config, story) ?? '_No API evidence was captured for this story; its verified tests are in the PR._';
-    } catch (error) {
-      evidence = `_API evidence capture failed: ${error.message.split('\n')[0]}_`;
+  const body = () => {
+    const view = pr ? hostFor(config).sync.pr.get(pr) : null;
+    // The gate may have merged it already: then nobody is asked for anything.
+    const isMerged = view?.state === 'merged';
+    const lines = [isMerged ? '## Merged' : '## Ready for review', '', ...(pr ? [`Pull request: ${pr}${epicBranch ? ` (merged into the epic branch \`${epicBranch}\`)` : ''}`, ''] : []), '- Architecture review: approved', '- Test plan and automated tests: verified', ''];
+    const demo = videoFromPrBody(view?.body);
+    video = demo?.url ?? null;
+    lines.push(demo ? `### Feature video\n\n${demo.markdown}` : 'There is no demo video of this change.', '');
+    const reproduction = branch && reproductionOf(config, story.key, branch);
+    if (reproduction) lines.push(reproduction, '');
+    if (kind === 'api') {
+      let evidence;
+      try {
+        evidence = captureApiEvidence(config, story) ?? '_No API evidence was captured for this story; its verified tests are in the PR._';
+      } catch (error) {
+        evidence = `_API evidence capture failed: ${error.message.split('\n')[0]}_`;
+      }
+      lines.push(evidence, '');
     }
-    lines.push(evidence, '');
+    // Follow-ups the PR left out on purpose land on the ticket too, so a person can file them (council C2).
+    const handChecks = isMerged ? null : handChecksFromPrBody(view?.body);
+    if (handChecks) lines.push('### Check by hand', '', HAND_CHECKS_INTRO, '', handChecks, '');
+    const followUps = followUpsFromPrBody(view?.body);
+    if (followUps) {
+      const filed = setting(config, 'board.fileFollowUps') === 'always' ? fileFollowUps(config, followUps, { pr, key: story.key, log }) : [];
+      lines.push('### Follow-ups (not in the PR)', '', followUps, '', ...(filed.length ? ['Filed as tickets:', '', ...filed.map(filedLine), ''] : isMerged ? [] : [`No ticket was filed for them. To file them: \`factory board follow-ups ${story.key} --pr ${pr}\``, '']));
+    }
+    return lines.join('\n').trimEnd();
+  };
+  // The result is known by its pull request, or by what was built.
+  const r = applyEvent(config, story.key, { type: 'verified', id: pr ?? `${branch}@${git(config.root, ['rev-parse', 'HEAD']).stdout.trim()}`, body }, { log });
+  if (r.status === 'applied') {
+    updateEpic(config, r.issue.number, story.key, { status: 'review', pr, epicBranch, branch, video });
+    if (r.to === 'review') attachTraceBundles(config, story.key, r.issue);
   }
-  // Follow-ups the PR left out on purpose land on the ticket too, so a person can file them (council C2).
-  const prBody = pr ? (hostFor(config).sync.pr.get(pr)?.body ?? '') : '';
-  const handChecks = handChecksFromPrBody(prBody);
-  if (handChecks) lines.push('### Check by hand', '', HAND_CHECKS_INTRO, '', handChecks, '');
-  const followUps = followUpsFromPrBody(prBody);
-  if (followUps) {
-    const filed = setting(config, 'board.fileFollowUps') === 'always' ? fileFollowUps(config, followUps, { pr, key: story.key, log }) : [];
-    lines.push('### Follow-ups (not in the PR)', '', followUps, '', ...(filed.length ? ['Filed as tickets:', '', ...filed.map(filedLine), ''] : [`No ticket was filed for them. To file them: \`factory board follow-ups ${story.key} --pr ${pr}\``, '']));
-  }
-  const state = loadState(config, story.key);
-  const verifiedHash = state.automation?.verifiedHash;
-  const r = applyEvent(config, story.key, { type: 'verified', id: id ?? (verifiedHash ? `verified:${verifiedHash}` : `verified:${nowIso()}`), body: lines.join('\n') }, { log });
-  if (r.status === 'applied') updateEpic(config, issue.number, story.key, { status: 'review', pr, epicBranch, branch: currentBranch(config.root) || null, video, apiEvidence: kind === 'api' ? r.commentUrl : null });
-  if (r.status === 'applied' && r.from !== 'review' && r.to === 'review') attachTraceBundles(config, story.key, issue);
-  if (pr) linkPullRequest(config, issue, pr, story, { log });
-  const message = r.status === 'applied' ? `${story.key} (#${issue.number}) ${r.moved ? 'moved to' : 'is in'} ${lane(config, r.to)}; review notes posted.` : describe(config, story.key, 'verified', r);
+  if (pr && r.issue) linkPullRequest(config, r.issue, pr, story, { log });
+  const message = r.status === 'applied' ? `${story.key} (#${r.issue.number}) ${r.moved ? 'moved to' : 'is in'} ${lane(config, r.to)}; the ticket says it is ready for review.` : describe(config, story.key, 'verified', r);
   return { message, result: r };
 }
 

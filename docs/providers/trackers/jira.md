@@ -18,7 +18,7 @@
 
 **Credentials:**
 
-- **Cloud:** an API token of a user who can browse, create, edit, transition and comment on issues and add attachments in the project. `auth.user` is that user's email.
+- **Cloud:** an API token of a user who can browse, create, edit, transition and comment on issues, delete their own comments (*Delete own comments*) and add attachments in the project. `auth.user` is that user's email. Without *Delete own comments*, a comment of the factory's that no longer holds is cut to one line.
 - **Data Center:** a personal access token (`auth.token` only, sent as a bearer token).
 
 **By hand:** a project administrator owns the workflow statuses the lanes map to and the transitions between them. Custom fields for the triage values must be on the project's screens and mapped in `tracker.fields`. `factory board setup --dry-run` (also run by doctor) lists what is missing.
@@ -41,7 +41,7 @@ Many teams share one Jira project, so the factory acts only on its team's ticket
 - A board whose filter leaves out epics: stories are created without a parent, and epic evidence writes are refused and logged.
 - `tracker.createFields` holds raw field values by id (`{ "customfield_10100": "Team A" }`) set on every ticket the factory creates, so it lands inside the filter. They are merged under the factory's own fields, so `createFields` can't set the summary, labels or description. The factory then checks the new ticket is in scope: up to 5 checks, 2 s apart, blocking (the search index lags). A ticket created outside the scope, or one whose check keeps failing (the error is in the message), is closed with a comment and the create fails.
 - A new ticket "blocked by" a ticket that is off the board or in a hands-off status is created without that `Blocks` link (it would write to the blocker); nothing is written to the blocker and the create returns it in `skippedBlockers` with the reason. A `tracker.board.id` that cannot be read is a `config` error naming the id.
-- `tracker.handsOff` names statuses that belong to people (`QA`, `Ready for Regression`, even in the Done category). A ticket in one has no lane and reads as open. The factory never moves, comments on or changes it (every write is refused), but still reads its comments and fields, and open lists include it. `board sync` leaves it where it is.
+- `tracker.handsOff` names statuses that belong to people (`QA`, `Ready for Regression`, even in the Done category). A ticket in one has no lane and reads as open. The factory never moves it, changes it or adds a comment (every such write is refused), but still reads its comments and fields, and open lists include it. Its own comment there is still kept up to date: the result of a run replaces its text, and its checks by hand are corrected. Jira may tell the ticket's watchers about such an edit. `board sync` leaves it where it is.
 - A ticket in a Done-category status other than the Done lane's own status (Closed, Won't Do) is finished: it reads
   as closed, and `board sync` leaves it there instead of moving it to the Done lane. It is logged once
   per status. A workflow that maps a factory lane other than Done to a Done-category status (Pending Review on
@@ -74,6 +74,7 @@ Ids are compared exactly, case included.
 | `parentChild` | yes | nothing to change |
 | `attachments` | yes | nothing to change |
 | `commentEdit` | yes | nothing to change |
+| `commentDelete` | yes | nothing to change |
 | `bodyHistory` | yes | nothing to change |
 | `archive` | no | an abandoned ticket stays in its lane, closed |
 | `labels` | yes | nothing to change |

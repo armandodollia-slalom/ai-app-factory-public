@@ -25,6 +25,7 @@
 | `parentChild` | yes | nothing to change |
 | `attachments` | partial | files are linked from the repository's storage branch |
 | `commentEdit` | yes | nothing to change |
+| `commentDelete` | yes | nothing to change |
 | `bodyHistory` | yes | nothing to change |
 | `archive` | yes | nothing to change |
 | `labels` | yes | nothing to change |

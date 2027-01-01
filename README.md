@@ -18,12 +18,13 @@ run them. The engine stays outside your codebase, and `factory uninstall` remove
    harness merges them ([council-intercom.md](docs/ai-pipeline/council-intercom.md)).
 4. **The *harness* proves it.** The harness is the factory's own code, with no AI in it. It runs the scanners,
    pushes the branch and waits until CI is green on that exact commit (a CI system that runs only on pull
-   requests gets a draft PR, marked ready when green; with the CI wait off nothing is proven).
+   requests proves it on the held PR; with the CI wait off nothing is proven).
 5. **The pull request opens once, finished**, with the evidence in its description and, for UI changes, a
-   narrated demo video. A low-risk bug fix can merge itself; everything else waits for a person.
-6. **When a step cannot finish**, no new pull request opens (a PR held for a re-run is kept, on hold):
-   the ticket goes to Failed with the findings and up to three questions for a person, who answers them on the
-   ticket and re-queues it. A check that fails after the open keeps the same PR. It gets a fixing round only
+   narrated demo video. It is on hold until its own checks are green, and only then does the ticket say that it is
+   ready for you. A low-risk bug fix can merge itself; everything else waits for a person.
+6. **When a step cannot finish**, the factory first tries again what it can get out of by itself. Then no new pull
+   request opens (one already open stays on hold), and the ticket goes to Failed with what to do or up to three
+   questions for a person, who answers them on the ticket and re-queues it. A check that fails after the open keeps the same PR. It gets a fixing round only
    when the PR is confirmed on hold and a round is left; with fixing turned off, the rounds used up or a hold
    that cannot be confirmed, the run stops and a person decides. On hold means a draft, a label or, where
    configured, closed until release, so a run that stops there can leave the PR still on hold.

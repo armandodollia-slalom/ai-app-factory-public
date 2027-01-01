@@ -399,7 +399,19 @@ export async function openPullRequest(publisher, { cwd, branch, base, title, bod
       // the records are best effort; the PR is what matters
     }
   };
-  const isDraft = Boolean(draft && host.capabilities?.drafts);
+  let isDraft = Boolean(draft && host.capabilities?.drafts);
+  // A repository whose plan has no drafts refuses one: the same PR opens without it, and the caller holds it another way.
+  const open = async (t) => {
+    const pr = { head: branch, base, title: t.title, body: t.body };
+    try {
+      return await host.pr.open({ ...pr, draft: isDraft });
+    } catch (error) {
+      if (!isDraft || !/draft/i.test(error.message)) throw error;
+      defaultLog(`${branch}: the code host refuses drafts (${error.message.split('\n')[0]}); opening it without`);
+      isDraft = false;
+      return host.pr.open({ ...pr, draft: isDraft });
+    }
+  };
   try {
     // The classes the architecture policy derived for projects this branch adds, for the person who approves it.
     const fullBody = withDerivedClasses(body, cwd, base ? `origin/${base.replace(/^origin\//, '')}` : null, { runner: r ?? run });
@@ -409,7 +421,7 @@ export async function openPullRequest(publisher, { cwd, branch, base, title, bod
     } catch {
       // best effort
     }
-    const sent = await sendWithReductionAsync((t) => host.pr.open({ head: branch, base, title: t.title, body: t.body, draft: isDraft }), title, fullBody, {
+    const sent = await sendWithReductionAsync(open, title, fullBody, {
       minimalTitle: minimalTitle ?? (String(title).match(/^[A-Z][A-Z0-9]*-\d+/)?.[0] ?? null),
       note: (s) => omittedNote(s, { recordsPath: records.rel }),
       onAttempt: (a) => a.outcome === 'refused' && defaultLog(`${branch}: the code host refused the PR's text (step ${a.step}${a.dropped.length ? `, without ${a.dropped.join(', ')}` : ''}); trying a shorter body`),

@@ -61,8 +61,9 @@ factory pr-check run --stories SHOP-12,SHOP-13 --epic checkout-redesign --pr 42
 ```
 
 - **Tickets:** `--stories` names them; without it `--epic` takes the epic's stories and bugs (its sub-issues, in Blocked-by order). The first is the check's `story` (its id, lock and progress); with `--story` that one is.
-- **Prompts:** every round header gets **Tickets in this check**: each ticket with its story file, whether it is frontend (`[FE` in the title or a mockup) and its absolute mockup paths, and the epic with its body and mockups. The critics hold the PR to every ticket and name the ticket key (or `journey`) in each finding's `requirement`.
+- **Prompts:** every round header gets **Tickets in this check**: each ticket with its story file, whether it is frontend (`[FE` in the title or a mockup) and its absolute mockup paths, and the epic with its body and mockups. The answers people gave on the tickets go with them, as binding decisions. The critics hold the PR to every ticket and name the ticket key (or `journey`) in each finding's `requirement`.
 - **Design lens:** runs when any ticket is frontend, any ticket or the epic has mockups, or the PR changes frontend files. The critic checks every frontend ticket against its own mockups (or its Outputs), then the journey across them against the epic's body and mockups.
+- **Owner questions:** a check started on its own on an open PR asks on the first ticket that can take the comment, and the others [wait for it](escalations.md#tickets-that-wait).
 - **Story guard:** the check's agents may read exactly these tickets' folders and the epic's.
 - **Output:** `result.json` gains `stories`, `epic` and `lenses`; the id is the epic key (else `<first>+<n>`, or `pr-<n>` with `--pr`). Each `pr-checks.jsonl` record carries `stories` and `epic`, so [`implement decisions`](implement-reference.md#decision-log) credits upheld design findings to the right tickets.
 

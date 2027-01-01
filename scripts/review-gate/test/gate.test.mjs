@@ -125,6 +125,28 @@ test('publish: a PR that needs people gets approvals:N, needs-human, reviewers a
   assert.equal(parseState(pr.comments[0].body).required, true);
 });
 
+test('nobody is asked for a review while the PR is on hold; the regate after its release asks', async () => {
+  const { regate } = await import('../lib/sync.mjs');
+  for (const hold of [{ isDraft: true }, { labels: ['work-in-progress'] }, { state: 'CLOSED' }]) {
+    const root = fixRepo({ files: { 'src/Identity.API/B.cs': 'b' } });
+    cacheTicket(root, 'BUG-7', { number: 7 });
+    cleanMetrics(root, ['BUG-7']);
+    const gh = fakeGh();
+    gh.addIssue(7, { assignees: ['dana'] });
+    const pr = gh.addPr(5, { checks: [{ name: 'ci', bucket: 'pass' }], headRefOid: git(root, 'rev-parse', 'HEAD'), ...hold });
+    const config = gateConfigFor(root);
+    const { decision } = publishGate(config, { pr: pr.url, keys: ['BUG-7'], base: 'main' }, { gh: gh.gh, runAgent: fakeTriage({ 'BUG-7': low }).runAgent });
+    assert.equal(decision.action, 'review');
+    assert.deepEqual(pr.reviewers ?? [], []);
+    assert.ok(pr.labels.includes('approvals:1'), 'the rating is there meanwhile');
+    pr.isDraft = false;
+    pr.state = 'OPEN';
+    pr.labels = pr.labels.filter((l) => l !== 'work-in-progress');
+    regate(config, gh.gh, pr.url, { prior: parseState(pr.comments[0].body), retryCheck: () => [] });
+    assert.deepEqual(pr.reviewers, ['dana']);
+  }
+});
+
 test('publish: a qualifying PR whose checks are still running waits, with no labels', () => {
   const root = fixRepo({ files: { 'src/Basket.API/A.cs': 'a' } });
   cacheTicket(root, 'BUG-3', { number: 3 });

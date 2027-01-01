@@ -9,27 +9,31 @@
 //  - Their section on the epic's evidence comment shows Done.
 //  - Failed story cards labeled `escalation-resolved` (a human answered the escalation questions) and no
 //    longer `needs-human` move back to Ready; `pipeline implement requeue` runs them.
+//  - A ticket of this machine that waits for one that was finished another way is labeled and moved like those.
 //  - Every epic card moves to the lane its stories call for.
-//  - Feature videos the PR demo video workflow published after a story (or epic) reached Pending Review
-//    are posted on the story issue and linked from the epic's evidence comment.
+//  - A ticket this machine ran before the factory kept one comment per ticket is cleaned, once, and a closed one no longer
+//    says that the factory works on it.
 //  - The review gate's bookkeeping for bug-fix PRs (scripts/review-gate/lib/sync.mjs): human reopens of
 //    triaged tickets, open gated PRs evaluated again. Reopened tickets are listed for `implement requeue`.
 import fs from 'node:fs';
 import path from 'node:path';
-import { archiveItem, listItems, setColumn, syncEpicColumns } from './board.mjs';
+import { archiveItem, findIssue, listItems, setColumn, syncEpicColumns } from './board.mjs';
 import { recordBugTicketMisses } from '../../pipeline/lib/findings.mjs';
-import { readEpicEvidence, upsertEpicEvidence } from './epics.mjs';
-import { featureVideo } from './evidence.mjs';
+import { upsertEpicEvidence } from './epics.mjs';
 import { resolvedLabel } from './escalation.mjs';
-import { applyEvent, issueComments, latestMarker, postComment } from './flow.mjs';
+import { ACTIVE, applyEvent, currentComment, issueComments, latestMarker, stateOf } from './flow.mjs';
+import { flowDir, isOwn, readFlow, saveFlow, sweep } from './own-comments.mjs';
 import { abandonedReason, factoryRun, recordAbandoned, recordLateOutcome } from './outcomes.mjs';
 import { git } from '../../pipeline/lib/git.mjs';
 import { gateConfig, gateOff } from '../../review-gate/lib/config.mjs';
 import { realGh } from '../../review-gate/lib/github.mjs';
+import { isOnHold } from '../../review-gate/lib/gate.mjs';
 import { syncGate } from '../../review-gate/lib/sync.mjs';
 import { refreshDirtyPrs } from './refresh.mjs';
+import { trackerFor } from './trackers/index.mjs';
 import { setting } from '../../pipeline/lib/settings.mjs';
-import { readJson, writeJson } from '../../pipeline/lib/util.mjs';
+import { hostFor } from '../../pipeline/lib/hosts/index.mjs';
+import { isProcessAlive, readJson, writeJson } from '../../pipeline/lib/util.mjs';
 
 // The review gate's step of the sync, with the real GitHub. Returns { reopens, regated, reopenedLabel }.
 export function reviewGateSync(config, items, { log = () => {} } = {}) {
@@ -53,52 +57,33 @@ export function reviewGateSync(config, items, { log = () => {} } = {}) {
 // `implement requeue` runs them again.
 export const reopenedItems = (config, items, label = 'reopened') => items.filter((i) => i.key && i.state !== 'CLOSED' && i.labels.includes(label) && !i.labels.includes(config.board.epicLabel) && i.column === 'inProgress');
 
-// Backfills videos that did not exist yet when the evidence was posted. Returns the keys (and `epic#N`)
-// that got one.
-export function syncVideos(config, items, { findVideo = (pr, key) => featureVideo(config, { key }, { pr }), log = () => {} } = {}) {
-  const added = [];
-  for (const epic of items.filter((i) => i.labels.includes(config.board.epicLabel))) {
-    let data;
+// The tickets this machine ran, by their flow files. A claim or a result cleans its ticket itself, so an open one is read
+// here only when none did since this release: a ready comment stays where the work waits for its review, else the latest.
+export function tidyComments(config, items, { log = () => {} } = {}) {
+  const dir = flowDir(config);
+  for (const item of items.filter((i) => i.key && fs.existsSync(path.join(dir, `${i.key}.json`)))) {
+    const flow = readFlow(config, item.key);
     try {
-      data = readEpicEvidence(config, epic.number);
+      if (item.state === 'CLOSED') {
+        // Another machine's ticket, or one that is out of reach by now, is read once.
+        if (ACTIVE.has(flow.column) && applyEvent(config, item.key, { type: 'idle' }, { log }).status !== 'applied') saveFlow(config, item.key, { column: null });
+        // Only what could not be taken away before.
+        if (readFlow(config, item.key).tidy !== false) continue;
+      } else if (flow.tidy || ACTIVE.has(item.column)) continue;
+      const comments = issueComments(config, item.number);
+      const isReviewed = (item.column === 'review' || item.handsOff) && !item.labels.includes(config.board.blockedLabel);
+      const keep = (isReviewed && comments.findLast((c) => stateOf(c) === 'ready')) || currentComment(comments).comment || comments.findLast((c) => isOwn(c.body));
+      sweep({ config, key: item.key, number: item.number }, keep?.id, comments, { log });
     } catch (error) {
-      log(`epic #${epic.number}: evidence not read: ${error.message}`);
-      continue;
-    }
-    if (!data) continue;
-    for (const [key, s] of Object.entries(data.stories)) {
-      if (!s.pr || s.video || !['review', 'done'].includes(s.status)) continue;
-      const found = findVideo(s.pr, key);
-      if (!found) continue;
-      try {
-        if (s.number) postComment(config, s.number, `### Feature video\n\n${found.markdown}`);
-        upsertEpicEvidence(config, { epicNumber: epic.number, storyNumber: s.number ?? null, key, story: { video: found.url } });
-        added.push(key);
-        log(`${key}: feature video linked.`);
-      } catch (error) {
-        log(`${key}: feature video not linked: ${error.message}`);
-      }
-    }
-    if (data.epic?.pr && !data.epic.video) {
-      const found = findVideo(data.epic.pr, `epic #${epic.number}`);
-      if (found) {
-        try {
-          upsertEpicEvidence(config, { epicNumber: epic.number, epic: { video: found.url } });
-          added.push(`epic#${epic.number}`);
-          log(`epic #${epic.number}: epic PR video linked.`);
-        } catch (error) {
-          log(`epic #${epic.number}: epic PR video not linked: ${error.message}`);
-        }
-      }
+      log(`${item.key}: its comments were not cleaned: ${error.message.split('\n')[0]}`);
     }
   }
-  return added;
 }
 
 // The tickets board sync left in a finished status that is not Done's, with that status: { "<KEY>": "<status>" }.
 const leftFinishedFile = (config) => path.join(config.mainRoot ?? config.root, setting(config, 'stateDir'), 'board-sync', 'left-finished.json');
 
-export function syncBoard(config, { listStories, log = () => {}, findVideo, gate = reviewGateSync, refresh = refreshDirtyPrs } = {}) {
+export function syncBoard(config, { listStories, log = () => {}, gate = reviewGateSync, refresh = refreshDirtyPrs } = {}) {
   const items = listItems(config);
   const done = [];
   const outcomes = [];
@@ -186,6 +171,7 @@ export function syncBoard(config, { listStories, log = () => {}, findVideo, gate
   } catch (error) {
     log(`bug ticket misses not recorded: ${error.message}`);
   }
+  releaseWaiting(config, items, { log });
   const { requeued, resolved } = requeueResolved(config, items, { log });
   let gated = { reopens: [], regated: [], reopenedLabel: 'reopened' };
   try {
@@ -210,9 +196,47 @@ export function syncBoard(config, { listStories, log = () => {}, findVideo, gate
     log(`PR refresh: ${error.message.split('\n')[0]}`);
   }
   const reopened = [...new Set([...gated.reopens, ...reopenedItems(config, items, gated.reopenedLabel).map((i) => i.key)])].filter((k) => !resolved.includes(k));
+  tidyComments(config, items, { log });
   const epics = syncEpicColumns(config, items, { log });
-  const videos = syncVideos(config, items, { log, ...(findVideo ? { findVideo } : {}) });
-  return { done, left, outcomes, archived, epics, videos, requeued, resolved, reopened, regated: gated.regated, refreshed, storyRounds: storyRounds(config, items) };
+  return { done, left, outcomes, archived, epics, requeued, resolved, reopened, regated: gated.regated, refreshed, storyRounds: storyRounds(config, items) };
+}
+
+// Whether a pull request (its URL) delivers its tickets: merged, or open and not on hold. One that cannot be read counts.
+function isDelivering(config, url) {
+  try {
+    const view = hostFor(config).sync.pr.get(url);
+    return view.state === 'merged' || (view.state === 'open' && !isOnHold(config, { ...view, isDraft: view.draft }));
+  } catch {
+    return true;
+  }
+}
+
+// The tickets of this machine that wait for one that went another way (closed by hand, run on its own) are free: they go to
+// Ready with `escalation-resolved`, so the next requeue takes them. The run records only say where to look; the ticket
+// decides (applyEvent, `endsWaitFor`). Not while a run is active here: it says itself what becomes of its tickets.
+export function releaseWaiting(config, items, { log = () => {} } = {}) {
+  const dir = path.join(config.root, config.stateDir, 'implement');
+  const run = readJson(path.join(dir, 'batch.json'), null);
+  if (run && !run.finishedAt && isProcessAlive(run.pid, run.boot)) return;
+  const wentAway = (key) => {
+    const item = items.find((i) => i.key === key);
+    if (item) return item.state === 'CLOSED' || ['review', 'done'].includes(item.column);
+    // Its card is off the board (an abandoned ticket's is archived).
+    const issue = findIssue(config, key);
+    return !issue || trackerFor(config).tickets.get(issue.number)?.state === 'closed';
+  };
+  for (const item of items.filter((i) => i.key && i.state !== 'CLOSED' && !i.handsOff)) {
+    const { waitsFor, pr, unitPr } = factoryRun(config, item.key) ?? {};
+    try {
+      if (!waitsFor || !wentAway(waitsFor)) continue;
+      if ([pr, unitPr].some((url) => url && isDelivering(config, url))) continue;
+      if (applyEvent(config, item.key, { type: 'idle', endsWaitFor: waitsFor }, { log }).status !== 'applied') continue;
+      Object.assign(item, { column: 'ready', labels: [...item.labels, resolvedLabel(config)] });
+      log(`#${item.number} ${item.key}: ${waitsFor} went another way, so it no longer waits for it; moved to ${config.board.columns.ready}.`);
+    } catch (error) {
+      log(`${item.key}: still waits for ${waitsFor}: ${error.message.split('\n')[0]}`);
+    }
+  }
 }
 
 // Backlog cards whose story review a person answered with a change (`escalation-resolved`, no `needs-human`): the

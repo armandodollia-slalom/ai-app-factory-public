@@ -122,6 +122,7 @@ function bitbucket(method, p, q, body) {
     if (sub === '/comments') return [200, page(state.comments[pr.id])];
     if ((m = /^\/comments\/(\d+)$/.exec(sub))) {
       const c = state.comments[pr.id].find((x) => x.id === Number(m[1]));
+      if (method === 'DELETE') return Object.assign(c, { deleted: true }), [204, ''];
       c.content.raw = body.content.raw;
       return [200, c];
     }
@@ -195,6 +196,10 @@ function gitlab(method, p, q, body) {
     if (sub === '/notes') return [200, state.notes[i.iid] ?? []];
     if ((m = /^\/notes\/(\d+)$/.exec(sub))) {
       const n = state.notes[i.iid].find((x) => x.id === Number(m[1]));
+      if (method === 'DELETE') {
+        state.notes[i.iid] = state.notes[i.iid].filter((x) => x !== n);
+        return [204, ''];
+      }
       n.body = body.body;
       return [200, n];
     }
@@ -247,6 +252,10 @@ function linear(method, p, q, body) {
   if (/commentUpdate/.test(query)) {
     for (const i of state.linIssues) for (const c of i.comments) if (c.id === v.id) c.body = v.input.body;
     return [200, { data: { commentUpdate: { success: true } } }];
+  }
+  if (/commentDelete/.test(query)) {
+    for (const i of state.linIssues) i.comments = i.comments.filter((c) => c.id !== v.id && c.parent?.id !== v.id);
+    return [200, { data: { commentDelete: { success: true } } }];
   }
   if (/attachmentCreate/.test(query)) {
     const i = issueOf(v.input.issueId);

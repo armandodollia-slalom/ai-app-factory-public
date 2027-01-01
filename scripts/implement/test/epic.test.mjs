@@ -16,12 +16,13 @@ import { metricsFile, updateState } from '../../pipeline/lib/state.mjs';
 import { appendJsonl, readJsonl } from '../../pipeline/lib/util.mjs';
 import { recordOutage } from '../../pipeline/lib/outage.mjs';
 import { ticketDir } from '../../board/lib/source.mjs';
-import { defaultDeps, epicFv, epicShape, epicToJoin, loadEpicRun, runEpic, saveEpicRun } from '../lib/epic.mjs';
+import { checkResult, defaultDeps, epicFv, epicShape, epicToFinish, epicToJoin, forgetVerdicts, loadEpicRun, runEpic, saveEpicRun } from '../lib/epic.mjs';
 import { EPIC_PRS, deliveryShape, featureGroupTitle, epicDeps, epicPrBody, groupDeps, journeyGroup, nextStories, ownsConflict, singleGroups, validateGroups, validateNote } from '../lib/epic-plan.mjs';
+import { finish, toSay } from '../lib/run-record.mjs';
 import { groupRow, labelDecisions } from '../lib/decisions.mjs';
 import { failedResults } from '../lib/board-events.mjs';
 import { planTask } from '../lib/tasks.mjs';
-import { prCheckHold } from '../lib/implement.mjs';
+import { prCheckHold, saveRun } from '../lib/implement.mjs';
 import { cleanCodeSeatAnswer } from '../../pipeline/test/fixtures/clean-code-seat.mjs';
 import { RESOLVES_ANSWER, isResolvesQuestion } from '../../pipeline/test/fixtures/resolves-question.mjs';
 
@@ -131,7 +132,13 @@ function fakeDeps(note, extra = {}) {
       return { ok: true, status: 0, output: result(out), version: 'v1' };
     },
     lsp: fakeLsp(),
-    board: (root, key, args) => board.push([key, ...args]),
+    // The wait before a retry.
+    sleep: async () => {},
+    board: (root, key, args) => {
+      board.push([key, ...args]);
+      if (args[0] === 'review') order.push(['told', key, ...args.slice(1)]);
+      return { status: 0, stdout: '', stderr: '' };
+    },
     epicFv: async (env, { key }) => ({ status: 'verified', key }),
     reverifyStale: async () => ({ stale: [], failed: [] }),
     prCheck: async (env, keys) => (checks.push(keys), { verdict: 'PASS', score: 10, openFindings: [] }),
@@ -437,6 +444,19 @@ test('bug epic: a ticket already delivered in a PR of its own is not delivered a
   assert.match(auth.noPrReason, /^BUG-3 delivered in its own PR/);
 });
 
+test('bug epic: only the tickets merged into a group hear of its PR', async () => {
+  const env = makeRepo({ bugs: true });
+  spawnSync('git', ['branch', 'feat/bug-3-earlier'], { cwd: env.repo });
+  saveRun(env.config, 'BUG-3', { outcome: 'done', status: 'finished', branch: 'feat/bug-3-earlier', pr: 'https://github.com/example/repo/pull/21' });
+  // An earlier run of the epic tried it, and did not merge it.
+  saveEpicRun(env.config, env.epic.key, { stories: { 'BUG-3': { outcome: 'error', merged: false } } });
+  const f = fakeDeps({ summary: 'one area', stories: [], prGroups: [{ id: 'cart', title: 'Cart', tickets: ['BUG-1', 'BUG-2', 'BUG-3'], reason: 'same area', risk: 'low' }] }, { startWorker: fakeWorker().startWorker });
+  const r = await epicRun(env, f);
+  assert.equal(r.epic.outcome, 'done', JSON.stringify(r));
+  assert.deepEqual(f.order.filter((o) => o[0] === 'told').map((o) => o[1]), ['BUG-1', 'BUG-2']);
+  assert.ok(!f.board.some((b) => b[0] === 'BUG-3' && b[1] === 'link'), 'nor is it linked to it');
+});
+
 test('bug epic: a grouping that stays invalid falls back to one PR per bug; a failed group skips the groups that depend on it', async () => {
   const env = makeRepo({ bugs: true });
   const worker = fakeWorker({ outcomes: { 'BUG-1': 'pair-exhausted' } });
@@ -681,7 +701,10 @@ test('epic delivery: each group PR opens once, after its push, its CI proven on 
   const r = await epicRun(env, f);
   assert.equal(r.epic.outcome, 'done', JSON.stringify(r.epic));
   // A bug group's PR opens held (a draft) until its rating is published, and is marked ready once its checks are green.
-  for (const b of ['bugfix/shop/cart', 'bugfix/shop/auth']) assert.deepEqual(steps(f, b), ['push', 'branch-ci', 'push', 'assess', 'open', 'gate', 'pr-ci', 'ready', 'regate'], b);
+  // Its tickets hear of it last, once what the release started is done too.
+  for (const [b, told] of [['bugfix/shop/cart', ['told', 'told']], ['bugfix/shop/auth', ['told']]]) assert.deepEqual(steps(f, b), ['push', 'branch-ci', 'push', 'assess', 'open', 'gate', 'pr-ci', 'ready', 'pr-ci', 'regate', ...told], b);
+  // Each PR is linked to its tickets as soon as it is open.
+  for (const [key, pr] of [['BUG-1', 101], ['BUG-2', 101], ['BUG-3', 102]]) assert.ok(f.board.some((b) => b.join(' ') === `${key} link ${key} --pr https://github.com/example/repo/pull/${pr}`), key);
   // Once the epic run ended, what each delivered group made on this machine goes (prune.mjs planDelivered).
   assert.deepEqual(cleaned.sort(), ['epic-shop auth', 'epic-shop cart']);
   assert.ok(f.order.filter((o) => o[0] === 'open').every((o) => o[2] === false), 'nothing committed or merged at the open');
@@ -741,10 +764,57 @@ test('epic delivery: a check only the PR runs fails after the open: the PR goes 
   const r = await epicRun(env, f);
   assert.equal(r.epic.outcome, 'done', JSON.stringify(r.epic));
   // Already held since it opened (a bug PR opens held until rated): the fixing round runs under that hold.
-  assert.deepEqual(steps(f, 'bugfix/shop/cart').slice(4), ['open', 'gate', 'pr-ci', 'pr-ci', 'ready', 'regate']);
+  assert.deepEqual(steps(f, 'bugfix/shop/cart').slice(4), ['open', 'gate', 'pr-ci', 'pr-ci', 'ready', 'pr-ci', 'regate', 'told', 'told']);
   const holds = unitState(env, 'cart').delivery.holds;
   assert.equal(holds.length, 1);
   assert.ok(holds[0].to && holds[0].cycle === 1, JSON.stringify(holds));
+});
+
+test('epic delivery: a ticket or a group the factory can bring on its way by itself is run again, and only the last failure is a stop', async () => {
+  const env = makeRepo({ bugs: true });
+  const worker = fakeWorker();
+  const tried = { 'BUG-3': 0, release: 0, open: 0, pushes: 0 };
+  const startWorker = async (config, s) => (s.key === 'BUG-3' && !tried['BUG-3']++ ? { key: s.key, outcome: 'fv-crashed' } : worker.startWorker(config, s));
+  git(env.tmp, 'init', '-q', '--bare', 'origin.git');
+  git(env.repo, 'remote', 'add', 'origin', path.join(env.tmp, 'origin.git'));
+  // As the real push, which commits the records that are not on the branch yet.
+  const onPush = ({ worktree, branch }) => {
+    write(worktree, `.factory/metrics/${tried.pushes++}.jsonl`, '{}\n');
+    git(worktree, 'add', '-Af', '.factory/metrics');
+    git(worktree, 'commit', '-qm', 'records');
+    git(worktree, 'push', '-q', 'origin', `HEAD:refs/heads/${branch}`);
+    return { pushed: true };
+  };
+  const f = fakeDeps(twoGroups(), { startWorker, onPush });
+  f.deps.deliveryIo.release = (pr) => (f.order.push(['ready', pr]), pr.endsWith('/101') && !tried.release++ ? false : true);
+  const { openPr } = f.deps;
+  const bodies = [];
+  f.deps.openPr = (uenv, o) => (uenv.unit.id === 'auth' && ++tried.open ? (bodies.push(o.body.split('\n').at(-1)), { refused: true, reason: 'HTTP 403' }) : openPr(uenv, o));
+  const r = await epicRun(env, f);
+  // The first group's release was not confirmed: the second try goes on after the open, and starts no ticket again.
+  assert.deepEqual(f.order.filter((o) => ['open', 'ready', 'told'].includes(o[0])).map((o) => o[0]), ['open', 'ready', 'ready', 'told', 'told']);
+  assert.deepEqual(worker.calls.map((c) => c.key), ['BUG-1', 'BUG-2', 'BUG-3']);
+  // The host refuses the other group's pull request each time: three tries, one stop.
+  assert.deepEqual([tried['BUG-3'], tried.open], [2, 3]);
+  assert.equal(f.checks.filter((k) => k.includes('BUG-3')).length, 1, 'and one PR check: the code is the same');
+  assert.equal(f.parities.length, 2, 'the delivery goes on where it was, with its title and body');
+  assert.deepEqual([...new Set(bodies)].length, 1);
+  const rows = readJsonl(path.join(env.repo, '.factory/metrics/decision-outcomes.jsonl')).filter((o) => o.type === 'pr-group');
+  assert.deepEqual(rows.map((o) => [o.groupId, Boolean(o.pr)]), [['cart', true], ['auth', false]], 'one outcome for each group');
+  assert.deepEqual(r.results.map((x) => [x.key, x.outcome]), [['BUG-1', 'done'], ['BUG-2', 'done'], ['BUG-3', 'pr-refused']]);
+  assert.deepEqual(failedResults(r.results, { pr: false }).map((x) => x.key), ['BUG-3']);
+});
+
+test('epic delivery: a group whose first push is refused still asks what its PR check asked', async () => {
+  const env = makeRepo({ bugs: true });
+  let pushes = 0;
+  const prCheck = async (uenv, keys) => ({ verdict: 'QUESTION', score: 9, openFindings: [], ...(keys.includes('BUG-3') ? { questions: [{ id: 'Q-1', title: 'Which total wins?' }] } : {}) });
+  const onPush = ({ branch }) => (branch === 'bugfix/shop/auth' && !pushes++ ? { pushed: false, reason: 'the remote said no' } : { pushed: true });
+  const f = fakeDeps(twoGroups(), { startWorker: fakeWorker().startWorker, prCheck, onPush });
+  const r = await epicRun(env, f);
+  assert.equal(pushes, 2);
+  assert.equal(r.results.find((x) => x.key === 'BUG-3').outcome, 'needs-decision');
+  assert.ok(!f.prs.some((p) => p.branch === 'bugfix/shop/auth'));
 });
 
 test('epic delivery: a failure before the open escalates on the tickets with no PR (red CI that stays red, an owner question)', async () => {
@@ -760,9 +830,10 @@ test('epic delivery: a failure before the open escalates on the tickets with no 
   assert.deepEqual([by['BUG-1'].outcome, by['BUG-2'].outcome], ['needs-decision', 'needs-decision']);
   assert.match(by['BUG-3'].outcome, /^ci-/);
   assert.match(by['BUG-3'].reason, /^before its PR: /);
-  // Every one of them escalates on its ticket (the question, or the CI findings), with no PR.
-  assert.deepEqual(failedResults(r.results, { pr: false }).map((x) => x.key).sort(), ['BUG-1', 'BUG-2', 'BUG-3']);
+  // Each group escalates on one of its tickets (the question, or the CI findings), with no PR.
+  assert.deepEqual(failedResults(r.results, { pr: false }).map((x) => x.key).sort(), ['BUG-1', 'BUG-3']);
   assert.equal(unitState(env, 'auth').branchPushed, true);
+  assert.ok(!f.order.some((o) => o[0] === 'told'), 'and no ticket is told that it is ready');
 });
 
 test('epic delivery: dependent groups each open finished, the later one on its blocker\'s branch, after the blocker\'s PR', async () => {
@@ -774,7 +845,7 @@ test('epic delivery: dependent groups each open finished, the later one on its b
   const firstAuthPush = f.order.findIndex((o) => o[0] === 'push' && o[2] === 'bugfix/shop/auth');
   const cartOpen = f.order.findIndex((o) => o[0] === 'open');
   assert.ok(cartOpen >= 0 && cartOpen < firstAuthPush, 'the blocker\'s PR opened before the dependent group was pushed');
-  assert.deepEqual(steps(f, 'bugfix/shop/auth'), ['push', 'branch-ci', 'push', 'assess', 'open', 'gate', 'pr-ci', 'ready', 'regate']);
+  assert.deepEqual(steps(f, 'bugfix/shop/auth'), ['push', 'branch-ci', 'push', 'assess', 'open', 'gate', 'pr-ci', 'ready', 'pr-ci', 'regate', 'told']);
   assert.equal(f.prs.find((p) => p.branch === 'bugfix/shop/auth').base, 'bugfix/shop/cart');
 });
 
@@ -851,7 +922,7 @@ test('a rating that cannot be published on the open PR holds it for a person; it
   assert.ok(!f.order.some((o) => o[0] === 'ready'), 'never released');
 });
 
-test('a unit\'s saved PR check counts only for the very commit it reviewed: any commit since, a records-only one too, is checked again (Sol 25)', async () => {
+test('a unit\'s saved PR check counts for the code it reviewed: a change of it since is checked again, the factory\'s own records are not one', async () => {
   for (const change of [false, true, 'metrics']) {
     const env = makeRepo({ bugs: true });
     const f1 = fakeDeps(twoGroups(), { startWorker: fakeWorker().startWorker });
@@ -867,7 +938,7 @@ test('a unit\'s saved PR check counts only for the very commit it reviewed: any 
     }
     const f2 = fakeDeps(twoGroups(), { startWorker: fakeWorker().startWorker });
     await epicRun(env, f2);
-    assert.equal(f2.checks.some((k) => k.includes('BUG-1')), Boolean(change), change ? `checked again (${change})` : 'the saved verdict stands');
+    assert.equal(f2.checks.some((k) => k.includes('BUG-1')), change === true, String(change));
   }
 });
 
@@ -911,7 +982,7 @@ test('epic join: a reopened ticket of a group whose PR is open puts the PR on ho
   assert.deepEqual(order.map((o) => o[0]), ['hold', 'agent'], 'the PR was on hold before the agent started');
   assert.equal(f2.parities.length, 1, 'the joined re-run runs CI parity like every group delivery (Sol 34)');
   assert.equal(f2.prs.length, 0, 'the open PR is never opened again');
-  assert.deepEqual(f2.order.map((o) => o[0]).filter((k) => k !== 'hold'), ['push', 'branch-ci', 'push', 'assess', 'update-body', 'gate', 'pr-ci', 'ready', 'regate']);
+  assert.deepEqual(f2.order.map((o) => o[0]).filter((k) => k !== 'hold'), ['push', 'branch-ci', 'push', 'assess', 'update-body', 'gate', 'pr-ci', 'ready', 'pr-ci', 'regate', 'told', 'told', 'told'], 'the tickets it shares the PR with hear of it too');
   assert.equal(git(env.repo, 'rev-parse', 'bugfix/shop/cart'), git(origin, 'rev-parse', 'bugfix/shop/cart'), 'the group branch was pushed');
   assert.deepEqual(f2.gates.map((g) => [g.pr, g.keys]), [['https://github.com/example/repo/pull/101', ['BUG-1', 'BUG-2', 'BUG-3']]]);
   assert.ok(f2.board.some((b) => b[0] === 'BUG-1' && b[1] === 'review' && b.includes('https://github.com/example/repo/pull/101')));
@@ -937,7 +1008,7 @@ test('ADV-1 (D3) epic join: an unconfirmed hold stops before any agent runs, and
   const jFail = await runEpic(env.config, { epic: env.epic, tickets: [bug1], inputs: [env.inputs[env.tickets.indexOf(bug1)]], base: 'main', only: ['BUG-1'], force: true, pr: true, deps: fFail.deps, log: () => {} });
   assert.equal(jFail.epic.outcome, 'hold-failed');
   assert.equal(jFail.results[0].outcome, 'hold-failed');
-  assert.deepEqual(order1.map((o) => o[0]), ['hold-failed'], 'no agent may run when hold is not confirmed');
+  assert.deepEqual(order1.map((o) => o[0]), ['hold-failed', 'hold-failed', 'hold-failed'], 'it is tried again, and no agent may run when hold is not confirmed');
   assert.equal(unitState(env, 'cart').outcome, 'hold-failed');
   assert.equal(unitState(env, 'cart').delivery.holds.at(-1).ok, false);
 
@@ -947,9 +1018,14 @@ test('ADV-1 (D3) epic join: an unconfirmed hold stops before any agent runs, and
   const fOk = fakeDeps(note, { startWorker: (c, s) => (order2.push(['agent', s.key]), again.startWorker(c, s)), onPush });
   const realHold = fOk.deps.deliveryIo.hold;
   fOk.deps.deliveryIo.hold = (pr, o) => (order2.push(['hold', pr]), realHold(pr, o));
+  // Its delivery is tried again like any other.
+  const release = fOk.deps.deliveryIo.release;
+  fOk.deps.deliveryIo.release = (pr) => (order2.push(['release', pr]), release(pr), order2.filter((o) => o[0] === 'release').length > 1);
   const jOk = await runEpic(env.config, { epic: env.epic, tickets: [bug1], inputs: [env.inputs[env.tickets.indexOf(bug1)]], base: 'main', only: ['BUG-1'], force: true, pr: true, deps: fOk.deps, log: () => {} });
   assert.equal(jOk.epic.outcome, 'joined');
-  assert.deepEqual(order2.map((o) => o[0]), ['hold', 'agent'], 'must re-attempt hold after prior failed hold before running agent');
+  const order = order2.map((o) => o[0]);
+  assert.deepEqual(order.filter((step, i) => step !== order[i - 1]), ['hold', 'agent', 'release', 'hold', 'release'], 'must re-attempt hold after prior failed hold before running agent');
+  assert.equal(jOk.results[0].outcome, 'done');
 });
 
 test('epic re-delivery: a group whose PR stayed on hold after a failed fix is delivered again on that PR, never opened twice', async () => {
@@ -1038,7 +1114,8 @@ test('feature epic delivery: the epic PR opens finished too (no gate rating for 
   const f = fakeDeps(featureNote, { startWorker: fakeWorker().startWorker });
   const r = await epicRun(env, f, { parallel: 2 });
   assert.equal(r.epic.outcome, 'done', JSON.stringify(r));
-  assert.deepEqual(f.order.map((o) => o[0]), ['push', 'branch-ci', 'push', 'open', 'pr-ci']);
+  assert.deepEqual(f.order.map((o) => o[0]), ['push', 'branch-ci', 'push', 'open', 'pr-ci', 'ready', 'pr-ci', 'told', 'told', 'told'], 'no ticket is ready before the PR that delivers it');
+  assert.ok(f.order.filter((o) => o[0] === 'told').every((o) => o.includes('https://github.com/example/repo/pull/101')));
   // Every PR gets the CI parity run before delivery, the epic's one PR included, and its result is in the body.
   assert.deepEqual(f.parities, ['--stories DEMO-1,DEMO-2,DEMO-3']);
   assert.match(f.prs[0].body, /CI checks run before this PR: all 1 passed \(lint\)/);
@@ -1160,7 +1237,7 @@ test('feature epic, prs per-ticket: feature units; the design note is planned on
   assert.doesNotMatch(f.agentCalls[0].task, /prGroups|bug epic/);
   assert.deepEqual(f.prs.map((p) => p.branch).sort(), ['feat/shop--demo-1', 'feat/shop--demo-2', 'feat/shop--demo-3']);
   assert.ok(!f.order.some((o) => o[0] === 'assess' || o[0] === 'gate'), 'a feature PR gets no bug-fix rating');
-  for (const b of ['feat/shop--demo-1', 'feat/shop--demo-2', 'feat/shop--demo-3']) assert.deepEqual(steps(f, b), ['push', 'branch-ci', 'push', 'open', 'pr-ci'], b);
+  for (const b of ['feat/shop--demo-1', 'feat/shop--demo-2', 'feat/shop--demo-3']) assert.deepEqual(steps(f, b), ['push', 'branch-ci', 'push', 'open', 'pr-ci', 'ready', 'pr-ci', 'told'], b);
   assert.equal(f.order.filter((o) => o[0] === 'open').length, 3, 'each PR opened once');
   assert.deepEqual(f.parities.sort(), ['--stories DEMO-1', '--stories DEMO-2', '--stories DEMO-3'], 'each PR of a split epic gets the CI parity run');
   // DEMO-2 is blocked by DEMO-1: its PR is stacked on DEMO-1's branch and verifies the journey that crosses both.
@@ -1213,6 +1290,7 @@ test('a foundation whose first run stopped is judged from where it started: what
     const r = await epicRun(env, f);
     return { r, judged, state: loadEpicRun(env.config, 'epic-shop').foundation, prs: f.prs };
   };
+  write(ticketDir(env.config, 'DEMO-1'), 'decisions.md', 'Q1: one currency.\n');
   const first = await run((o) => write(o.cwd, 'src/Shared/Money.cs', '// money\n'), { score: 3, verdict: 'CHANGES_REQUESTED', summary: 'no', findings: [{ severity: 'blocking', resolves: 'code', category: 'correctness', file: 'src/Shared/Money.cs', line: 1, issue: 'no currency', fix: 'add it' }] });
   assert.equal(first.state.status, 'failed', JSON.stringify(first.r));
   // What a checkpoint of the foundation dropped is recorded under the epic's own key.
@@ -1221,6 +1299,7 @@ test('a foundation whose first run stopped is judged from where it started: what
   assert.equal(second.state.status, 'approved', JSON.stringify(second.state));
   assert.equal(second.judged.length, 1);
   assert.match(second.judged[0], /src\/Shared\/Money\.cs/);
+  assert.match(second.judged[0], /#### DEMO-1\n\nQ1: one currency\./, 'held to what people answered on the tickets');
   assert.match(second.prs[0].body, /a cent lost in a rare currency/);
 });
 
@@ -1450,13 +1529,212 @@ test('an epic started over shows none of the earlier attempt\'s journey councils
   const config = { ...loadConfig('implement', root), root };
   const old = { ts: '2020-01-01T00:00:00.000Z', story: 'EPIC-5', stage: 'testPlan', round: 1 };
   appendJsonl(metricsFile(config, 'council-rounds.jsonl'), [old]);
-  const env = { wtConfig: config, worktree: root, base: 'main', epic: { key: 'E-5', title: 'Epic' }, stories: [] };
+  const env = { config, wtConfig: config, worktree: root, base: 'main', epic: { key: 'E-5', title: 'Epic' }, stories: [], tickets: [{ key: 'A-1', file: 'a-1/story.md' }] };
+  write(root, 'a-1/decisions.md', 'Q1: guests too.\n');
   // No repository here: the plan stage fails at once, after the start was marked.
   await epicFv(env, { key: 'EPIC-5', note: { summary: '', journeys: [] } });
   assert.deepEqual(councilRecords(config, ['EPIC-5']), []);
+  assert.equal(fs.readFileSync(path.join(ticketDir(config, 'EPIC-5'), 'decisions.md'), 'utf8'), '#### A-1\n\nQ1: guests too.', 'the journeys are planned and tested with what people answered');
   const now = { ...old, ts: new Date(Date.now() + 1000).toISOString() };
   appendJsonl(metricsFile(config, 'council-rounds.jsonl'), [now]);
   updateState(config, 'EPIC-5', (st) => Object.assign(st.plan, { status: 'verified' }));
   await epicFv(env, { key: 'EPIC-5', note: { summary: '', journeys: [] } });
   assert.deepEqual(councilRecords(config, ['EPIC-5']).map((r) => r.ts), [now.ts]);
+});
+
+// One cause is one question: who is asked ("KEY outcome") and who waits for that answer ("KEY -> KEY").
+const asked = (results) => results.map((r) => (r.waitsFor ? `${r.key} -> ${r.waitsFor}` : `${r.key} ${r.outcome}`));
+
+test('what stops several tickets of an epic asks on one of them, and the others wait for that one', async () => {
+  const bugs = { summary: 'Cart and login.', stories: [], journeys: [], prGroups: [{ id: 'cart', title: 'Cart', tickets: ['BUG-1', 'BUG-2'] }, { id: 'login', title: 'Login', tickets: ['BUG-3'], dependsOn: ['cart'] }] };
+  let prsOfWaiting;
+  const both = { ...bugs, prGroups: [{ id: 'all', title: 'All', tickets: ['BUG-1', 'BUG-2', 'BUG-3'] }] };
+  const run = async ({ isBug = true, note, outcomes = {}, turnedDown, ...extra }) => {
+    const env = makeRepo({ bugs: isBug });
+    try {
+      const { deps } = fakeDeps(note, { startWorker: fakeWorker({ outcomes }).startWorker, ...extra });
+      const r = await runEpic(env.config, { ...env, base: 'main', parallel: 2, pr: true, deps, log: () => {}, turnedDown });
+      prsOfWaiting = r.results.filter((x) => x.waitsFor).map((x) => x.unitPr);
+      return asked(r.results);
+    } finally {
+      fs.rmSync(env.tmp, { recursive: true, force: true });
+    }
+  };
+  const status = { status: 'blocked', reason: 'no' };
+  assert.deepEqual(await run({ note: status }), ['BUG-1 blocked', 'BUG-2 -> BUG-1', 'BUG-3 -> BUG-1'], 'a failed plan');
+  assert.deepEqual(await run({ note: status, turnedDown: new Map([['BUG-1', { outcome: 'skipped', reason: 'claimed by x' }]]) }), ['BUG-1 skipped', 'BUG-2 blocked', 'BUG-3 -> BUG-2'], 'never on a ticket that is not this run\'s');
+  assert.deepEqual(await run({ note: both, outcomes: { 'BUG-3': 'unresolved' } }), ['BUG-1 -> BUG-3', 'BUG-2 -> BUG-3', 'BUG-3 unresolved'], 'the merged tickets of a group wait for the one that stopped');
+  assert.deepEqual(await run({ note: both, outcomes: { 'BUG-1': 'unresolved' } }), ['BUG-1 unresolved', 'BUG-2 -> BUG-1', 'BUG-3 -> BUG-1'], 'and so does one that builds on it');
+  assert.deepEqual(await run({ note: both, outcomes: { 'BUG-1': 'unresolved', 'BUG-3': 'unresolved' } }), ['BUG-1 unresolved', 'BUG-2 -> BUG-1', 'BUG-3 unresolved']);
+  assert.deepEqual(await run({ note: both, reverifyStale: async () => ({ stale: [], failed: ['BUG-2'] }) }), ['BUG-1 fv-reverify-failed', 'BUG-2 -> BUG-1', 'BUG-3 -> BUG-1']);
+  assert.deepEqual(await run({ note: both, ci: ({ kind }) => (kind === 'branch' ? { state: 'failure', names: ['CI'], failing: ['CI'], rounds: 2, prOnly: [], pending: [] } : null) }), ['BUG-1 ci-red', 'BUG-2 -> BUG-1', 'BUG-3 -> BUG-1']);
+  assert.deepEqual(prsOfWaiting, [null, null]);
+  assert.deepEqual(await run({ note: both, ci: ({ kind }) => (kind === 'pr' ? { state: 'failure', names: ['CI'], failing: ['CI'], rounds: 2, prOnly: [], pending: [] } : null) }), ['BUG-1 ci-red', 'BUG-2 -> BUG-1', 'BUG-3 -> BUG-1']);
+  assert.deepEqual(prsOfWaiting, Array(2).fill('https://github.com/example/repo/pull/101'), 'with the pull request that will deliver them');
+  assert.deepEqual(await run({ isBug: false, note: featureNote, epicFv: async (env, { key }) => ({ status: 'escalated', key }) }), ['DEMO-1 epic-fv-escalated', 'DEMO-2 -> DEMO-1', 'DEMO-3 -> DEMO-1']);
+  assert.deepEqual(await run({ note: { ...bugs, stories: [{ key: 'BUG-3', owns: [], dependsOn: ['BUG-1'] }] }, outcomes: { 'BUG-1': 'unresolved' } }), ['BUG-1 unresolved', 'BUG-2 -> BUG-1', 'BUG-3 -> BUG-1'], 'a group behind one that failed');
+});
+
+// ---------------------------------------------------------------------------------------------
+// An unfinished epic goes on as the run it was
+// ---------------------------------------------------------------------------------------------
+
+const ALL = { summary: 'one area', stories: [], prGroups: [{ id: 'all', title: 'All', tickets: ['BUG-1', 'BUG-2', 'BUG-3'] }] };
+// One epic over several runs. `run({ labels, state, answer, ...options of runEpic })`: what the tickets have by then, and
+// the fakes of this run; each run gives { asked, built, prs, checks, f }.
+function unfinished(t, { note = ALL } = {}) {
+  const env = makeRepo({ bugs: true });
+  t.after(() => fs.rmSync(env.tmp, { recursive: true, force: true }));
+  const metaOf = (key) => path.join(ticketDir(env.config, key), 'meta.json');
+  const run = async ({ labels = {}, closed = [], outcomes = {}, answer = null, deps = {}, ...options } = {}) => {
+    for (const { key } of env.tickets) {
+      const meta = JSON.parse(fs.readFileSync(metaOf(key), 'utf8'));
+      Object.assign(meta.issue, { labels: labels[key] ? [labels[key]] : [], state: closed.includes(key) ? 'CLOSED' : 'OPEN' });
+      fs.writeFileSync(metaOf(key), JSON.stringify(meta));
+      // The worktree of a ticket that is built again is made again by the fake worker.
+      if (labels[key] === 'escalation-resolved' && !loadEpicRun(env.config, 'epic-shop').stories?.[key]?.merged) {
+        spawnSync('git', ['worktree', 'remove', '--force', path.join(env.tmp, 'shop-worktrees', key.toLowerCase())], { cwd: env.repo });
+        spawnSync('git', ['branch', '-D', `feat/${key.toLowerCase()}`], { cwd: env.repo });
+      }
+    }
+    if (answer) fs.writeFileSync(path.join(ticketDir(env.config, answer), 'decisions.md'), 'Q1: the cart total wins.\n');
+    resetTicketMemo();
+    const tickets = env.tickets.map((x) => loadTicket(env.config, x.key, { fetch: false }));
+    // With the ticket's notes in the story's worktree, whose copy goes into the unit's.
+    const worker = fakeWorker({ outcomes, notes: true });
+    const f = fakeDeps(note, { startWorker: worker.startWorker, ...deps });
+    forgetVerdicts(env.config, env.epic, Object.keys(labels).filter((k) => labels[k] === 'escalation-resolved'));
+    const forgotten = loadEpicRun(env.config, 'epic-shop')?.units?.all;
+    const r = await runEpic(env.config, { epic: env.epic, tickets, inputs: env.inputs, base: 'main', parallel: 1, pr: true, deps: f.deps, log: () => {}, ...options });
+    return { r, forgotten, asked: asked(r.results), epic: r.epic, built: worker.calls.map((c) => c.key), prs: f.prs.length, checks: f.checks, f };
+  };
+  return { env, run };
+}
+const RESOLVED = 'escalation-resolved';
+
+test('an answered stop of a unit: that ticket is built, the merged ones are not, and one pull request has them all', async (t) => {
+  const { env, run } = unfinished(t);
+  const first = await run({ outcomes: { 'BUG-3': 'unresolved' } });
+  assert.deepEqual([first.asked, first.prs], [['BUG-1 -> BUG-3', 'BUG-2 -> BUG-3', 'BUG-3 unresolved'], 0]);
+  const { keys, pr } = loadEpicRun(env.config, 'epic-shop');
+  assert.deepEqual([keys, pr], [['BUG-1', 'BUG-2', 'BUG-3'], true], 'what a later run goes on with');
+  const second = await run({ labels: { 'BUG-3': RESOLVED }, force: new Set(['BUG-3']) });
+  assert.deepEqual([second.built, second.prs, second.epic.outcome], [['BUG-3'], 1, 'done'], '--force is for the ticket it was given for');
+  assert.deepEqual(second.f.board.filter((b) => b[1] === 'review').map((b) => b[0]), ['BUG-1', 'BUG-2', 'BUG-3']);
+});
+
+test('two stops in a unit, one answered: that one is built and no pull request opens; both answered: one with all', async (t) => {
+  const { run } = unfinished(t);
+  await run({ outcomes: { 'BUG-1': 'unresolved', 'BUG-3': 'unresolved' } });
+  const one = await run({ labels: { 'BUG-1': RESOLVED, 'BUG-3': 'needs-human' }, turnedDown: new Map([['BUG-3', { outcome: 'skipped', reason: 'waiting for a person' }]]) });
+  assert.deepEqual([one.built, one.prs, one.asked], [['BUG-1', 'BUG-2'], 0, ['BUG-1 -> BUG-3', 'BUG-2 -> BUG-3', 'BUG-3 skipped']]);
+  assert.equal(one.epic.outcome, 'waiting');
+  const both = await run({ labels: { 'BUG-3': RESOLVED } });
+  assert.deepEqual([both.built, both.prs], [['BUG-3'], 1]);
+});
+
+test('a unit whose last ticket was closed by hand is complete; one another machine holds is not run, and nothing opens without it', async (t) => {
+  const { run } = unfinished(t);
+  const held = await run({ turnedDown: new Map([['BUG-3', { outcome: 'skipped', reason: 'claimed by x' }]]) });
+  assert.deepEqual([held.built, held.prs, held.asked], [['BUG-1', 'BUG-2'], 0, ['BUG-1 -> BUG-3', 'BUG-2 -> BUG-3', 'BUG-3 skipped']]);
+  const closed = await run({ closed: ['BUG-3'], labels: { 'BUG-1': RESOLVED } });
+  assert.deepEqual([closed.built, closed.prs, closed.epic.outcome], [[], 1, 'done']);
+});
+
+test('an answered stop over red checks: new fixing rounds and a new PR check that see the answer, and no ticket is built again', async (t) => {
+  const { env, run } = unfinished(t);
+  const red = { ci: ({ kind }) => (kind === 'branch' ? { state: 'failure', names: ['CI'], failing: ['CI'], rounds: 2, prOnly: [], pending: [] } : null) };
+  const first = await run({ deps: red });
+  assert.deepEqual(first.asked, ['BUG-1 ci-red', 'BUG-2 -> BUG-1', 'BUG-3 -> BUG-1']);
+  saveEpicRun(env.config, 'epic-shop', (cur) => ({ ...cur, units: { all: { ...cur.units.all, delivery: { ...cur.units.all.delivery, ciFixSpent: 9 } } } }));
+  const seen = [];
+  const second = await run({
+    labels: { 'BUG-1': RESOLVED },
+    answer: 'BUG-1',
+    deps: { prCheck: async (uenv) => (seen.push(fs.readFileSync(path.join(ticketDir(uenv.wtConfig, 'BUG-1'), 'decisions.md'), 'utf8')), { verdict: 'PASS', score: 10, openFindings: [] }) },
+  });
+  assert.deepEqual([second.built, second.prs, second.epic.outcome], [[], 1, 'done']);
+  assert.deepEqual(seen, ['Q1: the cart total wins.\n']);
+  assert.deepEqual([second.forgotten.prChecks, second.forgotten.prCheckHead, second.forgotten.delivery.ciFixSpent], [undefined, undefined, 0], 'forgotten before the label comes off');
+});
+
+test('an owner question nobody answered stays open when another ticket of the epic goes on', async (t) => {
+  const { run } = unfinished(t, { note: { ...ALL, prGroups: [{ id: 'cart', title: 'Cart', tickets: ['BUG-1', 'BUG-2'] }, { id: 'auth', title: 'Login', tickets: ['BUG-3'] }] } });
+  const prCheck = async (uenv, keys) => ({ verdict: 'PASS', score: 10, openFindings: [], ...(keys.includes('BUG-1') ? { questions: [{ id: 'Q-1', title: 'Which total wins?' }] } : {}) });
+  const first = await run({ outcomes: { 'BUG-3': 'unresolved' }, deps: { prCheck } });
+  assert.deepEqual(first.asked, ['BUG-1 needs-decision', 'BUG-2 -> BUG-1', 'BUG-3 unresolved']);
+  const second = await run({ labels: { 'BUG-1': 'needs-human', 'BUG-3': RESOLVED }, turnedDown: new Map([['BUG-1', { outcome: 'skipped', reason: 'waiting for a person' }]]) });
+  assert.deepEqual([second.built, second.f.prs.map((p) => p.branch)], [['BUG-3'], ['bugfix/shop/auth']]);
+});
+
+test('an answered failed plan: the answer is in the next plan\'s task', async (t) => {
+  const { run } = unfinished(t, { note: (n) => (n === 1 ? { status: 'blocked', reason: 'which cart?' } : ALL) });
+  const first = await run();
+  assert.deepEqual(first.asked, ['BUG-1 blocked', 'BUG-2 -> BUG-1', 'BUG-3 -> BUG-1']);
+  const calls = [];
+  const second = await run({ labels: { 'BUG-1': RESOLVED }, answer: 'BUG-1', deps: { runAgent: async (_, o) => (calls.push(o.task), { ok: true, status: 0, output: result(ALL), version: 'v1' }) } });
+  assert.deepEqual([calls.length, second.built, second.prs], [1, ['BUG-1', 'BUG-2', 'BUG-3'], 1]);
+  assert.match(calls[0], /Human decisions \(binding requirements\)[\s\S]*the cart total wins/);
+});
+
+test('epicToFinish: the unfinished epic its tickets belong to; a reopened fix of an open pull request joins that alone', () => {
+  const env = makeRepo({ bugs: true });
+  const [one, , three] = env.tickets;
+  const outside = { key: 'X-1', epic: null };
+  assert.equal(epicToFinish(env.config, [one]), null, 'no run of the epic here');
+  const units = { all: { id: 'all', kind: 'group', keys: ['BUG-1', 'BUG-2'], branch: 'main', pr: 'https://github.com/example/repo/pull/9' } };
+  saveEpicRun(env.config, 'epic-shop', { status: 'failed', keys: ['BUG-1', 'BUG-2'], pr: true, units });
+  assert.deepEqual([epicToFinish(env.config, [one]).keys, epicToFinish(env.config, [one]).state.pr], [['BUG-1', 'BUG-2'], true]);
+  assert.deepEqual(epicToFinish(env.config, [one, three]).unknown, ['BUG-3'], 'added since');
+  assert.deepEqual(epicToFinish(env.config, [one, outside]).others, ['X-1']);
+  assert.equal(epicToFinish(env.config, [one], { reopen: true, prOpen: () => true }), null);
+  assert.equal(epicToJoin(env.config, [one], { reopen: true, prOpen: () => true }).unit.id, 'all');
+  saveEpicRun(env.config, 'epic-shop', { status: 'delivered' });
+  assert.equal(epicToFinish(env.config, [one]), null);
+  fs.rmSync(env.tmp, { recursive: true, force: true });
+});
+
+test('a unit\'s PR check hands on the questions it has for the owner', () => {
+  const question = { id: 'Q-1', title: 'Which total wins?' };
+  assert.deepEqual(checkResult({ stdout: `log\n${JSON.stringify({ verdict: 'QUESTION', score: 9, questions: [question] })}` }).questions, [question]);
+  assert.deepEqual([checkResult({ stdout: 'boom', stderr: 'no CLI' }).verdict, checkResult({ stdout: 'boom', stderr: 'no CLI' }).reason], ['ERROR', 'no CLI']);
+});
+
+test('a ticket of the epic that a person took: the merged ones ask, nothing opens without it, and closed it completes the unit', async (t) => {
+  const { env, run } = unfinished(t);
+  const taken = new Map([['BUG-3', { outcome: 'skipped', reason: 'in a status that belongs to people' }]]);
+  const first = await run({ turnedDown: taken });
+  assert.deepEqual([first.built, first.prs, first.asked], [['BUG-1', 'BUG-2'], 0, ['BUG-1 -> BUG-3', 'BUG-2 -> BUG-3', 'BUG-3 skipped']]);
+  // What the tickets hear: nobody can be asked on BUG-3, so the first merged one asks.
+  const told = [];
+  const board = (_, key, args) => {
+    const waitsFor = args.includes('--for') ? args[args.indexOf('--for') + 1] : null;
+    if (waitsFor === 'BUG-3') return { status: 3, stderr: 'BUG-3 is in a status that belongs to people.' };
+    told.push([args[0], key, waitsFor].filter(Boolean).join(' '));
+    return { status: 0 };
+  };
+  const record = { inputs: env.inputs, epic: { key: 'epic-shop' }, startedAt: new Date().toISOString(), finishedAt: null };
+  record.toSay = toSay(env.config, record, first.r.results.filter((r) => r.waitsFor));
+  finish(env.config, record, { board });
+  assert.deepEqual([told, record.toSay[0].outcome], [['fail BUG-1', 'event BUG-2 BUG-1'], 'held-up']);
+  const closed = await run({ closed: ['BUG-3'], labels: { 'BUG-1': RESOLVED } });
+  assert.deepEqual([closed.built, closed.prs, closed.epic.outcome], [[], 1, 'done']);
+});
+
+test('a unit opens no pull request with a merged ticket that another machine holds by now', async (t) => {
+  const { run } = unfinished(t);
+  await run({ outcomes: { 'BUG-3': 'unresolved' } });
+  const taken = new Map([['BUG-1', { outcome: 'skipped', reason: 'claimed by x on the board' }]]);
+  const second = await run({ labels: { 'BUG-3': RESOLVED }, turnedDown: taken });
+  assert.deepEqual([second.built, second.prs, second.asked], [['BUG-3'], 0, ['BUG-1 skipped', 'BUG-2 -> BUG-1', 'BUG-3 -> BUG-1']]);
+});
+
+test('the worktrees of a unit whose ticket could not be told stay until it is', async () => {
+  const env = makeRepo({ bugs: true });
+  const cleaned = [];
+  const f = fakeDeps(twoGroups(), { startWorker: fakeWorker().startWorker, cleanup: (root, plan, o) => cleaned.push(o.label) });
+  const { board } = f.deps;
+  f.deps.board = (root, key, args) => (args[0] === 'review' && key === 'BUG-3' ? { status: 1, stdout: '', stderr: 'down' } : board(root, key, args));
+  await epicRun(env, f);
+  assert.deepEqual(cleaned, ['epic-shop cart']);
 });

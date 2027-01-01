@@ -20,7 +20,7 @@ import { newCommand } from '../lib/ticket-commands.mjs';
 import { SETTLED, applyEvent } from '../lib/flow.mjs';
 import { syncEpicColumns } from '../lib/board.mjs';
 import { readEpicEvidence, upsertEpicEvidence } from '../lib/epics.mjs';
-import { syncBoard, syncVideos } from '../lib/sync.mjs';
+import { syncBoard } from '../lib/sync.mjs';
 import { seedTicket } from '../../pipeline/test/fixtures/tickets.mjs';
 import { fakeGitHub } from './fake-github.mjs';
 import { startFakeTracker } from './fixtures/fake-tracker.mjs';
@@ -205,6 +205,32 @@ describe('Jira Cloud (REST v3, ADF)', () => {
     assert.ok(!JSON.stringify(st.comments['SHOP-2'][0].body).includes('<!--'), 'the marker is not in the visible comment');
   });
 
+  it('comments: the marker goes with the text in one call, a quiet edit tells no watcher, and a deleted one is gone', async () => {
+    const writes = async (from) => (await fake.state()).requests.slice(from).filter((r) => r.method !== 'GET').map((r) => [r.method, r.path.replace(/^.*\/SHOP-2/, ''), r.search]);
+    const start = (await fake.state()).requests.length;
+    const { id } = tracker.tickets.comment('SHOP-2', 'Working.\n\n<!-- pipeline-board:{"seq":2} -->');
+    assert.deepEqual(await writes(start), [['POST', '/comment', '']], 'a death after it never leaves a comment without its marker');
+    const edits = (await fake.state()).requests.length;
+    tracker.tickets.editComment('SHOP-2', id, 'Idle.\n\n<!-- pipeline-board:{"seq":3} -->', { quiet: true });
+    tracker.tickets.editComment('SHOP-2', id, 'Ready.\n\n<!-- pipeline-board:{"seq":4} -->');
+    assert.deepEqual(await writes(edits), [['PUT', `/comment/${id}`, '?notifyUsers=false'], ['PUT', `/comment/${id}`, '']]);
+    assert.equal(tracker.tickets.comments('SHOP-2').at(-1).body, 'Ready.\n\n<!-- pipeline-board:{"seq":4} -->');
+    const others = tracker.tickets.comments('SHOP-2').filter((c) => c.id !== id);
+    tracker.tickets.deleteComment('SHOP-2', id);
+    assert.deepEqual(tracker.tickets.comments('SHOP-2'), others);
+  });
+
+  it('comments: a reply names the comment it answers, by the id the list gives it', async () => {
+    const st = await fake.state();
+    const root = st.comments['SHOP-2'][0];
+    // Jira answers the parent as a number, and a comment's id as a string.
+    await fake.seed({ comments: { 'SHOP-2': [...st.comments['SHOP-2'], { ...root, id: '7001', parentId: Number(root.id) }] } });
+    const list = tracker.tickets.comments('SHOP-2');
+    assert.equal(list.at(-1).parent, root.id);
+    assert.equal(list[0].parent, undefined);
+    await fake.seed({ comments: { 'SHOP-2': st.comments['SHOP-2'] } });
+  });
+
   it('attachments, pull request links, lanes, board items and setup', async () => {
     const a = tracker.tickets.attach('SHOP-2', { name: 'Main.png', data: Buffer.from([1, 2, 3, 250]) });
     assert.equal(a.name, 'Main.png');
@@ -359,6 +385,8 @@ describe('Jira board scope', () => {
     assert.throws(() => tracker.tickets.update('SHOP-3', { state: 'closed' }), (e) => e.code === 'scope');
     assert.throws(() => tracker.tickets.setParent('SHOP-3', 'SHOP-1'), (e) => e.code === 'scope');
     assert.throws(() => tracker.tickets.editComment('SHOP-3', '1', 'x'), (e) => e.code === 'scope');
+    assert.throws(() => tracker.tickets.editComment('SHOP-3', '1', 'x', { was: 'x' }), (e) => e.code === 'scope' && /not on board 7/.test(e.message));
+    assert.throws(() => tracker.tickets.deleteComment('SHOP-3', '1', { was: 'x' }), (e) => e.code === 'scope' && /not on board 7/.test(e.message));
     assert.throws(() => tracker.tickets.attach('SHOP-3', { name: 'a.png', data: Buffer.from([1]) }), (e) => e.code === 'scope');
     assert.throws(() => tracker.tickets.link('SHOP-3', { url: 'https://x/pr/1' }), (e) => e.code === 'scope');
     assert.throws(() => tracker.board.fields.set('SHOP-3', { severity: 'High' }), (e) => e.code === 'scope');
@@ -541,6 +569,7 @@ describe('Jira hands-off statuses', () => {
     const refused = (e) => e.code === 'scope' && /^SHOP-4 is in Regression, a hands-off status \(tracker\.handsOff\): the factory reads it but never changes it$/.test(e.message);
     assert.throws(() => tracker.tickets.comment('SHOP-4', 'x'), refused);
     assert.throws(() => tracker.tickets.editComment('SHOP-4', '1', 'x'), refused);
+    assert.throws(() => tracker.tickets.deleteComment('SHOP-4', '1'), refused);
     assert.throws(() => tracker.tickets.link('SHOP-4', { url: 'https://x/pr/1' }), refused);
     assert.throws(() => tracker.tickets.attach('SHOP-4', { name: 'a.png', data: Buffer.from([1]) }), refused);
     assert.throws(() => tracker.tickets.update('SHOP-4', { labels: { add: ['x'] }, state: 'closed' }), refused);
@@ -550,6 +579,70 @@ describe('Jira hands-off statuses', () => {
     assert.equal((await writes()).length, before1, 'nothing was written');
     assert.equal(tracker.tickets.get('SHOP-4').id, 'SHOP-4');
     assert.deepEqual(tracker.tickets.comments('SHOP-4'), []);
+  });
+
+  it('in a hands-off status only a comment the factory wrote is edited or deleted, from what it says now', async () => {
+    await fake.seed({ issues: { 'SHOP-30': issue('SHOP-30', 'QA', 'indeterminate') } });
+    const plain = trackerFor({ ...jiraConfig(), tracker: { ...jiraConfig().tracker, handsOff: undefined } });
+    const [ours, theirs] = ['Ours.\n\n<!-- pipeline-board:{"seq":1} -->', 'Theirs.'].map((body) => ({ id: plain.tickets.comment('SHOP-30', body).id, body }));
+    const bodies = () => plain.tickets.comments('SHOP-30').map((c) => c.body);
+    const edit = (c, was) => () => tracker.tickets.editComment('SHOP-30', c.id, 'Changed.\n\n<!-- pipeline-board:{"seq":1} -->', { was });
+    const refused = (e) => e.code === 'scope';
+    const remove = (c, was) => () => tracker.tickets.deleteComment('SHOP-30', c.id, { was });
+    for (const write of [edit, remove]) {
+      assert.throws(write(ours), refused, 'no word on what it said');
+      assert.throws(write(ours, 'Ours, before a person changed it.'), refused);
+      assert.throws(write(theirs, theirs.body), refused, 'a person\'s comment');
+      assert.throws(write({ id: '1' }, undefined), refused, 'a comment that is gone');
+    }
+    assert.deepEqual(bodies(), [ours.body, theirs.body]);
+    edit(ours, ours.body)();
+    assert.deepEqual(bodies(), ['Changed.\n\n<!-- pipeline-board:{"seq":1} -->', theirs.body]);
+    remove(ours, 'Changed.\n\n<!-- pipeline-board:{"seq":1} -->')();
+    assert.deepEqual(bodies(), [theirs.body]);
+    assert.equal((await fake.state()).issues['SHOP-30'].fields.status.name, 'QA');
+  });
+
+  it('a result on a ticket a person moved on goes into the factory\'s own comment, and nothing else changes', async () => {
+    const machine = () => {
+      const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'jira-handsoff-')));
+      temps.push(root);
+      return { ...jiraConfig(), root };
+    };
+    const at = (key, name) => fake.seed({ issues: { [key]: issue(key, name, 'indeterminate') } });
+    const was = process.env.PIPELINE_BOARD_OWNER;
+    process.env.PIPELINE_BOARD_OWNER = 'me@box';
+    try {
+      const config = machine();
+      const say = (key, type, body) => applyEvent(config, key, { type, id: `${type}:1`, body }).status;
+      await at('SHOP-31', 'Ready');
+      assert.equal(say('SHOP-31', 'claim'), 'applied');
+      const [working] = tracker.tickets.comments('SHOP-31');
+      await at('SHOP-31', 'QA');
+      const start = (await fake.state()).requests.length;
+      assert.equal(say('SHOP-31', 'verified', '## Ready for review'), 'applied');
+      assert.equal(say('SHOP-31', 'verified', '## Ready for review'), 'said');
+      const [ready, ...more] = tracker.tickets.comments('SHOP-31');
+      assert.deepEqual([more.length, ready.id], [0, working.id]);
+      assert.match(ready.body, /^## Ready for review[^]*"column":"review"/);
+      const writes = async (from) => (await fake.state()).requests.slice(from).filter((r) => r.method !== 'GET' && !r.path.endsWith('/search/jql')).map((r) => [r.method, r.path, r.search]);
+      assert.deepEqual(await writes(start), [['PUT', `/rest/api/3/issue/SHOP-31/comment/${working.id}`, '']], 'with a notification: a new comment is not possible there');
+      // A stop knows where it is, and what it replaces.
+      let isHandsOff;
+      assert.equal(say('SHOP-31', 'failed', (seen) => ((isHandsOff = seen.isHandsOff), 'The pipeline stopped.')), 'applied');
+      assert.equal(isHandsOff, true);
+      assert.match(tracker.tickets.comments('SHOP-31')[0].body, /^The pipeline stopped\.[^]*"column":null/);
+      // Nothing is added: not without a comment of the factory's, and not beside one a person wrote in.
+      await at('SHOP-32', 'QA');
+      const plain = trackerFor({ ...jiraConfig(), tracker: { ...jiraConfig().tracker, handsOff: undefined } });
+      plain.tickets.editComment('SHOP-31', working.id, tracker.tickets.comments('SHOP-31')[0].body.replace('stopped.', 'stopped. Ann looks at it.'));
+      const later = (await fake.state()).requests.length;
+      assert.deepEqual([say('SHOP-32', 'failed', 'x'), say('SHOP-31', 'verified', 'x')], ['hands-off', 'hands-off']);
+      assert.deepEqual(await writes(later), []);
+    } finally {
+      if (was === undefined) delete process.env.PIPELINE_BOARD_OWNER;
+      else process.env.PIPELINE_BOARD_OWNER = was;
+    }
   });
 
   it('open lists and searches include a hands-off ticket in a Done category; closed ones leave it out', async () => {
@@ -563,24 +656,13 @@ describe('Jira hands-off statuses', () => {
     assert.ok(!ids(plain.tickets.list({ state: 'open' })).includes('SHOP-4'), 'without tracker.handsOff the category decides');
   });
 
-  it('syncAssignees skips a hands-off child; a board sync with its video ready completes without commenting', async () => {
+  it('syncAssignees skips a hands-off child', async () => {
     const epic = { ...issue('SHOP-20', 'Backlog', 'new'), fields: { ...issue('SHOP-20', 'Backlog', 'new').fields, issuetype: { name: 'Epic' }, labels: ['epic'], assignee: { accountId: 'u1' } } };
     const child = (key, status, cat) => ({ ...issue(key, status, cat), fields: { ...issue(key, status, cat).fields, parent: { key: 'SHOP-20' } } });
     await fake.seed({ issues: { 'SHOP-20': epic, 'SHOP-21': child('SHOP-21', 'QA', 'indeterminate'), 'SHOP-22': child('SHOP-22', 'In Progress', 'indeterminate') } });
     const changed = tracker.board.syncAssignees('SHOP-20');
     assert.deepEqual(changed.map((c) => c.number), ['SHOP-22']);
     assert.equal((await fake.state()).issues['SHOP-21'].fields.assignee, null);
-    upsertEpicEvidence(jiraConfig(), { epicNumber: 'SHOP-20', key: 'PROMO-21', story: { number: 'SHOP-21', status: 'review', pr: 'https://x/pr/1' } });
-    const before1 = ((await fake.state()).comments['SHOP-20'] ?? []).length;
-    const sent = (await fake.state()).requests.length;
-    const logs = [];
-    const added = syncVideos(jiraConfig(), tracker.board.items(), { findVideo: () => ({ url: 'https://x/v.mp4', markdown: '[video](https://x/v.mp4)' }), log: (m) => logs.push(m) });
-    assert.deepEqual(added, []);
-    assert.match(logs.join('\n'), /PROMO-21: feature video not linked: SHOP-21 is in QA/);
-    const st = await fake.state();
-    assert.equal((st.comments['SHOP-21'] ?? []).length, 0, 'no comment on the hands-off story');
-    assert.equal((st.comments['SHOP-20'] ?? []).length, before1, 'the epic evidence is left as it was');
-    assert.deepEqual(st.requests.slice(sent).filter((x) => x.method !== 'GET' && !x.path.endsWith('/search/jql')), []);
   });
 
   it('setup flags a hands-off name the project has no status for and a lane status that is also hands-off', () => {
@@ -900,6 +982,8 @@ describe('Azure Boards (Azure DevOps Server base path)', () => {
     const comments = tracker.tickets.comments(1000);
     assert.equal(comments.length, 4);
     assert.equal(comments[3].body, 'evidence 2\n\n<!-- pipeline-epic-evidence:{"a":2} -->');
+    tracker.tickets.deleteComment(1000, comments[1].id);
+    assert.deepEqual(tracker.tickets.comments(1000).map((c) => c.id), [comments[0], comments[2], comments[3]].map((c) => c.id));
   });
 
   it('attachments, links, lanes, items, setup; 429 retry and a bad token', async () => {
@@ -908,8 +992,9 @@ describe('Azure Boards (Azure DevOps Server base path)', () => {
     assert.equal(list[0].name, 'Main.html');
     assert.equal(tracker.tickets.download(list[0]).toString(), '<html>');
     assert.ok(a.sha256);
+    const said = tracker.tickets.comments(1000).length;
     tracker.tickets.link(1000, { url: 'https://gitlab.example.com/g/p/-/merge_requests/4', title: 'MR 4' });
-    assert.equal(tracker.tickets.link(1000, { url: 'https://gitlab.example.com/g/p/-/merge_requests/4', title: 'MR 4' }).created, false);
+    assert.equal(tracker.tickets.comments(1000).length, said, 'the ready comment names the pull request');
     assert.equal(tracker.board.lane(1000), 'ready');
     tracker.board.move(1000, 'testing');
     assert.equal(tracker.board.lane(1000), 'testing');
@@ -946,6 +1031,9 @@ describe('GitHub tracker (in-memory gh)', () => {
     tracker.tickets.update(2, { labels: { add: ['needs-human'] } });
     assert.ok(hub.issues.get(2).labels.includes('needs-human'));
     assert.ok(hub.calls.some((c) => c[0] === 'issue' && c[1] === 'create' && c.includes('--body-file')));
+    const deletes = [];
+    githubTracker(config, { gh: (args) => (deletes.push(args), { status: 0, stdout: '', stderr: '' }) }).tickets.deleteComment(2, 77);
+    assert.deepEqual(deletes, [['api', '-X', 'DELETE', 'repos/acme/shop/issues/comments/77']]);
   });
 });
 

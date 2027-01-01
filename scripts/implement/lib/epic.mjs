@@ -27,7 +27,7 @@ import { prsDisabled, runTags } from '../../pipeline/lib/run-tags.mjs';
 import { loadState, metricsFile } from '../../pipeline/lib/state.mjs';
 import { readOutage } from '../../pipeline/lib/outage.mjs';
 import { PR_MARKER, acquireLock, appendJsonl, log as defaultLog, nowIso, readJson, releaseLock, run, sleep, tail, writeJson } from '../../pipeline/lib/util.mjs';
-import { ticketDir, writeTicket } from '../../board/lib/source.mjs';
+import { ticketDir, ticketFile, writeTicket } from '../../board/lib/source.mjs';
 import { metaFor } from '../../board/lib/ticket-format.mjs';
 import { worktreeFor } from './batch.mjs';
 import { boardEvent } from './board-events.mjs';
@@ -37,13 +37,15 @@ import { EPIC_PLAN_STAGE, featureGroupTitle, deliveryShape, epicDeps, journeyGro
 import { parityGate, paritySection } from './ci-parity.mjs';
 import { ciFixBudget } from './ci-wait.mjs';
 import { HARNESS_EXCLUDES, commitAll, commitEnv, commitRecords, headSha, mergeInProgress, stackedRef, unmergedFiles } from './gitops.mjs';
-import { adoptOpenedPr, afterOpen, prCheckFixSettings, cleanDelivered, confirmRecordedHold, loadRun, takeRemoteHead, publishRatingOrHold, prCheckHold, deliverFinished, deliveryIo, holdOpenPr, fullProjectRuns, fullProjectsSection, plan as planStories, runConditions, runConditionsSection, runsDir, saveRun, shipMetrics, skippedOutcome, startWorker, ownerDecisionBlock, waitingForPerson, prCheckFollowUps, withoutResolved } from './implement.mjs';
+import { adoptOpenedPr, afterOpen, codeChangedSince, deliveryInputFile, isDeliveryReached, isRemoteAhead, prCheckFixSettings, cleanDelivered, confirmRecordedHold, loadRun, takeRemoteHead, prCheckHold, resumeOpened, deliverFinished, deliveryIo, holdOpenPr, fullProjectRuns, fullProjectsSection, isForced, plan as planStories, refreshTicketFiles, resetEscalatedFv, runConditions, runConditionsSection, runTicket, runsDir, saveRun, sayReady, shipMetrics, skippedOutcome, startWorker, ownerDecisionBlock, waitingForPerson, prCheckFollowUps, withRetries, withoutResolved } from './implement.mjs';
 import { lspAdapter } from './lsp.mjs';
 import { waitForMemory } from './resources.mjs';
 import { createContext, runSelf } from './orchestrate.mjs';
 import { parsePlanOutput } from './plan.mjs';
 import { withDerivedClasses } from '../../pipeline/lib/policy-classes.mjs';
 import { setting } from '../../pipeline/lib/settings.mjs';
+import { HUMAN_DECISIONS_FILE, decisionsOf } from '../../pipeline/lib/human-decisions.mjs';
+import { loadTicket } from '../../pipeline/lib/tickets.mjs';
 import { fvEnabled } from '../../feature-verification/lib/enabled.mjs';
 
 const FV_CLI = path.join(INSTALL_ROOT, 'scripts/feature-verification/feature-verification.mjs');
@@ -81,7 +83,40 @@ export const groupBranchFor = (config, epicKey, id, { feature = false } = {}) =>
 export const groupWorktreeFor = (config, epicKey, id, { feature = false } = {}) => worktreeFor(config, { key: `${feature ? 'feat' : 'bugfix'}-${epicSlug(epicKey)}--${id}` });
 
 // Statuses of an epic run that is finished for good: a single ticket of that epic then runs on its own.
-const SETTLED = new Set(['delivered', 'complete']);
+const SETTLED = new Set(['delivered', 'complete', 'done']);
+// The tickets an epic's run was started with.
+export const keysOfRun = (state) => state?.keys ?? Object.values(state?.units ?? {}).flatMap((u) => u.keys ?? []);
+export const isUnfinished = (state) => Boolean(state) && !SETTLED.has(state.status);
+
+// The unfinished epic run that one of `tickets` belongs to, which goes on as the run it was: { state, keys: its tickets,
+// unknown: the named ones that are not among them (added since), others: those of no part of the epic }, or null. Joining
+// the epic's branch alone would leave the epic for nobody to finish. Only a fix reopened on an open pull request does that.
+export function epicToFinish(config, tickets, { reopen = false, prOpen = () => false } = {}) {
+  const state = tickets.map((t) => t?.epic && loadEpicRun(config, t.epic)).find(isUnfinished);
+  const units = Object.values(state?.units ?? {});
+  const keys = keysOfRun(state);
+  if (!state || !keys.length || (reopen && units.some((u) => u.pr && u.keys?.includes(tickets[0].key) && prOpen(u.pr)))) return null;
+  const mine = tickets.filter((t) => t.epic === state.epic);
+  return { state, keys, unknown: mine.map((t) => t.key).filter((k) => !keys.includes(k)), others: tickets.filter((t) => !mine.includes(t)).map((t) => t.key) };
+}
+
+// The tickets that are merged into a unit whose pull request is still to come.
+export const undeliveredKeys = (config, epicKey) => {
+  const { units = {}, stories = {} } = loadEpicRun(config, epicKey) ?? {};
+  return Object.values(units).filter((u) => u.status !== 'done').flatMap((u) => u.keys ?? []).filter((k) => stories[k]?.merged);
+};
+
+// An answer on `keys` is used: their units forget what was decided without it, the saved PR check, the fixing rounds that are
+// spent, the questions, and journeys that were escalated. Called before `escalation-resolved` comes off, so a run that dies in
+// between keeps no old verdict.
+export function forgetVerdicts(config, epic, keys) {
+  const isAnswered = (u) => u.keys?.some((k) => keys.includes(k));
+  const fresh = (u) => ({ ...u, prChecks: undefined, prCheck: undefined, prCheckHead: undefined, fv: u.fv?.status === 'verified' ? u.fv : undefined, ...(u.delivery ? { delivery: { ...u.delivery, ciFixSpent: 0, questions: [] } } : {}) });
+  const answered = Object.values(loadEpicRun(config, epic.key)?.units ?? {}).filter(isAnswered);
+  if (!answered.length) return;
+  for (const u of answered) if (u.fv?.status !== 'verified') resetEscalatedFv(config, epicTestKey(epic.key, epic.number), u.worktree);
+  saveEpicRun(config, epic.key, (cur) => ({ ...cur, units: Object.fromEntries(Object.entries(cur.units).map(([id, u]) => [id, isAnswered(u) ? fresh(u) : u])) }));
+}
 
 // The in-progress epic run a single ticket joins: its epic has a run state that is not delivered, the
 // ticket's unit (the epic branch, or its PR group's branch) still exists. Null with --standalone, for
@@ -140,8 +175,15 @@ export function prepareUnitWorktree(config, { branch, worktree, base: base0, mer
       fs.cpSync(src, dst, { recursive: true });
     }
   }
+  refreshDecisions(config, wtConfig, tickets);
   return wtConfig;
 }
+
+// The answers on the tickets always follow the board, also where a worktree keeps its copy of the text.
+const refreshDecisions = (config, wtConfig, tickets) => {
+  for (const t of tickets) if (fs.existsSync(ticketDir(wtConfig, t.key))) refreshTicketFiles(config.abs(t.file), ticketFile(wtConfig, t.key));
+};
+const decisionsIn = ({ config, tickets = [] }) => decisionsOf(tickets.map((t) => ({ key: t.key, file: config.abs(t.file) })));
 
 // ---------------------------------------------------------------------------------------------
 // Steps (each replaceable in tests through `deps`)
@@ -184,7 +226,7 @@ async function planEpicOnce(env, { attempts = 2 } = {}) {
       noSubagents: true,
       cwd,
       timeoutSec: planConfig.implement.timeoutsSec.epicPlanner,
-      task: epicPlanTask({ epic, stories, mockups: env.mockups ?? [], errors, groups, maxPerGroup, featureGroups }),
+      task: epicPlanTask({ epic, stories, mockups: env.mockups ?? [], decisions: decisionsIn(env), errors, groups, maxPerGroup, featureGroups }),
       usage: { stage: EPIC_PLAN_STAGE, story: epic.key, step: 'epic-plan', round: attempt },
     });
     const agent = { version: res.version, cli: res.cli ?? null, model: res.entry ?? null };
@@ -218,7 +260,7 @@ export async function runFoundation(env, note) {
   const specFile = path.join(worktree, wtConfig.stateDir, 'implement', `${epic.key}.foundation.md`);
   fs.mkdirSync(path.dirname(specFile), { recursive: true });
   writeText(specFile, `# ${epic.key}: epic foundation\n\n${note.foundation.goal}\n\n${noteMarkdown(note, { epic })}`);
-  const ctx = createContext({ config: wtConfig, key: epic.key, storyFile: specFile, branch, worktree, base: env.epicBase, deps: { runAgent: deps.runAgent, lsp: deps.lsp, ...(deps.stack ? { stack: deps.stack } : {}), ...(deps.acquire ? { acquire: deps.acquire } : {}) }, log: env.rawLog });
+  const ctx = createContext({ config: wtConfig, key: epic.key, storyFile: specFile, branch, worktree, base: env.epicBase, decisions: decisionsIn(env), deps: { runAgent: deps.runAgent, lsp: deps.lsp, ...(deps.stack ? { stack: deps.stack } : {}), ...(deps.acquire ? { acquire: deps.acquire } : {}) }, log: env.rawLog });
   ctx.decisionId = env.decisionId;
   const st = { id: 'foundation', goal: note.foundation.goal, acceptance: note.foundation.acceptance.length ? note.foundation.acceptance : [note.foundation.goal], owns: note.foundation.owns, dependsOn: [], verify: 'code' };
   const r = await runSelf(ctx, { mode: 'self', subtasks: [st] });
@@ -285,8 +327,7 @@ export function syncTickets(env, keys, state) {
   }
 }
 
-// The ticket's text (with Implementation Notes) back to its issue, and its card to Pending Review
-// naming the unit branch (and the unit's PR once it exists; no PR per ticket).
+// The checkout a ticket's text (with Implementation Notes) goes back to its issue from.
 // A group publishes each ticket from its own worktree's copy: the text its plan and tests were verified against, which
 // CI's `fv check` reads back from the issue. Publishing the story worktree's copy instead turned a held-out PR's check red
 // (council C3, D-C7-1: the PR check fixer had edited the group copy, the plan was re-stamped from it, and the other
@@ -300,10 +341,26 @@ export function publishSource(env, story) {
   }
 }
 
-function reportStory(env, story, pr = null) {
-  const verifiedHash = loadState(loadConfig('implement', story.worktree), story.key).automation?.verifiedHash;
-  env.deps.board(publishSource(env, story), story.key, ['publish', story.key]);
-  env.deps.board(story.worktree, story.key, ['review', story.key, ...(pr ? ['--pr', pr] : []), '--epic-branch', env.branch, ...(verifiedHash ? ['--id', `verified:${verifiedHash}`] : [])]);
+// The unit's tickets its PR delivers: every one merged into it, by this run or an earlier one.
+const mergedKeys = ({ config, epic, unit }) => unit.keys.filter((k) => loadEpicRun(config, epic.key).stories?.[k]?.merged);
+
+// Tells the tickets of a unit that their work is ready, together, and the epic's list of pull requests. Returns
+// { <key>: why a ticket was not told }.
+function reportUnit(env, pr = null) {
+  const { config, epic, unit, branch, deps } = env;
+  const state = loadEpicRun(config, epic.key);
+  const untold = {};
+  for (const key of mergedKeys(env)) {
+    const source = publishSource(env, { key, worktree: state.stories[key].worktree ?? worktreeFor(config, { key }) });
+    deps.board(source, key, ['publish', key]);
+    Object.assign(untold, sayReady(config, source, key, [...(pr ? ['--pr', pr] : []), '--epic-branch', branch], { board: deps.board }));
+  }
+  if (pr && epic.number) {
+    const followUps = state.units?.[unit.id]?.followUps ?? [];
+    const group = unit.group ? ['--group', unit.id, '--title', unit.group.title, '--tickets', unit.keys.join(','), ...(followUps.length ? ['--follow-ups', JSON.stringify(followUps.map((u) => `${u.ticket ? `${u.ticket}: ` : ''}${u.title}`))] : [])] : [];
+    deps.board(config.root, epic.key, ['epic-pr', String(epic.number), '--pr', pr, '--branch', branch, ...group]);
+  }
+  return untold;
 }
 
 function cli(script, worktree, base, args, { timeoutSec, sources = [] } = {}) {
@@ -329,6 +386,7 @@ export async function epicFv(env, { key, note }) {
   const { wtConfig, worktree, base, epic, stories } = env;
   const text = journeyTicket({ key, epic, note, stories });
   writeTicket(wtConfig, key, { content: text, meta: metaFor({ key, type: 'story', title: `${key}: ${epic.title ?? epic.key} (cross-story journeys)`, slug: `${key}-${epicSlug(epic.key)}`, source: null, parent: epic.key }, text), origin: 'file' });
+  writeText(path.join(ticketDir(wtConfig, key), HUMAN_DECISIONS_FILE), decisionsIn(env) ?? '');
   const sources = [ticketDir(wtConfig, key)];
   const timeoutSec = wtConfig.implement.waitSec.featureVerification;
   const state = () => loadState(wtConfig, key);
@@ -373,10 +431,13 @@ export function prCheckUnitArgs(env, keys, { fix = false } = {}) {
 export async function prCheckUnit(env, keys, { fix = false } = {}) {
   const { worktree, base, wtConfig } = env;
   const pc = prCheckFixSettings(wtConfig);
-  const r = cli(PR_CHECK_CLI, worktree, base, prCheckUnitArgs(env, keys, { fix }), { timeoutSec: pc.fixTimeoutSec, sources: keys.map((k) => ticketDir(wtConfig, k)) });
+  return checkResult(cli(PR_CHECK_CLI, worktree, base, prCheckUnitArgs(env, keys, { fix }), { timeoutSec: pc.fixTimeoutSec, sources: keys.map((k) => ticketDir(wtConfig, k)) }));
+}
+// What the PR check's command printed, as the unit keeps it.
+export function checkResult(r) {
   try {
     const out = JSON.parse(r.stdout.slice(r.stdout.indexOf('{')));
-    return { verdict: out.verdict, score: out.score, openFindings: out.openFindings ?? [], resolvedFindings: out.resolvedFindings ?? [], followUps: out.followUps ?? [], report: out.report ?? null };
+    return { verdict: out.verdict, score: out.score, openFindings: out.openFindings ?? [], questions: out.questions ?? [], resolvedFindings: out.resolvedFindings ?? [], followUps: out.followUps ?? [], report: out.report ?? null };
   } catch {
     return { verdict: 'ERROR', score: null, openFindings: [], reason: tail(r.stderr || r.stdout, 300) };
   }
@@ -394,7 +455,7 @@ export async function openPr(env, { title, body: plainBody, existing = null, rec
   const host = publisherHost(publisher, { cwd: worktree, ...(deps.run ? { run: deps.run } : {}) });
   if (records) commitRecords(worktree, 'Pipeline records (PR check, run conditions, usage) before the PR');
   const opened = await openPullRequest(publisher, { cwd: worktree, branch, base: prBase.replace(/^origin\//, ''), title, body, draft }, { run: deps.run, onOpened, ...(records ? {} : { mergeBase: () => null }) });
-  if (opened.url) return { url: opened.url, pushed: true, draft, ...(opened.reduced ? { reduced: opened.reduced } : {}) };
+  if (opened.url) return { url: opened.url, pushed: true, draft: Boolean(opened.draft), ...(opened.reduced ? { reduced: opened.reduced } : {}) };
   // The PR exists but this run has no record of it (an earlier run stopped right after opening it): adopted as it is.
   if (opened.pushed && /already exists/.test(opened.reason ?? '')) {
     const prior = await host.pr
@@ -411,7 +472,7 @@ export const defaultDeps = (config, log) => ({
   startWorker,
   reverifyStale,
   lsp: lspAdapter(config, { log }),
-  board: (root, key, args, opts) => boardEvent(root, key, args, opts),
+  board: boardEvent,
   planEpic,
   runFoundation,
   epicFv,
@@ -447,6 +508,23 @@ const ciEnv = (env) => {
 // ---------------------------------------------------------------------------------------------
 
 const DONE = new Set(['done']);
+
+// One cause that stops several tickets is one question: the first of `results` asks it, the others wait for its answer.
+function stopAll(results, stop) {
+  for (const r of results) Object.assign(r, stop, r === results[0] ? {} : { waitsFor: results[0].key });
+  return results;
+}
+// The same for tickets without a result of their own. One the run was turned down for is not asked.
+function stoppedResults({ turnedDown }, keys, stop) {
+  const results = keys.map((key) => (turnedDown.has(key) ? { key, ...turnedDown.get(key) } : { key }));
+  stopAll(results.filter((r) => !r.outcome), stop);
+  return results;
+}
+// The ticket that is asked where these results stopped.
+function askedOf(results) {
+  const r = results.find((x) => !x.waitsFor && !['done', 'skipped'].includes(x.outcome)) ?? results.find((x) => x.waitsFor);
+  return r ? r.waitsFor ?? r.key : null;
+}
 const sum = (xs) => (xs.some((x) => x != null) ? Math.round(xs.reduce((n, x) => n + (x ?? 0), 0) * 1e6) / 1e6 : null);
 
 // What the delivered units of an epic made on this machine: a unit whose PR opened (or was updated) and passed its CI wait.
@@ -457,7 +535,8 @@ async function cleanDeliveredUnits(config, epicKey, deps) {
   const units = Object.values(st.units ?? {});
   const delivered = (u) => u.status === 'done' && u.outcome === 'done' && Boolean(u.pr);
   for (const u of units) {
-    if (!delivered(u) || !u.created) continue;
+    // A ticket that was not told yet is told from its worktree.
+    if (!delivered(u) || !u.created || u.keys?.some((k) => loadRun(config, k)?.unsaid)) continue;
     const consumer = units.find((o) => o.id !== u.id && (o.deps ?? []).includes(u.id) && !delivered(o));
     if (consumer) {
       defaultLog(`${epicKey} ${u.id}: local files kept: ${consumer.id} still builds on ${u.branch}`);
@@ -473,9 +552,11 @@ async function cleanDeliveredUnits(config, epicKey, deps) {
 
 // Runs (or continues) an epic. `tickets` are the epic's ticket objects (key, title, type, epic, issue,
 // blockedBy, file), `inputs` their story files. `prs` is how many PRs the epic becomes (implement.epic.prs). `only`
-// runs just those tickets in their existing unit (a single ticket joining an in-progress epic): no epic
-// plan, foundation, feature verification, PR check or PR then. Returns { results, epic: summary }.
-export async function runEpic(config, { epic, tickets, inputs, base, parallel = 1, pr = false, force = false, only = null, prs = null, script, deps: injected = {}, log: rawLog = defaultLog }) {
+// runs just those tickets in their existing unit (a reopened fix joining its group's open PR): no epic
+// plan, foundation, feature verification, PR check or PR then. `force`: isForced. `turnedDown`: the tickets this run does not
+// have, with their result (a person is asked there, another machine holds it). Returns { results, epic: summary }; a result's `waitsFor` is the ticket
+// whose answer it waits for.
+export async function runEpic(config, { epic, tickets, inputs, base, parallel = 1, pr = false, force = false, only = null, prs = null, turnedDown = new Map(), script, deps: injected = {}, log: rawLog = defaultLog }) {
   const log = (m) => rawLog(`${epic.key}: ${m}`);
   const E = config.implement.epic ?? {};
   const prior = loadEpicRun(config, epic.key);
@@ -493,9 +574,10 @@ export async function runEpic(config, { epic, tickets, inputs, base, parallel = 
     shape,
     base: epicBase,
     baseSha: cur.baseSha ?? git(config.root, ['rev-parse', epicBase]).stdout.trim(),
-    ...(only ? {} : { status: 'running', pid: process.pid, startedAt: cur.startedAt ?? nowIso(), finishedAt: null, reason: null, outcome: null }),
+    // What a later run of one of its tickets goes on with (epicToFinish).
+    ...(only ? {} : { keys: tickets.map((t) => t.key), pr, status: 'running', pid: process.pid, startedAt: cur.startedAt ?? nowIso(), finishedAt: null, reason: null, outcome: null }),
   }));
-  const env = { config, epic, stories, tickets, inputs, deps, log, rawLog, noteFile, noteJson, epicBase, parallel, pr, force, only, script, E, shape };
+  const env = { config, epic, stories, tickets, inputs, deps, log, rawLog, noteFile, noteJson, epicBase, parallel, pr, force, only, turnedDown, script, E, shape };
   try {
     return await epicFlow(env);
   } catch (error) {
@@ -524,7 +606,7 @@ async function epicFlow(env) {
   const { config, epic, stories, tickets, deps, log, noteFile, noteJson, epicBase, only, shape } = env;
   const feature = shape.kind === 'epic';
   const failAll = (outcome, reason, findings = []) => {
-    const results = stories.map((s) => ({ key: s.key, outcome: 'blocked', reason: `${outcome === 'foundation-failed' ? 'the epic foundation' : 'the epic plan'} failed: ${reason}`, branch: null }));
+    const results = stoppedResults(env, stories.map((s) => s.key), { outcome: 'blocked', reason: `${outcome === 'foundation-failed' ? 'the epic foundation' : 'the epic plan'} failed: ${reason}`, branch: null });
     saveEpicRun(config, epic.key, { status: 'failed', outcome, reason, findings, phase: 'finished', pid: null, finishedAt: nowIso() });
     return { results, epic: { key: epic.key, outcome, reason } };
   };
@@ -645,7 +727,7 @@ async function epicFlow(env) {
       if (failedDep && !only) {
         pending.splice(i--, 1);
         const reason = `blocker group ${failedDep} ended ${unitResults.get(failedDep).outcome}`;
-        const results = u.keys.map((k) => ({ key: k, outcome: 'skipped', reason: `blocker ${failedDep} (group) ended ${unitResults.get(failedDep).outcome}` }));
+        const results = u.keys.map((k) => ({ key: k, outcome: 'skipped', reason: `blocker ${failedDep} (group) ended ${unitResults.get(failedDep).outcome}`, waitsFor: unitResults.get(failedDep).asked ?? askedOf(unitResults.get(failedDep).results) }));
         for (const k of u.keys) saveStory(config, epic.key, k, { outcome: 'skipped', reason, merged: false });
         saveUnit(config, epic.key, u.id, { status: 'skipped', outcome: 'skipped', reason });
         recordGroupOutcome(env, u, results, null, 'skipped');
@@ -656,7 +738,7 @@ async function epicFlow(env) {
       // again: its PR branch may have moved on GitHub since (dogfood C4: a re-push was rejected).
       const saved = loadEpicRun(config, epic.key);
       const done = saved.units?.[u.id];
-      if (!only && !env.force && done?.status === 'done' && (done.pr || done.noPr) && u.keys.every((k) => saved.stories?.[k]?.merged || done.noPr)) {
+      if (!only && !u.keys.some((k) => isForced(env.force, k)) && done?.status === 'done' && (done.pr || done.noPr) && u.keys.every((k) => saved.stories?.[k]?.merged || done.noPr)) {
         pending.splice(i--, 1);
         // The no-PR reason is its own field: older runs saved the group's planning rationale in `reason`, which read
         // as if it explained why nothing was delivered (council C3).
@@ -668,7 +750,13 @@ async function epicFlow(env) {
       const ready = only || u.deps.every((d) => unitResults.get(d)?.outcome === 'done' || loadEpicRun(config, epic.key).units?.[d]?.outcome === 'done');
       if (running.size < groupParallel && ready) {
         pending.splice(i--, 1);
-        running.set(u.id, waitForMemory(config, `group ${u.id}`).then(() => deliverUnit(env, u, units, feature ? epicWt : null)).then((r) => [u, r]));
+        // What the unit's tickets ran stays in its own environment: a second try of it goes on from there.
+        const own = { ...env };
+        running.set(u.id, waitForMemory(config, `group ${u.id}`).then(() => withRetries(config, feature ? epic.key : `group ${u.id}`, () => deliverUnit(own, u, units, feature ? epicWt : null), { wait: deps.sleep })).then((r) => {
+          // Its outcome for the retro is the one of its last try. A unit whose tickets this run did not work on has none.
+          if (own.ran && !only && !r.noPr) recordGroupOutcome(own, u, r.results, r.pr ?? null, r.outcome);
+          return [u, r];
+        }));
       }
     }
     if (!running.size) break;
@@ -684,6 +772,9 @@ async function epicFlow(env) {
     if (!only && readOutage(unitsStarted)) return { key: s.key, outcome: null, reason: 'not started: the agent provider is unavailable' };
     return only ? { key: s.key, outcome: 'skipped', reason: 'not part of this run' } : { key: s.key, outcome: 'undelivered', reason: 'its group never ran' };
   }).filter((r) => !only || only.includes(r.key));
+  // `board sync` lets a ticket go that waits for one that went another way, but not one that its unit's pull request delivers.
+  const withPr = Object.values(loadEpicRun(config, epic.key).units ?? {}).filter((u) => u.pr);
+  for (const r of results) if (r.waitsFor) r.unitPr = withPr.find((u) => u.keys?.includes(r.key))?.pr ?? null;
   if (only) {
     const failedHold = [...unitResults.values()].find((r) => r.outcome === 'hold-failed');
     if (failedHold) {
@@ -700,6 +791,7 @@ async function epicFlow(env) {
   // A ticket this run was asked to deliver that no group ran is a failure, said out loud (dogfood C4: the run
   // ended "every unit verified" with two tickets never started).
   const undelivered = results.filter((r) => r.outcome === 'undelivered');
+  stopAll(undelivered, {});
   let outcome = all.every((r) => r.outcome === 'done') ? 'done' : all.find((r) => r.outcome !== 'done')?.outcome ?? 'failed';
   let reason = outcome === 'done' ? null : all.filter((r) => r.outcome !== 'done').map((r) => r.reason).filter(Boolean).join('; ');
   if (undelivered.length && !readOutage(unitsStarted)) {
@@ -707,14 +799,9 @@ async function epicFlow(env) {
     reason = [reason, `${undelivered.map((r) => r.key).join(', ')} not delivered: no PR group ran ${undelivered.length === 1 ? 'it' : 'them'}`].filter(Boolean).join('; ');
     log(`FAILED: ${reason}`);
   }
-  // A ticket waiting for a person (an owner decision, an escalation, a delivery a person must decide) keeps the epic
-  // waiting, never delivered or done (council C7: the epic said "delivered" over two tickets waiting for their owners).
+  // The tickets a person is asked on (an owner decision, an escalation, a delivery a person must decide).
   const waiting = [...new Set([...tickets.filter((t) => waitingForPerson(config, t)).map((t) => t.key), ...results.filter((r) => r.outcome === 'needs-decision' || /^ci-/.test(r.outcome ?? '')).map((r) => r.key)])];
-  if (waiting.length && outcome === 'done') {
-    outcome = 'waiting';
-    reason = `${waiting.join(', ')} ${waiting.length === 1 ? 'waits' : 'wait'} for a person's decision (on the ticket)`;
-    log(`WAITING: ${reason}`);
-  }
+  if (outcome === 'waiting') log(`WAITING: ${reason}`);
   // A group with nothing to deliver needs no PR; only a group that should have one and has none is a gap (council C3:
   // "PRs were not all opened" was printed when the only PR-less groups had nothing to deliver).
   const missingPr = all.filter((r) => !r.pr && !r.noPr);
@@ -734,7 +821,20 @@ async function epicFlow(env) {
 // the factory's marker (PR_MARKER), so board sync still refreshes the PR.
 export const fallbackGroupBody = (unit) => `Fix ${unit.keys.join(', ')}: ${unit.group.title} (${PR_MARKER}).`;
 
-// One unit, from its worktree to its PR. Returns { outcome, results, pr, reason }.
+// The tickets a unit's pull request still lacks: neither merged into it nor delivered elsewhere (closed, or in a pull request of
+// its own), or not this run's to deliver: a person is asked there, or another machine holds it. Without them the unit opens and releases nothing.
+function missingFrom({ config, epic, tickets, turnedDown }, unit) {
+  const { stories = {} } = loadEpicRun(config, epic.key) ?? {};
+  return unit.keys.filter((key) => {
+    const ticket = tickets.find((t) => t.key === key) ?? loadTicket(config, key, { fetch: false });
+    if (String(ticket?.issue?.state ?? '').toUpperCase() === 'CLOSED') return false;
+    const own = loadRun(config, key);
+    return turnedDown.has(key) || (ticket && waitingForPerson(config, ticket)) || !(stories[key]?.merged || (own?.outcome === 'done' && own.pr));
+  });
+}
+const isAskedOn = ({ config, tickets }, key) => tickets.some((t) => t.key === key && waitingForPerson(config, t));
+
+// One unit, from its worktree to its PR. Returns { outcome, results, pr, reason }, and `asked`: the ticket it waits for.
 async function deliverUnit(env, unit, units, epicWt) {
   const { config, epic, tickets, deps, E, note, only, epicBase } = env;
   const feature = unit.kind === 'epic';
@@ -746,7 +846,7 @@ async function deliverUnit(env, unit, units, epicWt) {
   try {
     wtConfig ??= prepareUnitWorktree(config, { branch: unit.branch, worktree: unit.worktree, base: unitBase, merge: depBranches.slice(1), tickets: [...(epic.file ? [epic] : []), ...tickets.filter((t) => unit.keys.includes(t.key))], record: (created) => saveUnit(config, epic.key, unit.id, { created }) });
   } catch (error) {
-    const results = unit.keys.map((k) => ({ key: k, outcome: 'blocked', reason: error.message }));
+    const results = stoppedResults(env, unit.keys, { outcome: 'blocked', reason: error.message });
     saveUnit(config, epic.key, unit.id, { status: 'failed', outcome: 'blocked', reason: error.message });
     return { outcome: 'blocked', results, reason: error.message };
   }
@@ -781,7 +881,7 @@ async function deliverUnit(env, unit, units, epicWt) {
   const openPr = only && !feature ? loadEpicRun(config, epic.key).units?.[unit.id]?.pr ?? null : null;
   // Any delivery that already pushed (a PR or not) reads the remote's head of the branch first; unreadable stops.
   let remoteMoved = false;
-  if (openPr || (env.pr && !prsDisabled() && (prior.delivery?.pr || prior.delivery?.phase))) {
+  if (openPr || (env.pr && !prsDisabled() && (prior.delivery?.phase === 'push' ? isRemoteAhead(unit.worktree, unit.branch) : prior.delivery?.pr || prior.delivery?.phase))) {
     const d = prior.delivery ?? {};
     const inWait = ['ci-wait', 'draft-back'].includes(d.phase);
     const taken = (deps.remoteHead ?? takeRemoteHead)(unit.worktree, unit.branch, { unfinished: inWait && !only ? d.deliveredHead : null });
@@ -789,7 +889,7 @@ async function deliverUnit(env, unit, units, epicWt) {
       const reason = `not continued on ${unit.branch}: ${taken.stop}; nothing ran`;
       log(reason);
       saveUnit(config, epic.key, unit.id, { status: 'failed', outcome: 'error', reason });
-      return { outcome: 'error', results: unit.keys.map((k) => ({ key: k, outcome: 'error', reason, pr: openPr ?? prior.delivery?.pr ?? null })), reason, pr: openPr ?? prior.delivery?.pr ?? null };
+      return { outcome: 'error', results: stoppedResults(env, unit.keys, { outcome: 'error', reason, pr: openPr ?? prior.delivery?.pr ?? null }), reason, pr: openPr ?? prior.delivery?.pr ?? null };
     }
     // A person's commits: the steps after the open are not taken alone; the unit runs its stages and rating again on
     // them, with its PR held first (the open-PR route below).
@@ -809,44 +909,28 @@ async function deliverUnit(env, unit, units, epicWt) {
   }
   // A run that stopped after the unit's PR opened continues after the open (resume): no agent runs again. A PR opened
   // right before the stop, before the run recorded it, is found on the host and adopted, never opened twice.
-  let after = !only && !remoteMoved && env.pr && !prsDisabled() && ['ci-wait', 'draft-back'].includes(prior.delivery?.phase) && prior.delivery?.pr ? prior.delivery : null;
-  // Stopped after the open was recorded, before the rating was published: published now, then the run continues after
-  // the open (never the stages again on an open PR).
-  if (!after && !only && !remoteMoved && env.pr && !prsDisabled() && prior.delivery?.phase === 'pre-open' && prior.delivery.pr && prior.delivery.opened) {
-    log(`${prior.delivery.pr} was opened and recorded by the earlier run before it stopped; continuing after the open`);
-    const failed = publishRatingOrHold(config, wtConfig, { ...shared, io, result: {} }, { prUrl: prior.delivery.pr, holds: prior.delivery.holds ?? [], openedAt: prior.delivery.openedAt ?? null, readyAt: prior.delivery.readyAt ?? null, greenAt: prior.delivery.greenAt ?? null, provenHead: prior.delivery.provenHead ?? null });
-    if (failed) {
-      saveUnit(config, epic.key, unit.id, { status: 'failed', outcome: failed.outcome, reason: failed.reason, pr: prior.delivery.pr });
-      return { outcome: failed.outcome, results: unit.keys.map((k) => ({ key: k, outcome: failed.outcome, reason: failed.reason, pr: prior.delivery.pr })), reason: failed.reason, pr: prior.delivery.pr };
-    }
-    shared.save({ phase: 'ci-wait', pr: prior.delivery.pr, preOpen: true, opened: null });
-    after = prior.delivery;
-  }
-  if (!after && !only && !remoteMoved && env.pr && !prsDisabled() && prior.delivery?.phase === 'pre-open' && !prior.delivery.pr) {
-    const adopted = adoptOpenedPr(wtConfig, unit.branch, { io });
-    if (adopted) {
-      log(`${adopted.pr} was opened by the earlier run before it stopped; continuing after the open`);
-      // Never released unrated: a bug group's rating is published first (or the PR is held for a person).
-      const failed = publishRatingOrHold(config, wtConfig, { ...shared, io, result: {} }, { prUrl: adopted.pr, holds: adopted.holds, openedAt: adopted.openedAt, readyAt: adopted.readyAt, greenAt: prior.delivery.greenAt ?? null, provenHead: prior.delivery.provenHead ?? null });
-      if (failed) {
-        const results = unit.keys.map((k) => ({ key: k, outcome: failed.outcome, reason: failed.reason, pr: adopted.pr }));
-        saveUnit(config, epic.key, unit.id, { status: 'failed', outcome: failed.outcome, reason: failed.reason, pr: adopted.pr });
-        return { outcome: failed.outcome, results, reason: failed.reason, pr: adopted.pr };
-      }
-      shared.save({ phase: 'ci-wait', pr: adopted.pr, preOpen: true, openedAt: adopted.openedAt, readyAt: adopted.readyAt, holds: adopted.holds });
-      after = { ...prior.delivery, ...adopted };
-    }
-  }
-  if (after) {
-    log(`resuming after the open of ${after.pr}`);
-    const results = unit.keys.map((k) => ({ key: k, outcome: 'done', reason: null, pr: after.pr }));
-    const out = await afterOpen(config, wtConfig, { ...shared, io, prUrl: after.pr, result: {}, readyAt: after.readyAt ?? null, holds: after.holds ?? [] });
-    const finishResumed = async (outcome, extra = {}) => {
-      saveUnit(config, epic.key, unit.id, { status: outcome === 'done' ? 'done' : 'failed', outcome, ...extra });
-      await deps.shipMetrics?.(wtConfig);
-      return { outcome, results, ...extra };
-    };
-    return finishDelivery(env, unit, uenv, { out, results, finish: finishResumed, log });
+  const resultsSoFar = (pr) => env.ran?.map((r) => ({ ...r })) ?? unit.keys.map((k) => ({ key: k, outcome: 'done', reason: null, pr }));
+  const finishResumed = (results) => async (outcome, extra = {}) => {
+    saveUnit(config, epic.key, unit.id, { status: outcome === 'done' ? 'done' : 'failed', outcome, ...extra });
+    await deps.shipMetrics?.(wtConfig);
+    return { outcome, results, ...extra };
+  };
+  // The unit's delivery through the same route as a standalone ticket's. A PR on hold is delivered again, never a second one.
+  const deliver = (more) => {
+    const now = loadEpicRun(config, epic.key).units?.[unit.id] ?? {};
+    const held = now.pr && now.delivery?.holds?.some((h) => !h.to) ? { existingPr: now.pr, holds: now.delivery.holds, openedAt: now.delivery.openedAt ?? null, readyAt: now.delivery.readyAt ?? null } : {};
+    return deliverFinished(config, wtConfig, { ...unitDelivery(env, unit, uenv, { feature }), ...held, result: {}, open: (x) => deps.openPr(uenv, { ...x, existing: null, records: false }), ...more });
+  };
+  const after = !only && !remoteMoved && env.pr && !prsDisabled() && !unit.keys.some((k) => isAskedOn(env, k)) ? prior.delivery ?? {} : {};
+  const inWait = ['ci-wait', 'draft-back'].includes(after.phase) && after.pr;
+  const opened = after.phase !== 'pre-open' ? null : after.pr ? (after.opened ? after : null) : adoptOpenedPr(wtConfig, unit.branch, { io });
+  if (inWait || opened) {
+    const { pr } = opened ?? after;
+    log(opened ? `${pr} was opened by the earlier run before it stopped; continuing after the open` : `resuming after the open of ${pr}`);
+    const results = resultsSoFar(pr);
+    const delivery = { ...shared, io, result: {} };
+    const out = opened ? await resumeOpened(config, wtConfig, delivery, { ...after, ...opened }) : await afterOpen(config, wtConfig, { ...delivery, prUrl: pr, readyAt: after.readyAt ?? null, holds: after.holds ?? [] });
+    return finishDelivery(env, unit, uenv, { out, results, finish: finishResumed(results), log });
   }
   // A unit whose PR is open (a reopened ticket joins it, or an earlier run delivered it and this one works on it again):
   // the PR is put on hold before any agent runs, and marked ready again only by the delivery, once CI is green.
@@ -865,26 +949,38 @@ async function deliverUnit(env, unit, units, epicWt) {
       const reason = `could not confirm putting ${openNow} on hold (${hold.mode}) before working on ${only ? only.join(', ') : unit.id}; no agent ran (the PR may already be in draft or held on the host — check its state before resuming)`;
       shared.save({ pr: openNow, preOpen: true, holds, holdFailed: reason });
       saveUnit(config, epic.key, unit.id, { status: 'failed', outcome: 'hold-failed', reason, holdFailed: reason });
-      const results = (only ? uenv.stories.map((s) => s.key) : unit.keys).map((k) => ({ key: k, outcome: 'hold-failed', reason, pr: openNow }));
+      const results = stoppedResults(env, only ? uenv.stories.map((s) => s.key) : unit.keys, { outcome: 'hold-failed', reason, pr: openNow });
       log(reason);
       await deps.shipMetrics?.(wtConfig);
       return { outcome: 'hold-failed', results, pr: openNow, reason };
     }
     shared.save({ pr: openNow, preOpen: true, holds });
   }
+  // The delivery was reached and nobody moved the branch since: it goes on there, with the title and body it has.
+  const input = isDeliveryReached(unit.worktree, unit.branch, { ...after, outcome: prior.outcome, reason: prior.reason }) ? readJson(deliveryInputFile(unit.worktree, wtConfig, shared.id), null) : null;
+  if (input) {
+    log(`resuming the delivery of ${unit.branch}: ${prior.reason}`);
+    const results = resultsSoFar(prior.pr ?? null);
+    const out = await deliver({ title: input.title, body: input.body, questions: input.questions, prcIncomplete: input.prcIncomplete, resumed: true });
+    return finishDelivery(env, unit, uenv, { out, results, finish: finishResumed(results), log });
+  }
   saveUnit(config, epic.key, unit.id, { status: 'running', base: unitBase });
 
-  const results = await runUnitStories(uenv, { parallel: feature ? env.parallel : 1, deferReview: !feature });
-  if (only && openPr && env.pr && !prsDisabled()) {
+  env.ran ??= await runUnitStories(uenv, { parallel: feature ? env.parallel : 1 });
+  const results = env.ran.map((r) => ({ ...r }));
+  const missing = missingFrom(env, unit);
+  const open = results.filter((r) => missing.includes(r.key));
+  const askedOn = missing.length ? askedOf(open) ?? missing.find((k) => isAskedOn(env, k)) ?? missing[0] : null;
+  for (const r of results) if (askedOn && !open.includes(r) && loadEpicRun(config, epic.key).stories?.[r.key]?.merged) r.waitsFor = askedOn;
+  let joined = null;
+  if (only && openPr && env.pr && !prsDisabled() && !missing.length) {
     // The re-run fix goes onto the open group PR (on hold since before the agents ran), through the same delivery: CI
     // proven on the branch head, the gate's rating made before the PR is marked ready again, its tickets back to Pending
     // Review with it.
-    const state = loadEpicRun(config, epic.key);
-    const merged = results.filter((x) => DONE.has(x.outcome) && state.stories?.[x.key]?.merged);
-    const held = state.units?.[unit.id]?.delivery ?? {};
+    const held = loadEpicRun(config, epic.key).units?.[unit.id]?.delivery ?? {};
     const joinedParity = paritySection(runParity()?.results);
     const prBody = io.prBody?.(openPr) ?? fallbackGroupBody(unit);
-    const out = await deliverFinished(config, wtConfig, {
+    joined = await deliverFinished(config, wtConfig, {
       ...shared,
       title: null,
       body: joinedParity ? `${prBody.split('\n').filter((l) => !l.startsWith('- CI checks run before this PR:')).join('\n').replace(/\s+$/, '')}\n${joinedParity}` : prBody,
@@ -895,40 +991,41 @@ async function deliverUnit(env, unit, units, epicWt) {
       openedAt: held.openedAt ?? null,
       readyAt: held.readyAt ?? null,
       open: () => ({ pushed: false, url: null, reason: 'an open PR is never opened again' }),
-      onOpen: (url) => {
-        for (const r of merged) reportStory(uenv, r, url);
-      },
     });
-    for (const r of results) if (out.outcome && DONE.has(r.outcome)) Object.assign(r, { outcome: out.outcome, reason: out.reason, findings: out.findings, pr: openPr });
-    saveUnit(config, epic.key, unit.id, { status: out.outcome ? 'failed' : 'done', ...(out.outcome ? { outcome: out.outcome, reason: out.reason } : {}) });
+    if (joined.outcome) stopAll(results.filter((r) => DONE.has(r.outcome)), { outcome: joined.outcome, reason: joined.reason, findings: joined.findings, ...(joined.delivery ? { delivery: joined.delivery } : {}), pr: openPr });
+    for (const r of results) if (joined.untold?.[r.key]) r.reason = joined.untold[r.key];
+    saveUnit(config, epic.key, unit.id, { status: joined.outcome ? 'failed' : 'done', ...(joined.outcome ? { outcome: joined.outcome, reason: joined.reason } : {}) });
   }
   if (only) {
     await deps.shipMetrics?.(wtConfig);
-    return { outcome: 'joined', results };
+    return { outcome: joined?.outcome ?? 'joined', reason: joined?.reason ?? null, results };
   }
   const state = loadEpicRun(config, epic.key);
   // Every ticket merged into the unit, in this run or an earlier one: a group PR opened by a later run
   // moves the cards of the tickets merged before it too.
   const delivered = results.filter((x) => state.stories?.[x.key]?.merged);
-  const open = results.filter((r) => !(DONE.has(r.outcome) && state.stories?.[r.key]?.merged) && !(r.outcome === 'skipped' && !/^blocker /.test(r.reason ?? '')));
   const finish = async (outcome, extra = {}) => {
     saveUnit(config, epic.key, unit.id, { status: outcome === 'done' ? 'done' : 'failed', outcome, ...extra });
-    if (!feature) recordGroupOutcome(uenv, unit, results, extra.pr ?? null, outcome);
     await deps.shipMetrics?.(wtConfig);
     return { outcome, results, ...extra };
   };
+  const fail = (outcome, reason) => {
+    stopAll(delivered, { outcome, reason });
+    return finish(outcome, { reason });
+  };
   // A group none of whose tickets is merged into its branch (all delivered elsewhere or skipped) has nothing for a PR.
-  if (!feature && !open.length && !delivered.length) {
+  if (!feature && !missing.length && !delivered.length) {
     const reason = `nothing to deliver in group ${unit.id}: ${results.map((r) => `${r.key} ${r.reason ?? r.outcome}`).join('; ')}`;
     log(`no PR: ${reason}`);
     saveUnit(config, epic.key, unit.id, { status: 'done', outcome: 'done', noPr: true, reason, noPrReason: results.map((r) => `${r.key} ${r.reason ?? r.outcome}`).join('; ') });
     return { outcome: 'done', results, reason, noPr: true };
   }
-  if (open.length) {
-    const reason = `${feature ? 'epic' : `group ${unit.id}`} not delivered: ${open.map((r) => `${r.key} ${r.outcome}`).join(', ')}`;
+  if (missing.length) {
+    const why = (k) => (isAskedOn(env, k) ? `${k} waits for a person's decision (on the ticket)` : `${k} ${open.find((r) => r.key === k)?.outcome ?? 'is not merged'}`);
+    const reason = `${feature ? 'epic' : `group ${unit.id}`} not delivered: ${missing.map(why).join(', ')}`;
     log(`no PR: ${reason}`);
-    if (!feature) for (const r of delivered) reportStory(uenv, r);
-    return finish('stories-failed', { reason, failed: open.filter((r) => r.outcome !== 'skipped').map((r) => r.key) });
+    const end = await finish(missing.every((k) => isAskedOn(env, k)) ? 'waiting' : 'stories-failed', { reason, failed: open.filter((r) => r.outcome !== 'skipped').map((r) => r.key) });
+    return { ...end, asked: askedOn };
   }
 
   // Unit-level feature verification over the cross-story journeys: the whole epic's for a feature epic; for a bug group
@@ -942,7 +1039,7 @@ async function deliverUnit(env, unit, units, epicWt) {
     fv = { key: fvKey, ...(await deps.epicFv(uenv, { key: fvKey, note: { ...(note ?? { summary: '' }), journeys } })) };
     commitAll(unit.worktree, `${fvKey}: Add verified epic test plan and automated tests`);
     saveUnit(config, epic.key, unit.id, { fv });
-    if (fv.status !== 'verified') return finish(`epic-fv-${fv.status}`, { reason: `epic-level feature verification ended ${fv.status}${fv.bugs?.length ? `: ${fv.bugs.length} bug(s)` : ''}` });
+    if (fv.status !== 'verified') return fail(`epic-fv-${fv.status}`, `epic-level feature verification ended ${fv.status}${fv.bugs?.length ? `: ${fv.bugs.length} bug(s)` : ''}`);
   }
 
   // A stacked group's branch also carries the plans of the groups it stacks on, which the pre-push
@@ -958,18 +1055,19 @@ async function deliverUnit(env, unit, units, epicWt) {
   addStack(unit);
   const branchKeys = [...unit.keys, ...units.filter((u) => stacked.has(u.id)).flatMap((u) => u.keys)];
   syncTickets(uenv, branchKeys, state);
+  refreshDecisions(config, wtConfig, tickets.filter((t) => branchKeys.includes(t.key)));
   // Tickets of one branch add cases to the same spec files, so a later ticket changes the files an
   // earlier ticket's verified tests live in and that ticket's automation hash goes stale. Its feature verification runs
   // again in the unit worktree (verifier gate unchanged) before the pre-push check sees it.
   const reverified = await deps.reverifyStale(uenv, branchKeys);
-  if (reverified.failed.length) return finish('fv-reverify-failed', { reason: `re-verifying the tests of ${reverified.failed.join(', ')} after later tickets edited their spec files failed` });
+  if (reverified.failed.length) return fail('fv-reverify-failed', `re-verifying the tests of ${reverified.failed.join(', ')} after later tickets edited their spec files failed`);
 
   // The PR check for the whole unit, in one run: every ticket (frontend ones get the design lens) and
   // the journeys. Each ticket's row in the PR body shows the unit's result.
-  // A saved verdict counts only for the very commit it reviewed (saved after its own records commit): any commit since,
-  // a person's included, is checked again.
+  // A saved verdict counts for the code it reviewed: a change of it since, a person's included, is checked again. The records the
+  // delivery itself commits are not one.
   const checkedHead = state.units?.[unit.id]?.prCheckHead ?? null;
-  const unchanged = Boolean(checkedHead) && checkedHead === headSha(unit.worktree);
+  const unchanged = revExists(unit.worktree, checkedHead) && !codeChangedSince(unit.worktree, checkedHead);
   let prChecks = unchanged ? { ...(state.units?.[unit.id]?.prChecks ?? {}) } : {};
   const mode = prCheckFixSettings(wtConfig).mode;
   const checked = [...unit.keys, ...(fv?.status === 'verified' ? [fvKey] : [])];
@@ -1000,7 +1098,8 @@ async function deliverUnit(env, unit, units, epicWt) {
   const analysisSection = prAnalysisSection(wtConfig, [...unit.keys, ...(fv?.key ? [fv.key] : [])], { cwd: unit.worktree });
   const body = analysisSection ? withStaticAnalysis(councilBody, analysisSection) : councilBody;
   if (!env.pr || prsDisabled()) {
-    if (!feature) for (const r of delivered) reportStory(uenv, r);
+    const untold = reportUnit(uenv);
+    for (const r of results) if (untold[r.key]) r.reason = untold[r.key];
     log(`every ticket verified and merged into ${unit.branch}${env.pr ? ' (PRs disabled)' : '; --pr opens the PR'}`);
     return finish('done', { prBody: body });
   }
@@ -1010,25 +1109,16 @@ async function deliverUnit(env, unit, units, epicWt) {
   // every agent stage done, CI proven on the branch head, the PR opened once with its full body, and after the open only
   // deterministic steps; a failure before the open escalates on the tickets with no PR (owner requirement C16, C18).
   // A unit whose PR is already open (delivered by an earlier run) was put on hold before its agents ran again.
-  const now = loadEpicRun(config, epic.key).units?.[unit.id] ?? {};
-  const existing = now.pr && now.delivery?.holds?.some((h) => !h.to) ? now.pr : null;
-  const out = await deliverFinished(config, wtConfig, {
-    ...unitDelivery(env, unit, uenv, { feature }),
+  const { delivery: reached } = loadEpicRun(config, epic.key).units?.[unit.id] ?? {};
+  const out = await deliver({
     // An earlier run reached the rating (its CI proof passed): the rating it saved and the demo media of the same head are
     // reused, as for a single ticket, never repeated (a repeated rating can come out different).
-    resumed: now.delivery?.phase === 'pre-open' && Boolean(now.delivery.greenAt),
+    resumed: reached?.phase === 'pre-open' && Boolean(reached.greenAt),
     title,
     body,
-    result: {},
     questions: unitQuestions(prChecks),
     // An escalated unit PR check (fix mode) is a pre-open failure: no PR, the findings on the tickets.
     prcIncomplete: prCheckHold(Object.values(prChecks)[0] ?? null, { mode, fixUntil: prCheckFixSettings(wtConfig).fixUntil, issues: unit.keys.map((k) => uenv.stories?.find?.((st) => st.key === k)?.number ?? null).filter(Boolean) }),
-    existingPr: existing,
-    holds: existing ? now.delivery.holds : [],
-    openedAt: existing ? now.delivery.openedAt ?? null : null,
-    readyAt: existing ? now.delivery.readyAt ?? null : null,
-    open: (x) => deps.openPr(uenv, { ...x, existing: null, records: false }),
-    onOpen: (url, { existing: wasOpen }) => reportUnitPr(env, unit, uenv, { url, feature, delivered, followUps, existing: wasOpen }),
   });
   return finishDelivery(env, unit, uenv, { out, results, finish, log });
 }
@@ -1042,6 +1132,8 @@ function unitDelivery(env, unit, uenv, { feature }) {
   return {
     id: `${epic.key}--${unit.id}`,
     keys,
+    onOpen: (url) => mergedKeys(uenv).forEach((k) => deps.board(uenv.worktree, k, ['link', k, '--pr', url])),
+    onReady: (url) => reportUnit(uenv, url),
     demoPlans: fvKey ? [fvKey] : [],
     // The PR's ready audit covers every agent run of its tickets, their feature verification and the epic's own stages.
     auditKeys: [...keys, ...(fvKey ? [fvKey] : []), ...(feature ? [epic.key] : [])],
@@ -1060,25 +1152,16 @@ function unitDelivery(env, unit, uenv, { feature }) {
   };
 }
 
-// The board after a unit's PR opened (or, for a PR on hold, was refreshed): the tickets to Pending Review, the epic's PR list.
-function reportUnitPr(env, unit, uenv, { url, feature, delivered, followUps = [], existing = false }) {
-  const { config, epic, deps } = env;
-  if (feature) {
-    if (epic.number && !existing) deps.board(config.root, epic.key, ['epic-pr', String(epic.number), '--pr', url, '--branch', unit.branch]);
-    return;
-  }
-  for (const r of delivered) reportStory(uenv, r, url);
-  if (epic.number && !existing) deps.board(config.root, epic.key, ['epic-pr', String(epic.number), '--pr', url, '--branch', unit.branch, '--group', unit.id, '--title', unit.group.title, '--tickets', unit.keys.join(','), ...(followUps.length ? ['--follow-ups', JSON.stringify(followUps.map((u) => `${u.ticket ? `${u.ticket}: ` : ''}${u.title}`))] : [])]);
-}
-
 // A unit's tickets take the delivery's outcome: a failure before the open (no PR) or after it (CI, a person's decision).
 async function finishDelivery(env, unit, uenv, { out, results, finish, log }) {
   if (out.outcome) {
     log(`${out.pr ? `PR ${out.pr}` : 'no PR'}: ${out.reason}`);
-    for (const r of results) if (unit.keys.includes(r.key) && DONE.has(r.outcome)) Object.assign(r, { outcome: out.outcome, reason: out.reason, findings: out.findings, ...(out.delivery ? { delivery: out.delivery } : {}), ...(out.pr ? { pr: out.pr } : {}) });
+    const merged = mergedKeys(uenv);
+    stopAll(results.filter((r) => unit.keys.includes(r.key) && (DONE.has(r.outcome) || merged.includes(r.key))), { outcome: out.outcome, reason: out.reason, findings: out.findings, ...(out.delivery ? { delivery: out.delivery } : {}), ...(out.pr ? { pr: out.pr } : {}) });
     return finish(out.outcome, { pr: out.pr ?? null, reason: out.reason, ...(out.ci ? { ci: out.ci } : {}), ...(out.branchPushed ? { branchPushed: true } : {}) });
   }
   log(`PR: ${out.pr}`);
+  for (const r of results) if (out.untold?.[r.key]) r.reason = out.untold[r.key];
   return finish('done', { pr: out.pr, ...(out.ci ? { ci: out.ci } : {}) });
 }
 
@@ -1102,15 +1185,18 @@ function recordGroupOutcome(env, unit, results, pr, outcome) {
 // never two stories whose planned `owns` overlap at the same time; each verified story is merged into
 // the unit branch before its dependents start. A failed story's dependents are skipped; independent
 // stories keep going.
-async function runUnitStories(env, { parallel, deferReview }) {
-  const { config, epic, branch, note, deps, log, inputs, force, script, noteFile, unit } = env;
+async function runUnitStories(env, { parallel }) {
+  const { config, epic, branch, note, deps, log, inputs, force: forced, turnedDown, script, noteFile, unit } = env;
   const mine = inputs.filter((p) => unit.keys.some((k) => p.split(path.sep).includes(k) || path.basename(p).startsWith(`${k}-`)));
-  const planned = planStories(config, mine, { base: branch, force, placeReopenedRuns: false }).filter((s) => !env.only || env.only.includes(s.key));
+  const planned = planStories(config, mine, { base: branch, force: forced, placeReopenedRuns: false }).filter((s) => !env.only || env.only.includes(s.key));
   const state = loadEpicRun(config, epic.key);
   const byKey = new Map(planned.map((s) => [s.key, s]));
   for (const s of planned) {
+    const force = isForced(forced, s.key);
     Object.assign(s, { base: branch, merge: [], epicBranch: branch, epicNote: fs.existsSync(noteFile) ? noteFile : null });
     if (state.stories?.[s.key]?.merged && !force) s.skip = `merged into ${branch} in a previous run`;
+    // Not this run's: a person is asked there, or is about to be, or another machine holds it.
+    else if (turnedDown.has(s.key)) Object.assign(s, { skip: turnedDown.get(s.key).reason ?? turnedDown.get(s.key).outcome, ended: turnedDown.get(s.key) });
     // A ticket already delivered in a PR of its own (a single-ticket run) is not delivered again in a group
     // PR (dogfood C2: the epic merged a ticket's branch into a new group and was about to open a second PR next
     // to its open #21); one done on a branch without a PR is merged into the unit, as before.
@@ -1120,7 +1206,7 @@ async function runUnitStories(env, { parallel, deferReview }) {
   const sdeps = epicDeps(planned, note);
   // A blocker that is already implemented (and so skipped) is on the base branch, like in story
   // delivery: its dependents don't wait for it to be merged into the epic branch.
-  const delivered = new Set(planned.filter((s) => s.implemented && !force).map((s) => s.key));
+  const delivered = new Set(planned.filter((s) => s.implemented && !isForced(forced, s.key)).map((s) => s.key));
   for (const [k, ds] of sdeps) sdeps.set(k, ds.filter((d) => !delivered.has(d)));
   const owns = new Map((note?.stories ?? []).map((s) => [s.key, s.owns]));
   const outcome = new Map();
@@ -1134,6 +1220,7 @@ async function runUnitStories(env, { parallel, deferReview }) {
   const failed = new Set(planned.filter((s) => s.escalatedBefore && !merged.has(s.key)).map((s) => s.key));
   const running = new Map();
   const order = planned.map((s) => s.key);
+  const askedFor = (blocker) => outcome.get(blocker)?.waitsFor ?? blocker;
   const finishStory = async (s, result) => {
     if (!DONE.has(result.outcome)) {
       failed.add(s.key);
@@ -1150,8 +1237,6 @@ async function runUnitStories(env, { parallel, deferReview }) {
     merged.add(s.key);
     saveStory(config, epic.key, s.key, { outcome: 'done', status: 'finished', merged: true, mergedSha: m.sha, mergedAt: nowIso(), conflicts: m.conflicts ?? [], unit: unit.id, branch: s.branch, mode: result.mode ?? null, agentRuns: result.agentRuns ?? null, reviewBlocks: result.reviewBlocks ?? null, bugFixCycles: result.bugFixCycles ?? null, cost_usd: result.cost_usd ?? null, followUps: result.followUps ?? [], disputes: result.disputes ?? null });
     log(`${s.key} merged into ${branch}`);
-    // A feature epic's card goes to Pending Review now; a bug group's waits for the group PR.
-    if (!deferReview) reportStory(env, s);
     return { ...result, mergedSha: m.sha };
   };
 
@@ -1162,7 +1247,7 @@ async function runUnitStories(env, { parallel, deferReview }) {
     const { start, skip } = readOutage(storiesStarted) ? { start: [], skip: [] } : nextStories({ order, deps: sdeps, owns, pending, running: new Set(running.keys()), merged, failed: new Set([...failed, ...skippedByBlocker]), slots: parallel });
     for (const { key, blocker } of skip) {
       pending.delete(key);
-      const r = { outcome: 'skipped', reason: `blocker ${blocker} ended ${outcome.get(blocker)?.outcome ?? 'failed'}` };
+      const r = { outcome: 'skipped', reason: `blocker ${blocker} ended ${outcome.get(blocker)?.outcome ?? 'failed'}`, waitsFor: askedFor(blocker) };
       outcome.set(key, r);
       saveStory(config, epic.key, key, { outcome: 'skipped', reason: r.reason, merged: false });
       log(`${key}: ${r.reason}; skipped.`);
@@ -1171,7 +1256,7 @@ async function runUnitStories(env, { parallel, deferReview }) {
       pending.delete(key);
       const s = byKey.get(key);
       saveStory(config, epic.key, key, { outcome: null, status: 'running', unit: unit.id, branch: s.branch, worktree: s.worktree, startedAt: nowIso() });
-      const work = s.mergeOnly ? Promise.resolve({ key, outcome: 'done', branch: s.branch, worktree: s.worktree }) : waitForMemory(config, key).then(() => deps.startWorker(config, s, { pr: false, script }));
+      const work = s.mergeOnly ? Promise.resolve({ key, outcome: 'done', branch: s.branch, worktree: s.worktree }) : waitForMemory(config, key).then(() => runTicket(config, s, { pr: false, script, start: deps.startWorker, wait: deps.sleep }));
       running.set(key, work.then((result) => finishStory(s, result)).then((r) => [key, r]));
     }
     if (!running.size) {
@@ -1185,7 +1270,7 @@ async function runUnitStories(env, { parallel, deferReview }) {
   }
   // Stories that could never start (a dependency outside the epic that never merged) are reported too.
   const outage = readOutage(storiesStarted);
-  for (const key of pending) outcome.set(key, outage ? { outcome: null, reason: 'not started: the agent provider is unavailable' } : { outcome: 'skipped', reason: 'its dependencies were never merged' });
+  for (const key of pending) outcome.set(key, outage ? { outcome: null, reason: 'not started: the agent provider is unavailable' } : { outcome: 'skipped', reason: 'its dependencies were never merged', waitsFor: askedFor(sdeps.get(key)?.find((d) => !merged.has(d))) });
   return planned.map((s) => ({ ...s, ...outcome.get(s.key) }));
 }
 

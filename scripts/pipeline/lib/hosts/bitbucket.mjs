@@ -21,7 +21,7 @@ import { expandEnv } from '../env.mjs';
 import { DEFAULT_URLS, defaultMergeMethod } from '../products.mjs';
 
 export const DEFAULT_URL = DEFAULT_URLS['bitbucket'];
-export const CAPABILITIES = { requiredChecks: 'partial', codeOwners: false, autoMerge: false, mergeHeadGuard: false, cancelAutoMerge: false, drafts: true, labels: false, checkAnnotations: false, commitStatus: true, attachments: false, botIdentity: true, diff: true, reviewCommentThreads: true, stateEvents: false, resolveThreads: false, startChecks: false };
+export const CAPABILITIES = { requiredChecks: 'partial', codeOwners: false, autoMerge: false, mergeHeadGuard: false, cancelAutoMerge: false, drafts: true, labels: false, checkAnnotations: false, commitStatus: true, attachments: false, botIdentity: true, diff: true, reviewCommentThreads: true, commentDelete: true, stateEvents: false, resolveThreads: false, startChecks: false };
 
 const STATE = { OPEN: 'open', MERGED: 'merged', DECLINED: 'closed', SUPERSEDED: 'closed' };
 const CHECK = { SUCCESSFUL: ['completed', 'success'], FAILED: ['completed', 'failure'], STOPPED: ['completed', 'cancelled'], INPROGRESS: ['pending', null] };
@@ -170,6 +170,9 @@ export function createBitbucketHost(settings, deps = {}) {
         const existing = marker ? (await host.pr.comments(pr)).filter((c) => c.body.includes(marker)).at(-1) : null;
         const c = existing ? await api('PUT', `${PR(pr)}/comments/${existing.id}`, { body: { content: { raw: body } } }) : await api('POST', `${PR(pr)}/comments`, { body: { content: { raw: body } } });
         return { id: c?.id ?? existing?.id ?? null, url: c?.links?.html?.href ?? null };
+      },
+      async deleteComment(pr, commentId) {
+        await api('DELETE', `${PR(pr)}/comments/${commentId}`);
       },
       async comments(pr) {
         return (await all(`${PR(pr)}/comments`)).filter((c) => !c.inline && !c.deleted).map((c) => ({ id: c.id, author: c.user?.nickname ?? c.user?.display_name ?? null, body: c.content?.raw ?? '', createdAt: c.created_on ?? null, url: c.links?.html?.href ?? null }));

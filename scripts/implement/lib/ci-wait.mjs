@@ -25,6 +25,14 @@ export const PASSED = new Set(['pass', 'success']);
 // with `repo` (GitHub with GitHub Actions; the tests' fakes). Every call has a timeout and is retried after a timeout or
 // a network error (pipeline/lib/external.mjs).
 
+const isDraft = (host, pr) => {
+  try {
+    return Boolean(host.pr.get(pr)?.draft);
+  } catch {
+    return false;
+  }
+};
+
 // { state: success|failure|pending|none|unknown, failing: [check names], pending: [names], workflows }
 // The PR's checks, and the workflows its head is expected to run (review-gate/lib/expected-ci.mjs): green only when
 // every expected workflow ran to completion and passed and no check is red or pending (council C9: a fast check that
@@ -35,6 +43,10 @@ export function ciState(target, repo, pr, { ignore = ['review-quorum'], workflow
   if (checks.state === 'unknown') return checks;
   const number = String(pr).match(/(\d+)\/?$/)?.[1] ?? String(pr);
   const w = workflows(t, repo, number, { settings: ciSettings, activities });
+  // Nothing of a draft's is left to wait for once every check it shows was skipped and it owes none: the release starts the
+  // rest. Never on a ready PR: there its workflows have not registered yet (council C12).
+  const areAllSkipped = checks.state === 'none' && checks.names?.length > 0;
+  if (areAllSkipped && w.state !== 'unknown' && ![w.missing, w.running, w.failing].some((x) => x?.length) && isDraft(t.host, pr)) return { ...checks, state: 'success', isSkipped: true };
   // No check ran yet stays "none" (the wait then checks whether GitHub can merge the PR at all), unless a workflow failed.
   const state = checks.state === 'none' && w.state !== 'failure' ? 'none' : combine(checks.state, w);
   const waiting = [w.missing?.length ? `not started: ${w.missing.join(', ')}` : null, w.running?.length ? `running: ${w.running.join(', ')}` : null].filter(Boolean);
@@ -233,11 +245,17 @@ export function ciFixBudget(settings, { load = () => null, save = () => {} } = {
   // charged after for any round it reports that it did not announce.
   const gate = async (run, opts) => {
     let charged = 0;
-    const g = await run({ ...opts, fixRounds: left() > 0 ? 1 : 0, beforeFix: () => { charged += 1; charge(); } });
+    const g = await run({ ...opts, fixRounds: left() > 0 ? 1 : 0, beforeFix: () => { charged += 1; charge(); }, afterFix: (fixRun) => keepQuestions(fixRun, save) });
     for (let i = charged; i < (g?.rounds ?? 0); i += 1) charge();
     return g;
   };
   return { total, spent, left, charge, gate };
+}
+
+// What a round's check left for the ticket's owner goes into the run record at once (`questions`): the run can die in the CI wait
+// that follows, and the question has to be asked all the same. It counts until the ticket runs again.
+export function keepQuestions({ questions = [] }, save) {
+  if (questions.length) save({ questions });
 }
 
 // Waits for CI; when it is red, passed only with retries, or left a named bot's comments open (`commentsOf` reads them,
@@ -246,14 +264,16 @@ export function ciFixBudget(settings, { load = () => null, save = () => {} } = {
 // `beforeFix({ comments, whole })` is called when the round starts, `afterFix(fixRun, { comments, whole })` when it ended,
 // before the second wait. `whole`: it is that check, and not a fix of checks that turned red meanwhile. Returns { state,
 // failing, comments, fixed, rounds, fixRun }: a round on a green PR leaves no fixRun, as only a change its check accepted
-// reaches the PR and there is nothing for a person to decide.
+// reaches the PR. `questions`: what only a ticket's owner can settle, on any round. The check asks nobody itself
+// (`--no-decision`): the run holds the PR and says it once (deliveryDecision).
 export async function ciGate({ ciOptions = {}, fixTimeoutSec = null, fixRounds = 1, beforeFix = () => {}, afterFix = () => {}, commentsOf = null, fixComments = false, recheck = false, flakyOf = ciFlaky, gh, config = null, repo, pr, branch, cwd, prCheckCli, targetArgs, base, env = process.env, seedFile, run = (cmd, args, opts) => spawnSync(cmd, args, { encoding: 'utf8', ...opts }), wait = waitForCi, log = () => {}, timeoutSec, pollSec = null, settleSec = null, resolveDirty = (cwd && branch && base) ? defaultResolveDirty(cwd, branch, base) : null } = {}) {
   // The CI target: the repository's code host and CI system (a gh runner stands for GitHub with GitHub Actions).
   gh = gh ?? ciTarget(config ?? { root: cwd ?? process.cwd() }, repo);
   const settled = async () => {
     const ci = await wait(gh, repo, pr, { log, resolveDirty, ciOptions, ...(timeoutSec ? { timeoutSec } : {}), ...(pollSec != null ? { pollSec } : {}), ...(settleSec != null ? { settleSec } : {}) });
     // Green, but a test needed a retry: that is a finding to fix (council C6), handled like a red check.
-    const checked = ci.state === 'success' ? withRetryCheck(ci, flakyOf(gh, repo, pr), { pr, log }) : ci;
+    // Skipped checks have no log.
+    const checked = ci.state === 'success' && !ci.isSkipped ? withRetryCheck(ci, flakyOf(gh, repo, pr), { pr, log }) : ci;
     return checked.state === 'success' ? withComments(checked, commentsOf, { pr, log }) : checked;
   };
   let ci = await settled();
@@ -281,23 +301,26 @@ export async function ciGate({ ciOptions = {}, fixTimeoutSec = null, fixRounds =
   // The fix round knows its PR (council C7, live #120): what it changed goes into the PR body's "Changed by the PR check"
   // section, the ticket's notes and the PR's side effects, not only onto the branch.
   const prNumber = String(pr ?? '').match(/(?:\/pull\/)?(\d+)\/?$/)?.[1];
-  const fixOut = run(process.execPath, [prCheckCli, 'run', ...(prNumber ? ['--pr', prNumber] : []), ...targetArgs, '--base', base, '--until', 'major', ...(seeded ? ['--fix-first', seedFile] : []), ...(whole ? ['--accepted-only'] : []), '--push', '--json'], { cwd, env, timeout: (fixTimeoutSec ?? 72000) * 1000, stdio: ['pipe', 'pipe', 'inherit'] }); // a ceiling (10x the usual 2 h): its agents end on no progress; what it logs goes to the run's log
+  const fixOut = run(process.execPath, [prCheckCli, 'run', ...(prNumber ? ['--pr', prNumber] : []), ...targetArgs, '--base', base, '--until', 'major', ...(seeded ? ['--fix-first', seedFile] : []), ...(whole ? ['--accepted-only'] : []), '--push', '--no-decision', '--json'], { cwd, env, timeout: (fixTimeoutSec ?? 72000) * 1000, stdio: ['pipe', 'pipe', 'inherit'] }); // a ceiling (10x the usual 2 h): its agents end on no progress; what it logs goes to the run's log
   // What the fix round did, for the person who decides when it could not fix the failures (council C7).
   const fixRun = (() => {
     try {
       const out = String(fixOut?.stdout ?? '');
       const j = JSON.parse(out.slice(Math.max(0, out.search(/^\{/m))));
-      return { verdict: j.verdict ?? null, reason: j.reason ?? '', fixerNotes: j.fixerNotes ?? [], commits: j.commits ?? [], fixed: j.fixedFindings ?? [], open: (j.openFindings ?? []).map((f) => f.title), pushed: j.pushed === true };
+      return { verdict: j.verdict ?? null, reason: j.reason ?? '', fixerNotes: j.fixerNotes ?? [], commits: j.commits ?? [], fixed: j.fixedFindings ?? [], open: (j.openFindings ?? []).map((f) => f.title), pushed: j.pushed === true, questions: j.verdict === 'QUESTION' ? j.questions ?? [] : [] };
     } catch {
       const failed = Number.isInteger(fixOut?.status) && fixOut.status !== 0;
-      return { verdict: failed ? 'ESCALATED' : null, reason: failed ? `the fix round exited ${fixOut.status} without a result` : '', fixerNotes: [], commits: [], fixed: [], open: [], pushed: false };
+      return { verdict: failed ? 'ESCALATED' : null, reason: failed ? `the fix round exited ${fixOut.status} without a result` : '', fixerNotes: [], commits: [], fixed: [], open: [], pushed: false, questions: [] };
     }
   })();
   afterFix(fixRun, { comments, whole });
   ci = await settled();
   log(`CI on ${pr} after the fix: ${ci.state}${ci.failing.length ? ` (${ci.failing.join(', ')})` : ''}`);
-  return { ...ci, fixed: ci.state === 'success' && fixRun.verdict !== 'ESCALATED', rounds: 1, ...(green ? {} : { fixRun }) };
+  return { ...ci, fixed: ci.state === 'success' && fixRun.verdict !== 'ESCALATED', rounds: 1, ...(green ? {} : { fixRun }), ...(fixRun.questions.length ? { questions: fixRun.questions } : {}) };
 }
+
+// Owner questions of a PR check (a ticket line the application contradicts): the ticket is not done until they are answered.
+export const needsDecision = (questions) => ({ outcome: 'needs-decision', reason: `needs an owner decision: ${questions.map((q) => q.title).join('; ')}`, findings: questions.map((q) => ({ id: q.id, severity: 'question', title: q.title, detail: q.question || q.reason || '' })) });
 
 // What a CI gate leaves for a person (council C7): null when the PR is delivered; otherwise the gate input that holds the
 // merge at any severity and the result that fails the tickets on the board with options. A retry-only pass, red,
@@ -306,18 +329,22 @@ export function deliveryDecision(ci, { issues = [] } = {}) {
   const outcome = ciOutcome(ci);
   // A fix the critics did not then accept (no check after it, or one that still upholds something major) is not
   // delivered either (council C7, live #120: the CI fix round's commit was never critiqued).
-  const unchecked = (ci.fixRun?.commits ?? []).length > 0 && !['PASS', 'ACCEPTED'].includes(ci.fixRun?.verdict);
+  const asked = ci.questions?.length ? needsDecision(ci.questions) : null;
+  const unchecked = (ci.fixRun?.commits ?? []).length > 0 && !['PASS', 'ACCEPTED', ...(asked ? ['QUESTION'] : [])].includes(ci.fixRun?.verdict);
   const escalated = ci.fixRun?.verdict === 'ESCALATED' || unchecked;
-  if (outcome === 'done' && !escalated) return null;
-  const state = outcome === 'done' ? 'escalated' : outcome.replace(/^ci-/, '');
-  const reason = [ciLine(ci), escalated ? (unchecked && ci.fixRun.verdict !== 'ESCALATED' ? `the fix round's commits were not accepted by a check after them (${ci.fixRun.verdict ?? 'no check'}${ci.fixRun.reason ? `: ${ci.fixRun.reason}` : ''})` : `the fix round escalated (${ci.fixRun.reason || 'no reason given'})`) : null].filter(Boolean).join('; ');
+  if (outcome === 'done' && !escalated && !asked) return null;
+  const state = asked ? asked.outcome : outcome === 'done' ? 'escalated' : outcome.replace(/^ci-/, '');
+  const reason = [asked?.reason, asked && outcome === 'done' ? null : ciLine(ci), escalated ? (unchecked && ci.fixRun.verdict !== 'ESCALATED' ? `the fix round's commits were not accepted by a check after them (${ci.fixRun.verdict ?? 'no check'}${ci.fixRun.reason ? `: ${ci.fixRun.reason}` : ''})` : `the fix round escalated (${ci.fixRun.reason || 'no reason given'})`) : null].filter(Boolean).join('; ');
   const fixerNotes = (ci.fixRun?.fixerNotes ?? []).map((n) => ({ id: n.id, title: n.title ?? null, reason: String(n.reason ?? '') }));
   const findings = [
+    ...(asked?.findings ?? []),
     ...(ci.flaky ?? []).map((t, i) => ({ id: `CI-FLAKY-${i + 1}`, severity: 'major', title: `A test passes only on a retry: ${t}` })),
     ...(ci.failing ?? []).filter((f) => !/^flaky: /.test(f)).map((f, i) => ({ id: `CI-${i + 1}`, severity: 'major', title: `CI check fails: ${f}` })),
     ...fixerNotes.map((n) => ({ id: n.id, severity: 'major', title: n.title ?? n.id, detail: `The fixer could not fix it: ${n.reason}` })),
   ];
-  return { state, outcome: outcome === 'done' ? 'ci-escalated' : outcome, reason, flaky: ci.flaky ?? [], failing: ci.failing ?? [], fixerNotes, findings, issues };
+  // `isUnread`: the host did not answer. Nothing is left for a person when the next try reads it.
+  const isUnread = ci.state === 'unknown' && !escalated && !asked;
+  return { state, outcome: asked ? asked.outcome : outcome === 'done' ? 'ci-escalated' : outcome, reason, ...(isUnread ? { isUnread } : {}), flaky: ci.flaky ?? [], failing: ci.failing ?? [], fixerNotes, findings, issues };
 }
 
 // Merges the base into the PR branch in its worktree and pushes, so GitHub can run the PR's CI.
@@ -371,7 +398,7 @@ export function ciFlaky(target, repo, pr) {
 // The run's word for a PR after CI: only CI that ran and passed is delivered (D-C8-3: a PR whose CI never ran was
 // reported delivered).
 export const ciOutcome = (ci) => (ci.state === 'success' ? 'done' : ci.state === 'failure' ? 'ci-red' : ci.state === 'flaky' ? 'ci-flaky' : ci.state === 'conflict' ? 'ci-conflict' : 'ci-unverified');
-export const ciLine = (ci) => (ci.state === 'success' ? 'CI green' : ci.state === 'failure' ? `CI red (${ci.failing.join(', ')}): not delivered` : ci.state === 'flaky' ? `CI green only with retries (${(ci.flaky ?? []).join('; ')}): not delivered` : ci.state === 'conflict' ? `the PR cannot merge${ci.detail ? ` (${ci.detail})` : ''}, so no CI ran: not delivered` : ci.state === 'unknown' ? `CI state unknown (${ci.error ?? 'the PR checks could not be read'}): not delivered` : ci.state === 'none' ? 'no CI check ran on the PR before the wait ended: not delivered' : `CI still running when the wait ended (${(ci.pending ?? []).join(', ')}): not delivered`);
+export const ciLine = (ci) => (ci.state === 'success' ? (ci.isSkipped ? 'every check is skipped while the PR is a draft' : 'CI green') : ci.state === 'failure' ? `CI red (${ci.failing.join(', ')}): not delivered` : ci.state === 'flaky' ? `CI green only with retries (${(ci.flaky ?? []).join('; ')}): not delivered` : ci.state === 'conflict' ? `the PR cannot merge${ci.detail ? ` (${ci.detail})` : ''}, so no CI ran: not delivered` : ci.state === 'unknown' ? `CI state unknown (${ci.error ?? 'the PR checks could not be read'}): not delivered` : ci.state === 'none' ? 'no CI check ran on the PR before the wait ended: not delivered' : `CI still running when the wait ended (${(ci.pending ?? []).join(', ')}): not delivered`);
 
 // ---- before the PR exists (implement.preOpen) -----------------------------------------------------------------------
 // The story branch's CI as ciState gives a PR's (scripts/pipeline/lib/ci/evidence.mjs branchPipelines): every pipeline a

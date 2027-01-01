@@ -111,6 +111,33 @@ export function splitMarkers(text) {
   const rest = String(text ?? '').replace(MARKER_LINE, '').replace(/\n{3,}/g, '\n\n').trimEnd();
   return { markers, text: rest };
 }
+// The lines of a text that are in no code block, and the fence of a block that is still open. A block ends at a fence at least
+// as long as the one it began with, so a text with fences of its own (an escalation note) stays one block.
+function readCode(text) {
+  let open = null;
+  const outside = String(text ?? '').replace(/\r\n/g, '\n').split('\n').filter((line) => {
+    const [, fence, rest] = /^\s*(`{3,}|~{3,})(.*)$/.exec(line) ?? [];
+    if (!open) {
+      open = fence ?? null;
+      return !fence;
+    }
+    if (fence?.startsWith(open) && !rest.trim()) open = null;
+    return false;
+  });
+  return { outside, open };
+}
+export const linesOutsideCode = (text) => readCode(text).outside;
+// An agent's text for a comment: a block it leaves open would hide all that follows.
+export function withClosedCode(text) {
+  const { open } = readCode(text);
+  return open ? `${text}\n${open}` : text;
+}
+// A comment without the hidden marker lines it ends with, and those. The end of a marked section is not one of them.
+export function splitEnd(body) {
+  const lines = String(body ?? '').replace(/\r\n/g, '\n').split('\n');
+  const from = lines.findLastIndex((l) => l.trim() && !/^<!-- (?!\S+:end -->).*-->\s*$/.test(l)) + 1;
+  return { text: lines.slice(0, from).join('\n'), markers: lines.slice(from).filter((l) => l.trim()) };
+}
 export const joinMarkers = (text, markers) => (markers?.length ? `${String(text ?? '').trimEnd()}\n\n${markers.join('\n')}` : String(text ?? ''));
 
 // The normalised ticket (contract): fills defaults so adapters stay small.

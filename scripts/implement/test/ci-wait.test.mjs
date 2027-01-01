@@ -67,6 +67,18 @@ test("only skipped checks are not green: the wait waits for the head's workflows
   assert.ok(p3 >= 2, 'green on two polls a settle period apart');
 });
 
+// A workflow that tests `pull_request.draft` skips its jobs until the release starts them: the wait used to run its full time.
+test('a draft whose checks were all skipped has nothing more to wait for, and its logs are not read; a ready PR is not green', async () => {
+  const gh = (isDraft, list = [{ name: 'build', bucket: 'skipping' }]) => (args) => (args[1] === 'view' ? { status: 0, stdout: JSON.stringify({ number: 1, state: 'OPEN', isDraft }) } : checks(list));
+  assert.equal(ciState(gh(true), 'a/b', 1, W).state, 'success');
+  assert.equal(ciState(gh(false), 'a/b', 1, W).state, 'none');
+  assert.equal(ciState(gh(true, []), 'a/b', 1, W).state, 'none', 'no check reported yet');
+  const late = { workflows: () => ({ state: 'pending', expected: [], missing: ['ci'], running: [], failing: [] }) };
+  assert.notEqual(ciState(gh(true), 'a/b', 1, late).state, 'success', 'one it owes has not started');
+  const ci = await ciGate({ gh: gh(true), repo: 'a/b', pr: 'p', fixRounds: 0, seedFile: 'x', wait: async (t, repo, pr) => ciState(t, repo, pr, W), flakyOf: () => null });
+  assert.equal(ciOutcome(ci), 'done');
+});
+
 test('the gate never reads only skipped checks as green', async () => {
   const { checksState } = await import('../../review-gate/lib/github.mjs');
   assert.equal(checksState(() => checks([{ name: 'check', bucket: 'skipping' }, { name: 'review-quorum', bucket: 'pass' }]), 'a/b', 186, W), 'pending');
@@ -174,7 +186,26 @@ test('deliveryDecision: delivered only when CI is green on the first attempt and
   const esc = deliveryDecision({ state: 'success', failing: [], fixRun: { verdict: 'ESCALATED', reason: 'r', fixerNotes: [] } });
   assert.deepEqual([esc.state, esc.outcome], ['escalated', 'ci-escalated']);
   assert.equal(deliveryDecision({ state: 'failure', failing: ['build'] }).outcome, 'ci-red');
-  assert.equal(deliveryDecision({ state: 'pending', failing: [], pending: ['e2e'] }).outcome, 'ci-unverified');
+  const pending = deliveryDecision({ state: 'pending', failing: [], pending: ['e2e'] });
+  assert.deepEqual([pending.outcome, pending.isUnread], ['ci-unverified', undefined]);
+  // Checks that could not be read are read again by the next try, unless a person has something to decide already.
+  const unread = { state: 'unknown', failing: [], error: 'HTTP 502' };
+  assert.equal(deliveryDecision(unread).isUnread, true);
+  assert.equal(deliveryDecision({ ...unread, fixRun: { verdict: 'ESCALATED', fixerNotes: [] } }).isUnread, undefined);
+});
+
+test('an owner question of a fixing round or a new check is the run\'s to ask: the check asks nobody, and the PR is not delivered', async () => {
+  const { deliveryDecision } = await import('../lib/ci-wait.mjs');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ci-question-'));
+  const question = { id: 'ACC-2-1', title: 'No home page after sign-in', question: 'Which page?' };
+  const ran = [];
+  const round = (verdict, state = 'success') => ciGate({ recheck: true, gh: () => ({ stdout: '[]' }), repo: 'a/b', pr: 'p', branch: 'b', cwd: dir, prCheckCli: 'x', targetArgs: [], base: 'b', seedFile: path.join(dir, 's.json'), run: (cmd, args) => (ran.push(args), { status: 1, stdout: JSON.stringify({ verdict, questions: [question] }) }), wait: async () => ({ state, failing: [], pending: [] }), flakyOf: () => [] });
+  const asked = deliveryDecision(await round('QUESTION'));
+  assert.ok(ran[0].includes('--no-decision'));
+  assert.deepEqual([asked.outcome, asked.reason], ['needs-decision', 'needs an owner decision: No home page after sign-in']);
+  assert.deepEqual(asked.findings, [{ id: 'ACC-2-1', severity: 'question', title: 'No home page after sign-in', detail: 'Which page?' }]);
+  assert.match(deliveryDecision(await round('QUESTION', 'failure')).reason, /owner decision.*CI red/);
+  assert.equal(deliveryDecision(await round('PASS')), null);
 });
 
 test('ciGate keeps what the fix round did: its verdict and the fixer\'s notes', async () => {

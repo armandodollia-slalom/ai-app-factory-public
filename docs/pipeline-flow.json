@@ -1,7 +1,7 @@
 {
   "$comment": "Single source of truth for docs/pipeline-explorer.html and the Mermaid spine (scripts/docs/build-explorer.mjs). It models what the runner's rules say will happen for a configuration; it does not run anything. Settings name their real config path or CLI flag and say where the code keeps their default and allowed values (`checks`, verified by scripts/docs/test/pipeline-flow.test.mjs). Conditions are data: {\"eq\":[ref,value]}, {\"in\":[ref,[values]]}, {\"is\":ref}, {\"not\":c}, {\"all\":[c]}, {\"any\":[c]}, {\"gt\":[ref,n]}; a ref is a setting id or a fact id. A fact is a condition (\"is\"), a lookup (\"select\") or the first value that is set ({\"first\":[refs]}: a stage's council members, else council.members). Every node sits in one of the ordered phases, every exit names the stopAction it asks of the owner, and todo lists what the owner does per moment (scripts/docs/lib/flow-eval.mjs: phaseView, stopsByAction, todoFor). A fact with \"walk\": true starts false and is set by the edges the walk takes ({\"set\":{fact:true}}). A result is what a path achieves, apart from what the settings allow: it holds only when the walk visits one of its \"by\" steps with one of that step's success outcomes (and its \"when\" holds right after that visit), and is listed only when its \"applies\" holds at the end of the walk, so \"the route in full\" never reports a result the path did not reach (flow-eval.mjs routeFacts). An outcome with cyclesLeft or cyclesUsed (a setting id) is offered only before, or once, that many visits of its step. Doc links are relative to docs/.",
   "version": 1,
-  "factoryVersion": "0.2.129",
+  "factoryVersion": "0.2.130",
   "kinds": {
     "agent": {
       "label": "Agent",
@@ -54,7 +54,7 @@
       "id": "start",
       "label": "Start",
       "lane": "In Progress",
-      "help": "The run starts or resumes, syncs the board and claims the card."
+      "help": "The run starts or resumes, syncs the board and claims the card. The ticket hears nothing more until the run ends."
     },
     {
       "id": "implement",
@@ -89,8 +89,8 @@
     {
       "id": "pullRequest",
       "label": "Pull request",
-      "lane": "Pending Review",
-      "help": "The PR opens, its checks are waited for, and a hold is released when they are green."
+      "lane": "Testing",
+      "help": "The PR opens on hold, its checks are waited for, and it is released when they are green. Then the ticket says that it is ready."
     },
     {
       "id": "gate",
@@ -116,7 +116,7 @@
       "id": "fix",
       "label": "Fix outside and run again",
       "count": "where you fix the cause outside and run it again",
-      "todo": "Fix the cause outside the ticket (the code by hand, a tool, the host or a setting), then resume or run it again."
+      "todo": "Fix the cause outside the ticket (the code by hand, a tool, the host or a setting), then tick Resolved."
     },
     {
       "id": "decide",
@@ -139,7 +139,7 @@
     },
     {
       "id": "pr",
-      "label": "When the PR opens"
+      "label": "When the PR is ready"
     },
     {
       "id": "failed",
@@ -186,7 +186,7 @@
         ]
       },
       "title": "Resume the stopped run",
-      "text": "Run implement resume, or tick Resolved on the Failed card so the requeue runs the ticket again with your answers."
+      "text": "The requeue timer goes on with it by itself. Without the timer, run implement resume. For a card in Failed, tick Resolved, and the ticket runs again with your answers."
     },
     {
       "moment": "before",
@@ -247,7 +247,7 @@
         ]
       },
       "title": "Decide only if a fixing round fails",
-      "text": "A check that fails after the open puts the PR on hold for a fixing round. It is released when every check is green.",
+      "text": "The PR is on hold until its own checks are green, and a check that fails gets a fixing round. You hear of the PR when it is released.",
       "asks": false,
       "possible": true
     },
@@ -1552,7 +1552,7 @@
         "close-reopen"
       ],
       "default": "draft",
-      "help": "How an open PR is held while agents work on it again. close-reopen becomes draft on a host that cannot reopen (Bitbucket), with a warning when implement, the review gate or factory doctor load the config. Another value stops the config from loading.",
+      "help": "How a PR is held until its checks are green, and while agents work on it again. A label is used where the checks skip drafts. A PR cannot open closed: with close-reopen it opens as a draft. close-reopen becomes draft on a host that cannot reopen (Bitbucket), with a warning when implement, the review gate or factory doctor load the config. Another value stops the config from loading.",
       "doc": "configuration.md#settings-reference",
       "checks": [
         {
@@ -2164,7 +2164,7 @@
     },
     {
       "id": "draftFirst",
-      "label": "the PR opens as a draft (or labelled), to be marked ready once its checks are green",
+      "label": "only the PR's own checks can prove the head: the PR opens held (a draft, else labelled) and they run there",
       "is": {
         "all": [
           {
@@ -2185,14 +2185,8 @@
       "is": false
     },
     {
-      "id": "draftOpened",
-      "label": "no pipeline ran on the branch push, so the PR opens held (a draft, else labelled)",
-      "walk": true,
-      "is": false
-    },
-    {
-      "id": "ratingHold",
-      "label": "the bug-fix PR opened held (a draft, else labelled) until its rating is published",
+      "id": "heldAtOpen",
+      "label": "the PR opened held (a draft, else labelled) until its checks are green, and a bug fix until its rating is published",
       "walk": true,
       "is": false
     },
@@ -2698,10 +2692,7 @@
             "is": "draftFirst"
           },
           {
-            "is": "draftOpened"
-          },
-          {
-            "is": "ratingHold"
+            "is": "heldAtOpen"
           }
         ]
       }
@@ -2756,10 +2747,7 @@
             "is": "draftFirst"
           },
           {
-            "is": "draftOpened"
-          },
-          {
-            "is": "ratingHold"
+            "is": "heldAtOpen"
           },
           {
             "is": "heldPr"
@@ -2881,7 +2869,7 @@
         "col": 0
       },
       "decision": "resume",
-      "desc": "Continues a run that stopped, from its saved phase, or (requeue) runs again a ticket a person resolved or reopened. A PR that did not open (pr-refused, gate-assessment-failed), or a held PR whose rating failed, replays the delivery from the analysis gate and push, even under needs-human, while the branch is at the head CI proved. A rating or demo media saved for that head is reused. A stopped CI wait resumes there, and implement run <KEY> --recheck sends a delivered ticket back to it for one whole PR check, whose fixes are pushed only when it accepts them. When a hold is still recorded (hold-failed, release-unconfirmed, a held or draft PR) it is released once green, with the CI wait off too.",
+      "desc": "Continues a run that stopped, from its saved phase (by hand, or on the requeue timer, which gives up after recovery.maxRetries times and tells the tickets), or (requeue) runs again a ticket a person resolved or reopened, with the tickets that waited for it. A PR that did not open (pr-refused, gate-assessment-failed), or a held PR whose rating failed, replays the delivery from the analysis gate and push, even under needs-human, while the branch is at the head CI proved. A rating or demo media saved for that head is reused. A stopped CI wait resumes there, and implement run <KEY> --recheck sends a delivered ticket back to it for one whole PR check, whose fixes are pushed only when it accepts them. When a hold is still recorded (hold-failed, release-unconfirmed, a held or draft PR) it is released once green, with the CI wait off too.",
       "settings": [
         "entry"
       ],
@@ -2898,7 +2886,7 @@
         "col": 1
       },
       "decision": "claim",
-      "desc": "board sync, then the claim moves the card to In Progress from Backlog, Ready, Failed or In Progress (Pending Review and Done only with --force). A card another machine holds is skipped unless --takeover.",
+      "desc": "board sync, then the claim moves the card to In Progress from Backlog, Ready, Failed or In Progress (Pending Review and Done only with --force). A card another machine holds is skipped unless --takeover. The factory's comment on the ticket is edited to say that it works on it, which notifies nobody.",
       "settings": [
         "tracker"
       ],
@@ -2949,7 +2937,7 @@
         "row": 1,
         "col": 0
       },
-      "desc": "The person answers the questions on the Failed ticket and ticks Resolved, or reopens a delivered bug fix (or sends its PR back). board sync moves it to Ready and implement requeue (or run) claims it again, with the answers as binding decisions.",
+      "desc": "The person answers the questions on the Failed ticket and ticks Resolved, or reopens a delivered bug fix (or sends its PR back). board sync moves it to Ready and implement requeue (or run) claims it again, with the answers as binding decisions. The tickets that waited for it run along, and one of an epic that is not finished goes on with that epic.",
       "settings": [],
       "doc": "ai-pipeline/escalations.md#questions-and-the-resolve-checkbox",
       "phase": "start",
@@ -3260,7 +3248,7 @@
         "col": 1
       },
       "decision": "fv",
-      "desc": "Workflow 2: automated tests for every case, checked by the test automation verifier as a council with the fixed clean-code seat. A test that finds a product bug sends the change back. A run that crashes or times out asks no question: fix the cause and resume.",
+      "desc": "Workflow 2: automated tests for every case, checked by the test automation verifier as a council with the fixed clean-code seat. A test that finds a product bug sends the change back. A run that crashes starts again by itself, and a person hears of it when the retries are used up.",
       "settings": [
         "testAutomation.councilMembers",
         "testAutomation.maxCouncilRounds",
@@ -3649,7 +3637,7 @@
           }
         ]
       },
-      "desc": "Every pipeline a push of the branch runs must complete green on that exact SHA (a skipped run is not a pass, a retry-only pass is a finding). If the base moved it is merged in and the new head proven again. If no pipeline runs on the push at all, the PR opens as a draft and is marked ready when its checks are green.",
+      "desc": "Every pipeline a push of the branch runs must complete green on that exact SHA (a skipped run is not a pass, a retry-only pass is a finding). If the base moved it is merged in and the new head proven again. If no pipeline runs on the push at all, only the PR's own checks prove the head.",
       "settings": [
         "ciWaitEnabled",
         "ciProvider",
@@ -3874,7 +3862,7 @@
           }
         ]
       },
-      "desc": "The reproduction case's requests and responses recorded on the base and on the fix: only a Playwright assertion that fails after the block's first recorded response counts. A Reproduction comment on the ticket (one not posted is a minor finding and a note in the PR) and a Before / After section in the PR (a backend-only change films nothing). Card fields and numbers are masked in this evidence only, by JSON key, form key and check digit.",
+      "desc": "The reproduction case's requests and responses recorded on the base and on the fix: only a Playwright assertion that fails after the block's first recorded response counts. A Reproduction in the ticket's ready-for-review comment and a Before / After section in the PR (a backend-only change films nothing). Card fields and numbers are masked in this evidence only, by JSON key, form key and check digit.",
       "settings": [
         "requireBefore"
       ],
@@ -3912,7 +3900,7 @@
       "id": "open",
       "label": "Open the PR, or update the held one",
       "kind": "harness",
-      "lane": "Pending Review",
+      "lane": "Testing",
       "layout": {
         "row": 31,
         "col": 1
@@ -3921,7 +3909,7 @@
       "when": {
         "is": "pr"
       },
-      "desc": "The body is written whole and the PR opens once on the proven head (deliverFinished). On a CI system without branch pipelines it opens as a draft, and a bug-fix PR opens held until its rating is published, each confirmed by re-reading the PR, with the work-in-progress label as fallback. A PR already open and held (a re-delivery) gets its body refreshed instead: the same PR, never a second one. With metrics.ticketBundles.enabled the board attaches the ticket's trace bundle (its records, redacted and gzipped) as the card moves to Pending Review.",
+      "desc": "The body is written whole and the PR opens once on the proven head (deliverFinished). It opens on hold (a draft, or the work-in-progress label where a draft's checks would not run or the host refuses it), confirmed by re-reading the PR, and stays so until its own checks are green. With implement.ci.wait.enabled false only a bug fix is held, until its rating is published. A PR already open and held (a re-delivery) gets its body refreshed instead: the same PR, never a second one.",
       "settings": [
         "host",
         "ciProvider",
@@ -3952,7 +3940,7 @@
       "id": "gatePublish",
       "label": "Gate publishes the rating",
       "kind": "harness",
-      "lane": "Pending Review",
+      "lane": "Testing",
       "layout": {
         "row": 32,
         "col": 1
@@ -3977,7 +3965,7 @@
       "id": "checks",
       "label": "Wait for the PR's checks",
       "kind": "harness",
-      "lane": "Pending Review",
+      "lane": "Testing",
       "layout": {
         "row": 33,
         "col": 1
@@ -4005,7 +3993,7 @@
       "id": "hold",
       "label": "Hold the PR",
       "kind": "harness",
-      "lane": "Pending Review",
+      "lane": "Testing",
       "layout": {
         "row": 34,
         "col": 2
@@ -4023,7 +4011,7 @@
           }
         ]
       },
-      "desc": "The PR goes back to draft, gets the work-in-progress label, or is closed (preOpen.afterOpen) before any agent works on it again. Bitbucket cannot reopen, so close-reopen becomes draft there. The hold is confirmed by re-reading the PR (up to 3 reads, 1 s apart). A hold that is not confirmed stops the run before any agent. A PR already confirmed on hold (draft-first, a re-delivery) keeps its hold.",
+      "desc": "A PR that is ready already goes back to draft, gets the work-in-progress label, or is closed (preOpen.afterOpen) before any agent works on it again. Bitbucket cannot reopen, so close-reopen becomes draft there. The hold is confirmed by re-reading the PR (up to 3 reads, 1 s apart). A hold that is not confirmed stops the run before any agent. A PR already confirmed on hold, as it is from its open, keeps that hold.",
       "settings": [
         "afterOpen",
         "ciMaxFixRounds"
@@ -4039,7 +4027,7 @@
       "agents": [
         "pr-check-fixer"
       ],
-      "lane": "Pending Review",
+      "lane": "Testing",
       "layout": {
         "row": 35,
         "col": 2
@@ -4069,7 +4057,7 @@
       "id": "ready",
       "label": "Release the hold, mark ready",
       "kind": "harness",
-      "lane": "Pending Review",
+      "lane": "Testing",
       "layout": {
         "row": 36,
         "col": 2
@@ -4077,7 +4065,7 @@
       "when": {
         "is": "pr"
       },
-      "desc": "Every hold not yet released (a draft-first open, a bug-fix PR held for its rating, a re-delivered or resumed PR, a fixing round) is released only when every expected check is green on the head, with the CI wait off too, each release confirmed by re-reading the PR. The run records ready only when all are confirmed.",
+      "desc": "Every hold not yet released (the one from the open, a re-delivered or resumed PR, a fixing round) is released only when every expected check is green on the head, with the CI wait off too, each release confirmed by re-reading the PR. The checks that start on the release are waited for too. The run records ready only when all are confirmed.",
       "settings": [
         "afterOpen"
       ],
@@ -4097,9 +4085,9 @@
       "when": {
         "is": "pr"
       },
-      "desc": "The run reports done with the PR open. The card stays in Pending Review. Run outcome done is not the board's Done lane, which needs the merge.",
+      "desc": "The PR is ready for review. Its tickets hear it now, in one new comment with the demo video, what to check by hand and the follow-ups, and their cards move to Pending Review (with metrics.ticketBundles.enabled each gets its trace bundle: its records, redacted and gzipped). Run outcome done is not the board's Done lane, which needs the merge.",
       "settings": [],
-      "doc": "ai-pipeline/implement.md#after-the-open",
+      "doc": "ai-pipeline/board.md#pending-review-evidence",
       "phase": "pullRequest"
     },
     {
@@ -4115,7 +4103,7 @@
       "when": {
         "is": "pr"
       },
-      "desc": "At the open and at every board sync. A bug PR auto-merges only when: every ticket assessed and Low, high confidence, no owner question, no human reopen (each ticket's history and every PR it was delivered in read at that moment, and unreadable history needs a person), no delivery waiting for a person, the PR itself Low (no floor or bump), checks green, not already sent to people, unchanged since assessed, the delivery check ran on this head, and autoMerge.enabled. Otherwise approvals:N and needs-human. A feature PR waits under the host's own rules. With the review gate off, nothing is rated or auto-merged and the PR waits under the host's rules.",
+      "desc": "Once the PR is released and at every board sync. A bug PR auto-merges only when: every ticket assessed and Low, high confidence, no owner question, no human reopen (each ticket's history and every PR it was delivered in read at that moment, and unreadable history needs a person), no delivery waiting for a person, the PR itself Low (no floor or bump), checks green, not already sent to people, unchanged since assessed, the delivery check ran on this head, and autoMerge.enabled. Otherwise approvals:N and needs-human. A feature PR waits under the host's own rules. With the review gate off, nothing is rated or auto-merged and the PR waits under the host's rules.",
       "settings": [
         "autoMerge",
         "severity",
@@ -4224,7 +4212,7 @@
       ],
       "remains": {
         "branch": "unchanged",
-        "ticket": "the card where it was (another machine holds it, it waits for a person, or it is already implemented)",
+        "ticket": "as it was (another machine holds it, it waits for a person, or it is already implemented). One blocked by a ticket another machine holds says that it waits for it",
         "pr": "none"
       },
       "continue": "--takeover for a card another machine holds, --force for an implemented ticket. A ticket waiting for a person runs once it is resolved.",
@@ -4249,10 +4237,10 @@
       ],
       "remains": {
         "branch": "the epic branch with whatever the foundation committed",
-        "ticket": "every ticket blocked by the epic plan, with the findings",
+        "ticket": "the findings on the first ticket, in Failed. The others wait for its answer, in Ready",
         "pr": "none"
       },
-      "continue": "A person fixes the epic or its tickets. implement resume continues the saved epic state.",
+      "continue": "Answer on that ticket and tick Resolved. The epic is planned again with the answer. A person can also fix the epic or its tickets and run it again.",
       "desc": "The epic plan or its foundation failed: no ticket runs.",
       "settings": [],
       "doc": "ai-pipeline/implement.md#epic-delivery",
@@ -4282,7 +4270,7 @@
         "ticket": "the findings and up to three questions from the escalation-questions agent. Card in Failed",
         "pr": "none"
       },
-      "epic": "In an epic the unit gets no PR, tickets that depend on it are skipped, and independent units go on.",
+      "epic": "In an epic the unit gets no PR. Its merged tickets and those that depend on this one wait for the answer, and independent tickets go on.",
       "continue": "Answer the questions on the ticket and tick Resolved. board sync moves it to Ready and implement requeue (or run <KEY>) runs it with the decisions. A ticket stopped at a limit goes on where it stopped.",
       "desc": "Planning or a pair could not finish.",
       "settings": [
@@ -4309,7 +4297,7 @@
         "ticket": "the open goal and the prover's last attempt, with questions. Card in Failed",
         "pr": "none"
       },
-      "epic": "In an epic the unit gets no PR. Dependents are skipped.",
+      "epic": "In an epic the unit gets no PR. Its merged tickets and those that depend on this one wait for the answer, and independent tickets go on.",
       "continue": "Answer on the ticket (change the code, change the rule through its owner review, or approve an assumption) and tick Resolved. requeue runs it again.",
       "desc": "A rule in the story's area was not proved within rules.maxProofRounds: the ticket does not move on, so it does not merge.",
       "settings": [
@@ -4337,7 +4325,7 @@
         "ticket": "the blocking findings and questions. Card in Failed",
         "pr": "none"
       },
-      "epic": "In an epic the unit gets no PR. Dependents are skipped.",
+      "epic": "In an epic the unit gets no PR. Its merged tickets and those that depend on this one wait for the answer, and independent tickets go on.",
       "continue": "Answer on the ticket and tick Resolved (or delete the escalation note after fixing by hand). requeue or run it again.",
       "desc": "The review did not approve within its rounds, or the implementer runs ran out.",
       "settings": [
@@ -4366,7 +4354,7 @@
         "ticket": "the bugs or the escalation. Card in Failed",
         "pr": "none"
       },
-      "epic": "In an epic the unit gets no PR. Dependents are skipped.",
+      "epic": "In an epic the unit gets no PR. Its merged tickets and those that depend on this one wait for the answer, and independent tickets go on.",
       "continue": "Answer on the ticket and tick Resolved. Requeue runs it with your answers.",
       "desc": "The plan or tests did not verify, or product bugs remained after the bug-fix cycles.",
       "settings": [
@@ -4393,13 +4381,13 @@
       "doc": "ai-pipeline/escalations.md#outcomes",
       "phase": "verify",
       "action": "fix",
-      "desc": "The test planning or automation run crashed or timed out. Nothing went wrong a person must decide, so no question is asked.",
+      "desc": "The test planning or automation run crashed, and crashed again on every retry, or ran past its ceiling. There is nothing to decide, so no question is asked.",
       "remains": {
         "branch": "the story branch with the plan and tests so far, not pushed",
-        "ticket": "the reason, with only the Resolved box. Card in Failed",
+        "ticket": "the reason and what to do, with only the Resolved box. Card in Failed",
         "pr": "none"
       },
-      "continue": "Fix the cause (the machine, the agent provider, a time limit), then run implement resume."
+      "continue": "Fix the cause (the machine, the agent provider, a time limit), then tick Resolved."
     },
     {
       "id": "unitFailed",
@@ -4417,10 +4405,10 @@
       ],
       "remains": {
         "branch": "the unit branch with the tickets merged so far",
-        "ticket": "the failed tickets in Failed. The epic's evidence comment",
+        "ticket": "one question for each cause, on one ticket of the unit, in Failed. The merged tickets wait for it",
         "pr": "none for this unit. An already open group PR stays on hold"
       },
-      "continue": "Resolve the failed tickets. implement resume (or the epic run again) continues the unit and skips units already delivered.",
+      "continue": "Answer on that ticket and tick Resolved. The run goes on with the epic: nothing merged is built again, and the PR opens once every ticket is there.",
       "desc": "A ticket of the unit, the unit's journeys or a stale-test re-verification failed.",
       "settings": [
         "epicFeatureVerification"
@@ -4469,11 +4457,11 @@
       ],
       "remains": {
         "branch": "pushed if the push got that far",
-        "ticket": "the reason. Card in Failed",
+        "ticket": "the reason and what to do. Card in Failed",
         "pr": "none (an open PR on hold stays on hold)"
       },
-      "continue": "Fix the cause (another ticket's tests, the push, the base merge) and run the ticket again.",
-      "desc": "Re-verifying another ticket's tests failed, the push or base sync failed, or the open failed for a reason other than the text.",
+      "continue": "Allow what the code host refused (a branch rule, a permission), then tick Resolved. The delivery goes on where it stopped.",
+      "desc": "The push, the base sync or the open failed for a reason other than the text, and again on every retry.",
       "settings": [],
       "doc": "ai-pipeline/escalations.md#outcomes",
       "phase": "publish",
@@ -4548,7 +4536,7 @@
         "pr": "none"
       },
       "continue": "Resolve on the ticket. requeue or run again.",
-      "desc": "The PR check did not finish, or a unit's check ended escalated or with findings at prCheck.fixMinSeverity or worse.",
+      "desc": "The PR check did not finish, twice, or a unit's check ended escalated or with findings at prCheck.fixMinSeverity or worse.",
       "settings": [
         "epicPrCheck"
       ],
@@ -4574,10 +4562,10 @@
       ],
       "remains": {
         "branch": "pushed, CI evidence on it",
-        "ticket": "the failing checks and what the fix round did. Card in Failed",
+        "ticket": "the failing checks and what to do, or questions. Card in Failed",
         "pr": "none"
       },
-      "continue": "A person decides from the ticket's questions. requeue or run again after the fix.",
+      "continue": "Fix the checks on the branch or answer on the ticket, then tick Resolved.",
       "desc": "CI on the branch head is red, passed only with retries, cannot be read, conflicts, or the fix round escalated.",
       "settings": [
         "ciMaxFixRounds"
@@ -4625,12 +4613,12 @@
         "gate-assessment-failed"
       ],
       "remains": {
-        "branch": "pushed. CI-proven unless the proof was bypassed (draft-first or ci.wait.enabled off)",
-        "ticket": "the finding GATE-ASSESS-FAILED. Card in Failed",
+        "branch": "pushed. CI-proven unless there was no proof (no branch pipelines, or ci.wait.enabled off)",
+        "ticket": "the reason and what to do. Card in Failed",
         "pr": "no new PR. A re-delivered PR, or one whose rating was not published, stays open on hold"
       },
-      "continue": "Fix the gate CLI or the triage agent (or turn the gate off). A PR that never opened: the next run or implement resume replays the delivery from the analysis gate and push, even under needs-human, and rates again before the open. A held re-delivery resumes at the rating too, on hold, and then updates the same PR. No agent stage runs again unless the branch moved since CI proved it.",
-      "desc": "The review gate is on and could not produce the bug-triage assessment before the open, or could not publish it on the open PR: no new PR opens, and an open PR stays on hold.",
+      "continue": "Fix the gate CLI or the triage agent (or turn the gate off), then tick Resolved. A PR that never opened: the delivery runs again from the analysis gate and push and rates before the open. A held PR goes on at the rating, on hold, and is then updated. No agent stage runs again unless the branch moved since CI proved it.",
+      "desc": "The review gate is on and, also on the retries, could not produce the bug-triage assessment before the open, or could not publish it on the open PR: no new PR opens, and an open PR stays on hold.",
       "settings": [],
       "doc": "ai-pipeline/escalations.md#outcomes",
       "phase": "evidence",
@@ -4650,11 +4638,11 @@
       ],
       "remains": {
         "branch": "pushed and CI-proven",
-        "ticket": "the refusal. Card in Failed",
+        "ticket": "the refusal and what to do. Card in Failed",
         "pr": "none. The title and body are saved"
       },
-      "continue": "implement resume runs the delivery again from the saved title and body: no implementation, review or test agent. The analysis gate, the CI proof, the demo-video step (narrator) and triage (when no rating was saved) can run again.",
-      "desc": "The code host refused the PR's text even with the shortest body.",
+      "continue": "Allow the text or open the PR by hand, then tick Resolved. The delivery runs again from the saved title and body: no implementation, review or test agent. The analysis gate, the CI proof, the demo-video step (narrator) and triage (when no rating was saved) can run again.",
+      "desc": "The code host refused the PR's text even with the shortest body, and again on every retry.",
       "settings": [
         "host"
       ],
@@ -4680,10 +4668,10 @@
       ],
       "remains": {
         "branch": "pushed",
-        "ticket": "the CI findings. Tickets in Failed",
-        "pr": "open. On hold when a hold was applied. The gate requires a person"
+        "ticket": "the CI findings on one ticket, in Failed. The PR's other tickets wait for it",
+        "pr": "open, on hold. The gate requires a person"
       },
-      "continue": "A person fixes it on the branch or decides. implement resume --stopped continues a stopped CI wait.",
+      "continue": "Fix it on the branch or answer on the ticket, then tick Resolved. implement resume --stopped continues a stopped CI wait.",
       "desc": "A check failed after the open and no fixing round is left (every ci.maxFixRounds round used), or CI could not be read or conflicts.",
       "settings": [
         "ciMaxFixRounds"
@@ -4706,11 +4694,11 @@
       ],
       "remains": {
         "branch": "pushed",
-        "ticket": "the finding PR-HOLD-FAILED. Card in Failed",
+        "ticket": "what to do. Card in Failed",
         "pr": "open. It may already be in draft or labelled. No agent ran"
       },
-      "continue": "Check the PR on the host, then tick Resolved: after the open the run resumes at the CI wait. A reopened ticket keeps its reopened label and is held again first.",
-      "desc": "The code host did not confirm the hold, so no agent works on the PR (also for a reopened ticket, an epic unit joined again, a ticket whose last record left an open PR, and a PR whose rating could not be published).",
+      "continue": "Set the PR to draft by hand, then tick Resolved: after the open the run resumes at the CI wait. A reopened ticket keeps its reopened label and is held again first.",
+      "desc": "The code host did not confirm the hold, also on the retries, so no agent works on the PR (also for a reopened ticket, an epic unit joined again, a ticket whose last record left an open PR, and a PR whose rating could not be published).",
       "settings": [
         "afterOpen"
       ],
@@ -4732,11 +4720,11 @@
       ],
       "remains": {
         "branch": "pushed, checks green",
-        "ticket": "the finding PR-RELEASE-UNCONFIRMED. Card in Failed",
+        "ticket": "what to do. Card in Failed",
         "pr": "open, possibly still on hold. No ready time recorded"
       },
-      "continue": "Tick Resolved and the CI-wait resume releases every hold not yet released, or mark the PR ready by hand.",
-      "desc": "Checks were green but the code host did not confirm releasing the PR from hold.",
+      "continue": "Mark the PR ready by hand, or tick Resolved and the run releases every hold that is left.",
+      "desc": "Checks were green but the code host did not confirm releasing the PR from hold, also on the retries.",
       "settings": [
         "afterOpen"
       ],
@@ -5224,7 +5212,7 @@
         },
         {
           "id": "none",
-          "label": "no pipeline runs on the push: the PR opens as a draft"
+          "label": "no pipeline runs on the push: the PR's own checks prove it"
         }
       ]
     },
@@ -5561,7 +5549,10 @@
       "from": "resume",
       "to": "checks",
       "outcome": "ci-wait",
-      "label": "CI wait (--stopped)"
+      "label": "CI wait (--stopped)",
+      "set": {
+        "heldPr": true
+      }
     },
     {
       "from": "resume",
@@ -6013,10 +6004,7 @@
       "from": "branchCi",
       "to": "bug",
       "outcome": "none",
-      "label": "no pipeline ran: opens as a draft",
-      "set": {
-        "draftOpened": true
-      }
+      "label": "no pipeline ran on the push"
     },
     {
       "from": "branchCi",
@@ -6134,10 +6122,16 @@
       "from": "open",
       "to": "gatePublish",
       "outcome": "opened",
-      "lane": "Pending Review",
       "when": {
         "not": {
-          "is": "bugUnit"
+          "any": [
+            {
+              "is": "ciWaitEnabled"
+            },
+            {
+              "is": "bugUnit"
+            }
+          ]
         }
       }
     },
@@ -6145,13 +6139,19 @@
       "from": "open",
       "to": "gatePublish",
       "outcome": "opened",
-      "lane": "Pending Review",
       "when": {
-        "is": "bugUnit"
+        "any": [
+          {
+            "is": "ciWaitEnabled"
+          },
+          {
+            "is": "bugUnit"
+          }
+        ]
       },
-      "label": "opens held until its rating is out",
+      "label": "opens held until its checks are green",
       "set": {
-        "ratingHold": true
+        "heldAtOpen": true
       }
     },
     {
@@ -6208,10 +6208,7 @@
             "is": "heldPr"
           },
           {
-            "is": "draftOpened"
-          },
-          {
-            "is": "ratingHold"
+            "is": "heldAtOpen"
           }
         ]
       },
@@ -6231,14 +6228,12 @@
               "is": "heldPr"
             },
             {
-              "is": "draftOpened"
-            },
-            {
-              "is": "ratingHold"
+              "is": "heldAtOpen"
             }
           ]
         }
-      }
+      },
+      "lane": "Pending Review"
     },
     {
       "from": "checks",
@@ -6300,7 +6295,8 @@
     {
       "from": "ready",
       "to": "runDone",
-      "outcome": "confirmed"
+      "outcome": "confirmed",
+      "lane": "Pending Review"
     },
     {
       "from": "ready",

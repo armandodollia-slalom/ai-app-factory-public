@@ -54,10 +54,9 @@ flowchart TD
   R --> CP["CI parity: the repository's CI<br/>run locally, when ci.parity is on<br/>(a bug-epic group: always)"]
   CP --> PU["Push"]
   PU -->|"branch pipelines ran"| BC["CI green on the branch head"]
-  PU -->|"the CI has no branch pipelines,<br/>or none ran on the push"| DF["Draft first: ready once<br/>the PR's own checks are green"]
-  PU -->|"implement.ci.wait.enabled: false"| DL
-  BC --> DL["Delivery: the PR opens finished"]
-  DF --> DL
+  PU -->|"the CI has no branch pipelines,<br/>none ran on the push,<br/>or implement.ci.wait.enabled: false"| DL
+  BC --> DL["Delivery: the PR opens<br/>finished, on hold"]
+  DL --> RL["Released: its own checks are green,<br/>the ticket hears that it is ready"]
 ```
 
 1. **Tickets.** Every key is fetched from its issue into the ticket cache (`.factory/state/board/<KEY>/`). A
@@ -94,12 +93,13 @@ flowchart TD
    through the whole stack and test gaps to feature verification
    ([routing](pr-check.md#findings-about-the-production-change-go-back-to-implementation)).
 8. **Delivery.** With `--pr`, CI parity runs the repository's CI locally (`implement.ci.parity.enabled`), the
-   branch is pushed and its CI must be green on that head, then the PR opens finished (below). Without it, the run ends after the PR check with the
+   branch is pushed and its CI must be green on that head, then the PR opens finished and is released once its own checks are green (below). Without it, the run ends after the PR check with the
    work committed on the branch.
 
 The board follows the run: In Progress when the run claims the card, Testing when the review approves, back to
-In Progress on a product bug or a PR check return, Pending Review when the PR opens, Failed when the ticket stops
-([board.md](board.md)). Every ticket that stops carries its outcome, reason and findings to its card
+In Progress on a product bug or a PR check return, Pending Review when the PR is ready, Failed when the ticket needs a
+person. You hear of a ticket [once, at its end](board.md#what-the-ticket-says). What the factory can get out of by itself is
+tried again first, and only then does the card get the outcome, what to do and the findings
 ([escalations.md](escalations.md#outcomes)).
 
 The orchestrator always leads ([orchestrators](orchestrators.md)): a ticket small enough for one pass it implements
@@ -113,7 +113,7 @@ A pipeline pull request opens once, when no agent stage has work left on it. Bef
 1. **PR check on the branch.** Its production findings return to implementation, its test gaps go to feature
    verification, and its fixer handles records, docs and polish.
 2. **CI parity.** What CI runs on a PR runs here first ([ci-parity.md](ci-parity.md)); another ticket's verified
-   plan or tests that this change edited are verified again. A failure ends the ticket `not-delivered`.
+   plan or tests that this change edited are verified again. A failure ends the ticket `fv-reverify-failed`.
 3. **CI's analysis jobs before the push** (with [static analysis](analysis.md) on), with CI's own script on a
    clean checkout of the head. A blocking finding gets one fixing round; a secret only in unpushed commits is
    folded out by the harness. Still failing, or a secret the commit gate held still in the worktree: the ticket
@@ -130,15 +130,13 @@ A pipeline pull request opens once, when no agent stage has work left on it. Bef
    and each round is recorded in the run record (`ciFixSpent`) when its fixer starts, so a resumed run never gets more. Still red: an outcome `ci-red`, `ci-flaky`, `ci-conflict`,
    `ci-unverified` or `ci-escalated`, the findings on the ticket, no PR. If the base moved meanwhile it is merged
    in and the new head is proven again. A CI system without branch pipelines (capability `branchPipelines`)
-   cannot prove the head first: the PR opens as a draft and is marked ready when its own checks are green. Where the host starts no checks on a
-   draft by itself (capability `startChecks`: Azure Repos), the wait starts them, again on every new head. The
-   draft is confirmed by re-reading the PR; if it cannot be, the work-in-progress label is added as well, and
-   both are released once the checks are green. If neither hold is confirmed, the PR counts as ready from the open.
+   cannot prove the head first: only the PR's own checks do, after the open. Where the host starts no checks on a
+   draft by itself (capability `startChecks`: Azure Repos), the wait starts them, again on every new head.
    With `implement.ci.wait.enabled: false` nothing is proven or waited for, and the body says so.
 7. **Bug rating.** For a bug fix, the [review gate](review-gate.md#assessment) runs the `bug-triage` agent and
    saves its assessment: the gate's only model call. If the gate is on and produces no assessment, no new PR
-   opens: the outcome is `gate-assessment-failed` and the branch stays pushed (CI-proven, unless the proof was
-   bypassed: draft-first or `implement.ci.wait.enabled: false`). A delivery whose PR never opened replays from the analysis jobs
+   opens: the outcome is `gate-assessment-failed` and the branch stays pushed (CI-proven, unless there was
+   none: no branch pipelines, or `implement.ci.wait.enabled: false`). A delivery whose PR never opened replays from the analysis jobs
    and the push on the next run; a re-delivery leaves its open PR on hold and runs again on hold. With the gate
    off (`implement.reviewGate.enabled: false`, `REVIEW_GATE=0`), nothing is rated or published.
 8. **Evidence.** The delivered head's static analysis report is written, and with the `demoVideo` feature the
@@ -148,21 +146,31 @@ A pipeline pull request opens once, when no agent stage has work left on it. Bef
 9. **Open.** The body is written whole, and the PR opens on exactly the head CI proved. A host that refuses the
    text gets a shorter body ([refusals](implement-reference.md#a-host-that-refuses-the-prs-text)); refused even at
    its shortest, the delivery ends `pr-refused` and is resumed later. A re-delivery never opens a second PR: the
-   held PR's body is refreshed. At the open the gate publishes the saved rating without starting an agent, and
-   the card moves to Pending Review.
+   held PR's body is refreshed. The PR opens on hold (`implement.preOpen.afterOpen`) and stays so until its own
+   checks are green (with `implement.ci.wait.enabled: false` only a bug fix is held, until its rating is
+   published). A label holds it instead of a draft where the repository's checks skip drafts, or the host refuses
+   them. The hold is confirmed by re-reading the PR. If a draft cannot be confirmed the label is added as
+   well, and with neither confirmed the PR counts as ready from the open. At the open the gate publishes the saved
+   rating without starting an agent.
 
-Any stop in these steps opens no new PR; on a re-delivery the existing PR stays open and on hold.
+Any stop in these steps opens no new PR, and on a re-delivery the existing PR stays open and on hold. The push, the open and
+the rating are tried again first ([retries](escalations.md#outcomes)).
 What only a pull request runs (the review quorum, a repository's own PR-only workflows) is listed in the body
 and is the only thing pending at the open. `deliverFinished` is the only code that opens a pipeline PR and
 `afterOpen` the only code that marks one ready, for a ticket, an epic unit and the retro's lessons PR alike.
 
 ### After the open
 
-After the open, no agent changes the code unless a check fails, a [named bot's comments](#a-bots-comments-on-the-pr)
-are open or a person sends the PR back, and then only while the PR is confirmed on hold. The PR's checks are waited for. When one fails (a check only a PR runs, or the base
-moved and CI broke):
+The PR's checks are waited for while it is on hold. Once they are green and the [named bots'
+comments](#a-bots-comments-on-the-pr) are answered, the PR is released, the checks that start on the release are waited for
+too, and then the tickets hear that it is ready for review, with the demo video, what to check by hand and the follow-ups.
+With `implement.ci.wait.enabled: false` nothing is waited for, and the ticket hears of the PR at once. A PR on hold asks
+nobody for a review, and the review gate merges none.
 
-- the PR is put on hold first (`implement.preOpen.afterOpen`: `draft`, the `work-in-progress` label, or
+No agent changes the code unless a check fails, such comments are open or a person sends the PR back, and then only while
+the PR is confirmed on hold. When a check fails (one only a PR runs, or the base moved and CI broke):
+
+- a PR that is ready already is put on hold first (`implement.preOpen.afterOpen`: `draft`, the `work-in-progress` label, or
   `close-reopen`; the host's capabilities decide when the wanted mode is missing, and Bitbucket, which cannot
   reopen a declined PR, uses `draft`), and host auto-merge is disarmed;
 - the hold is confirmed by re-reading the PR (draft flag, labels, state: up to 3 reads, 1 s apart; a refused write
@@ -175,10 +183,10 @@ moved and CI broke):
   the same way. Not confirmed: the run ends `release-unconfirmed` and records no ready time. Every hold still
   recorded is released this way, also on a resume or a re-delivery and with `implement.ci.wait.enabled: false`.
 
-No hold is made, and a person decides, when `implement.ci.maxFixRounds` is spent (it counts the rounds before the
-open too) or the checks are not plainly red or flaky (a merge conflict, evidence that cannot be verified).
+A person decides when `implement.ci.maxFixRounds` is spent (it counts the rounds before the open too) or the checks are not
+plainly red or flaky (a merge conflict, evidence that cannot be verified). The PR is on hold until then.
 
-Then the [review gate](review-gate.md) decides a bug fix's merge, and the board and notices follow. A person who
+The [review gate](review-gate.md) decides a bug fix's merge once it is released. A person who
 sends a bug fix back (reopens it, or requests changes) re-runs it: the open PR is held, and the hold confirmed,
 before any agent runs, and the delivery proves the new head, refreshes the body and marks it ready again only when
 green. An epic unit whose PR is open, or whose PR state cannot be read, is held the same way; an earlier hold
@@ -228,7 +236,7 @@ person's commits on the branch are handled as in any [resume](#resume-and-interr
 - The ticket goes back to the wait after its PR's open, with its rounds counted anew. Once the PR's checks are green, the
   PR is held for one whole [PR check](pr-check.md) in fix mode. The bots' comments that are open are part of it.
 - What the check accepts is pushed, the checks are waited for again, and the PR is ready again. The ticket's card stays
-  where it is.
+  where it is, and a check that cannot start (a full disk) says so in the terminal only.
 - The check judges the whole change again, so it may find something new. Its fixer fixes that in the check itself, also
   in the production code: nothing goes back to implementation from here. The
   [progress gate](council.md#the-progress-gate-and-the-worth-it-checkpoint) ends the check when the fixes get nowhere.
@@ -238,16 +246,27 @@ person's commits on the branch are handled as in any [resume](#resume-and-interr
   under **Follow-ups** that says why and names what the check still holds open.
 - The checks by hand that the factory listed itself are [corrected](pr-check.md#problems-reviewers-set-aside), on the PR
   and in the ticket's ready-for-review comment. A check that was not accepted does that too, by the cases the branch has.
-  When a comment cannot be corrected (a ticket in a `tracker.handsOff` status, say), the run's log has the reason.
+  That also goes for a ticket a person moved into a `tracker.handsOff` status. When a comment cannot be corrected, the
+  run's log has the reason.
 - Notes on the ticket that the fixer corrected are published once the check accepts.
 
 ### Resume and interrupted runs
 
-Each run saves its batch to `.factory/state/implement/batch.json` and each ticket's phase to
-`.factory/state/implement/<KEY>.json`. Only one run at a time per checkout: `implement run` refuses to start
-(exit 75) while another run's batch is alive. After a crash, kill or reboot, `implement status` and the next agent
-session say so; `factory resume` restarts the batch in the background and `implement resume` (or the same
-`implement run`) continues it in the foreground.
+Each run saves its record to `.factory/state/implement/batch.json` before it claims the first ticket, and each ticket's
+phase to `.factory/state/implement/<KEY>.json`. The record is finished only when every ticket has heard how the run ended.
+Only one run at a time per checkout: `implement run` refuses to start (exit 75) while another one is alive. After a crash,
+kill or reboot, the [requeue timer](escalations.md#requeue-on-a-timer) goes on with the run. Without it, `implement status`
+and the next agent session say so, `factory resume` restarts the run in the background and `implement resume` continues it
+in the foreground.
+
+- **A new run in between** keeps the unfinished one and puts it back when it ends, without the tickets it took up itself.
+- **A tracker that was down** at the end of a run: what was not said stays in the record, and the run exits 1. The next run,
+  requeue or `implement resume` says it, and a resume with only that to do starts no worker.
+- **Another machine's tickets** are never changed by a run that died, was stopped or had its claim refused.
+- **A ticket that already came to a stop** in the run keeps that result. It is told at the run's end and not started again,
+  however often the run is resumed.
+
+Where each other ticket goes on:
 
 - **Tickets that finished** `done` stay done (their branch on the remote counts once the local one is removed after
   delivery, see [disk.md](disk.md#after-a-delivery)), and dependents still stack on them (`--force` redoes them).
@@ -262,8 +281,8 @@ session say so; `factory resume` restarts the batch in the background and `imple
   outcome until the escalation note is gone, a person resolves it ([escalations](escalations.md#questions-and-the-resolve-checkbox)),
   or `--force` runs them.
 - **Delivery boundaries:** see the table below.
-- **An unconfirmed hold or release** (`hold-failed` after the open, `release-unconfirmed`) waits while the ticket
-  is labelled `needs-human` and resumes at the CI wait once Resolved is ticked. Green: every hold not yet released
+- **An unconfirmed hold or release** (`hold-failed` after the open, `release-unconfirmed`) resumes at the CI wait, first by
+  itself and, once the retries are used up, when Resolved is ticked. Green: every hold not yet released
   is released, and the run ends `done` only when each release is confirmed (else `release-unconfirmed` again).
   Red: the PR is held again, and the hold confirmed, before a fixing round, if a cycle is left.
 - **An open PR is held before any agent runs.** A ticket that was not skipped, resumed at its CI wait or already
@@ -293,6 +312,7 @@ now, so the agents of a later factory version have their own texts. Its plans, s
 | Where it stopped | What the resume does |
 | --- | --- |
 | After the push, before the open (`branch-ci`) | the delivery steps run again |
+| The push was refused (`not-delivered`) | the delivery goes on at the push while nobody moved the branch. Commits a person pushed meanwhile are taken in first, and the stages run again on them |
 | The PR did not open, or its rating failed on a PR already open and on hold (`pr-refused`, `gate-assessment-failed`, a failed open) | a held PR's hold is confirmed on the host first, then the delivery steps run again on the head CI proved (below) |
 | The PR opened but the run did not record it | the PR is found on the host and adopted, never opened twice; its rating is published (or the PR held for a person) before anything else |
 | The PR opened and was recorded, the rating not yet published | the rating is published first (or the PR held for a person), then the steps after the open, never the stages again |
@@ -307,20 +327,22 @@ A delivery resumed before the open (the routes above that run the delivery steps
 an unchanged head is theirs), the bug rating unless one was saved for this very head (a rating repeated can come out
 different and change whether the PR merges itself), the demo video step unless this very commit's step finished without
 a block and its media is stored (otherwise the `demo-narrator` agent can run again), and a fixing round if the scans or
-CI fail again. A bug PR opens held (a draft, else labelled) and is recorded as soon as the host returns it, before any
-other call, with that draft hold recorded as not yet confirmed (a resume from there releases it too); its rating is published before it can be marked ready, and only once the host shows the gate's state for
+CI fail again. A PR opens held (a draft, else labelled) and is recorded as soon as the host returns it, before any
+other call, with that draft hold recorded as not yet confirmed (a resume from there releases it too); a bug fix's rating is published before it can be marked ready, and only once the host shows the gate's state for
 the PR's head is it published (a saved rating for another head is published as "needs a person"). A publication that
 fails is a failure: the PR stays on hold for a person (`gate-assessment-failed`) and a resume publishes it again.
 
 **Agent provider outages.** When an agent CLI says its provider will serve no more requests for a while (a quota or
 usage limit), the run treats it as an interruption: the ticket ends `agent-unavailable` or `error`, no new ticket
-starts, no card moves to Failed, and the run exits 75. Run `factory implement resume` once the provider is back.
+starts, no card moves to Failed, and the run exits 75. The requeue timer, or `factory implement resume`, goes on once the
+provider is back.
 
 **Stopping on purpose.** Killing the runner is not enough, because feature verification and the PR check run
 detached. `implement stop` ends the run's processes and marks the run and its tickets `stopped`, so nothing
-resumes them; `implement run <KEY> --force` starts a ticket afresh.
+resumes them. Each ticket hears what it had come to, and the others no longer say that the factory works on
+them. `implement run <KEY> --force` starts a ticket afresh.
 
-`implement requeue` runs every ticket a person resolved, in one batch ([escalations](escalations.md#requeue-on-a-timer)).
+`implement requeue` goes on with a run that did not finish, then runs every ticket a person resolved ([escalations](escalations.md#requeue-on-a-timer)).
 
 ## Delivery modes
 
@@ -338,10 +360,27 @@ single-ticket runs, and `implement.epic.prs` is ignored then (the run says so wh
 runs them as one epic run. On a feature epic it keeps the shared design note and the cross-story journey tests. On
 a bug epic the orchestrator is not called: one bug group per ticket, each rated by the review gate.
 
-A single ticket keeps its own branch and PR. If it belongs to an epic whose epic run is in progress, it **joins**
-that run instead: it runs from the epic or group branch, merges back into it and goes to Pending Review naming
-that branch; the epic run opens the PR. `--standalone` opts out, except that a reopened ticket of a delivered
-bug group whose PR is still open always joins that group again and is re-delivered on its open PR.
+A single ticket keeps its own branch and PR, unless its epic's run [is not finished](#an-epic-that-is-not-finished).
+
+### An epic that is not finished
+
+`implement run <KEY>` on a ticket of an epic whose run did not finish goes on with that run: the tickets it was started with,
+and its choice to open PRs (`--pr` wins over a run without it). That is how an answered ticket gets its unit delivered.
+
+- What is merged is not built again. A unit with an answered ticket gets a new PR check and its CI fixing rounds anew, and
+  both see the answer, as do a rejected plan, the foundation and the journeys.
+- A unit opens its PR only when every ticket of it is merged or delivered elsewhere (closed, or in a PR of its own), and none
+  waits for a person.
+- `--force` and `--takeover` hold only for the tickets you name. A ticket added to the epic since is not run along, and the
+  run says so. Given without a ticket of that run it runs on its own. Name a ticket from elsewhere in the same command and
+  nothing starts.
+- A ticket a person has moved into a status that belongs to people (`tracker.handsOff`) is built only when you name it. Until
+  it is delivered or closed the unit waits for it.
+- Every ticket of it that another machine has taken over holds its unit back in the same way.
+- It goes on only on the machine that ran it, and another machine leaves its tickets alone. `--standalone` runs
+  the ticket on its own branch with its own PR, on any machine.
+- A ticket a person [reopened](review-gate.md#human-reopens) whose group's PR is still open joins that group alone and is
+  delivered again on that PR.
 
 ## Epic delivery
 
@@ -359,10 +398,10 @@ flowchart TD
   G --> S
   S --> ST["Per ticket: the usual flow on its own branch<br/>(its own PR check is skipped)"]
   ST -->|"verified"| M["Merge into the unit branch"]
-  ST -->|"failed"| X["dependents skipped,<br/>independent tickets go on"]
-  M --> Q{"every ticket of the unit verified?"}
+  ST -->|"stopped"| X["its dependents wait,<br/>independent tickets go on"]
+  M --> Q{"every ticket of the unit merged,<br/>or delivered elsewhere?"}
   X --> Q
-  Q -->|"no"| FL[["no PR for the unit:<br/>branch pushed, findings on the tickets"]]
+  Q -->|"no"| FL[["no PR for the unit: one ticket asks,<br/>the merged ones wait for it"]]
   Q -->|"yes"| EQ["Unit feature verification:<br/>the journeys, when this unit carries them"]
   EQ --> PC["One PR check of every ticket<br/>against the unit diff"]
   PC --> DL["Delivery, as for one ticket"]
@@ -372,20 +411,23 @@ flowchart TD
 1. **Epic plan.** The orchestrator reads the epic, every ticket and the mockups, and returns the **epic design
    note**: shared contracts with one owner each, an optional **foundation**, each ticket's `owns` and extra
    `dependsOn`, the build order, the cross-story **journeys** and, when the epic is split, its PR groups. The
-   harness validates it and asks once more with the errors; a rejected plan ends the run before any ticket starts.
+   harness validates it and asks once more with the errors; a rejected plan ends the run before any ticket starts, and one ticket asks for all.
    A bug epic delivered as one PR or one PR per ticket skips it: the harness writes the groups, with no design note.
 2. **Foundation.** Shared groundwork (a migration, a DTO) runs first as one verifier pair on the epic branch. A
    failed foundation ends the run. Split epics have no foundation; the first group that needs the groundwork owns it.
 3. **Tickets.** Each runs the ticket flow on its own branch from the unit branch, up to `--parallel` at once, and
-   merges into the unit branch when verified (a conflict goes to the orchestrator). Its card goes to Pending
-   Review naming the branch. A failed ticket's dependents are skipped; independent tickets keep going.
+   merges into the unit branch when verified (a conflict goes to the orchestrator). Its card stays in Testing until
+   the unit's PR is ready. A stopped ticket's dependents [wait for it](escalations.md#tickets-that-wait), and
+   independent tickets keep going.
 4. **Journeys.** When every ticket of the unit merged, the journeys become a ticket `EPIC-<n>` that feature
    verification plans and automates like a story (`implement.epic.featureVerification: false` skips it).
 5. **PR check.** One run over every ticket and the journeys against the unit's diff; `prCheck.mode`
    is `fix` (default), `report` or `off`. A fix-mode check that ends escalated, or still upholds findings at
-   `prCheck.fixMinSeverity` or worse, ends the unit `pr-check-escalated`: no PR, the branch pushed, the findings on the tickets.
+   `prCheck.fixMinSeverity` or worse, ends the unit `pr-check-escalated`: no PR, the branch pushed, the findings on one of its tickets. An owner question is
+   asked there too.
 6. **Delivery.** The unit goes through the same delivery as a single ticket and opens one PR with every ticket's
-   outcome and `Closes #N` for each; the epic's evidence comment lists it (`board epic-pr`).
+   outcome and `Closes #N` for each. Once it is ready its tickets go to Pending Review together, and the epic's evidence
+   comment lists it (`board epic-pr`).
 
 Before a unit is pushed, tickets whose verified tests went stale because a later ticket edited the same spec are
 automated again; if one does not verify, the unit ends `fv-reverify-failed` with no PR. `implement status` shows

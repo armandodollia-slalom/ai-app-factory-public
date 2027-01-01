@@ -144,6 +144,10 @@ const pullRequestWorkflows = (root) =>
     .filter(({ doc }) => doc.name !== 'review-quorum' && Object.hasOwn(triggers(doc), 'pull_request'))
     .map((w) => ({ ...w, cfg: triggers(w.doc).pull_request ?? {} }));
 
+// Whether a pull-request workflow of the checkout leaves a draft's checks unrun for good: a condition in it reads the draft
+// state, and the release of a draft (`ready_for_review`) does not start it.
+export const skipsDrafts = (root) => pullRequestWorkflows(root).some(({ doc, cfg }) => JSON.stringify(doc).includes('pull_request.draft') && ![cfg.types].flat().includes('ready_for_review'));
+
 // The CI checks a host should require next to review-quorum (council C9): the jobs of every pull-request workflow that
 // runs for EVERY pull request of the default branch (no paths or branches filter, `opened` among its types): a check
 // that does not run for some PR (a docs-only change skips a paths-ignore workflow) can never be required, or GitHub would
@@ -278,6 +282,7 @@ export function createGithubActions(settings = {}, deps = {}) {
     requiredChecks: (root) => defaultRequiredChecks(root),
     uncoveredChecks: (root) => uncoveredChecks(root),
     providedChecks: (root) => providedChecks(root),
+    skipsDrafts: (root) => skipsDrafts(root),
     definitionFiles: (root) => (fs.existsSync(path.join(root, '.github/workflows')) ? fs.readdirSync(path.join(root, '.github/workflows')).filter((f) => /\.ya?ml$/.test(f)).map((f) => `.github/workflows/${f}`) : []),
     unsupported: (what) => {
       throw new UnsupportedError(what);

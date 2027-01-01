@@ -36,6 +36,7 @@
 | `botIdentity` | yes | nothing to change |
 | `diff` | no | git diff of the base and head locally |
 | `reviewCommentThreads` | yes | nothing to change |
+| `commentDelete` | yes | nothing to change |
 | `stateEvents` | no | a person's close or reopen of a PR cannot be told from the pipeline's holds, so a bug fix on this host never merges itself (the review gate asks a person) |
 | `resolveThreads` | yes | nothing to change |
 | `startChecks` | yes | nothing to change |

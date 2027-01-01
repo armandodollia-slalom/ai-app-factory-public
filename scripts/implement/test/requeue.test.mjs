@@ -68,21 +68,31 @@ test('bug fixes reopened after the review gate run again with --force, apart fro
   }
 });
 
-test('tickets of an epic run in progress go per delivery unit, so bug-epic PR groups still work', () => {
+test('the tickets of an unfinished epic run go together, whatever their group; reopened fixes go per group', () => {
   const epicRuns = { 'epic-64': { status: 'running', units: { g1: { id: 'g1', keys: ['BUG-1', 'BUG-2'], branch: 'fix/g1' }, g2: { id: 'g2', keys: ['BUG-5'], branch: 'fix/g2' } } }, 'epic-9': { status: 'done', units: { a: { id: 'a', keys: ['BUG-9'] } } } };
   const tickets = { 'BUG-1': { epic: 'epic-64' }, 'BUG-2': { epic: 'epic-64' }, 'BUG-5': { epic: 'epic-64' }, 'BUG-9': { epic: 'epic-9' }, 'SHOP-2': { epic: null } };
-  const batches = batchesFor(['BUG-1', 'BUG-2', 'BUG-5', 'BUG-9', 'SHOP-2'], { ticketOf: (k) => tickets[k], epicRunOf: (k) => epicRuns[k] });
+  const split = (more) => batchesFor(['BUG-1', 'BUG-2', 'BUG-5', 'BUG-9', 'SHOP-2'], { ticketOf: (k) => tickets[k], epicRunOf: (k) => epicRuns[k], ...more });
+  for (const status of ['running', 'failed', 'waiting', 'interrupted']) {
+    epicRuns['epic-64'].status = status;
+    assert.deepEqual(split().map((b) => [b.epic, b.unit, b.keys]), [[null, null, ['BUG-9', 'SHOP-2']], ['epic-64', null, ['BUG-1', 'BUG-2', 'BUG-5']]], status);
+  }
+  // One that run does not know (added to the epic since) runs on its own.
+  epicRuns['epic-64'].keys = ['BUG-1', 'BUG-2'];
+  assert.deepEqual(split().map((b) => [b.epic, b.keys, Boolean(b.isStandalone)]), [[null, ['BUG-9', 'SHOP-2'], false], ['epic-64', ['BUG-1', 'BUG-2'], false], [null, ['BUG-5'], true]]);
+  delete epicRuns['epic-64'].keys;
+  const batches = split({ isReopened: true });
   assert.deepEqual(
     batches.map((b) => [b.epic, b.unit, b.keys]),
     [
-      [null, null, ['BUG-9', 'SHOP-2']],
+      [null, null, ['SHOP-2']],
       ['epic-64', 'g1', ['BUG-1', 'BUG-2']],
       ['epic-64', 'g2', ['BUG-5']],
+      ['epic-9', 'a', ['BUG-9']],
     ],
   );
 });
 
-test('an active, interrupted or outage-stopped implement run here: skipped without touching the board', async () => {
+test('an active run or a provider outage here: skipped without touching the board', async () => {
   const e = env({ resolved: ['BUG-1'] });
   try {
     fs.writeFileSync(path.join(e.runs, 'batch.json'), JSON.stringify({ pid: process.pid, startedAt: 'now', finishedAt: null }));
@@ -91,15 +101,53 @@ test('an active, interrupted or outage-stopped implement run here: skipped witho
     assert.match(r.reason, /an implement run is active/);
     assert.deepEqual([e.calls.board, e.calls.runs], [[], []]);
 
-    fs.writeFileSync(path.join(e.runs, 'batch.json'), JSON.stringify({ pid: 999999, startedAt: 'then', finishedAt: null }));
-    assert.match(blockedReason(e.config), /interrupted; continue it with `pipeline implement resume`/);
-
-    fs.writeFileSync(path.join(e.runs, 'batch.json'), JSON.stringify({ pid: 999999, finishedAt: '2026-11-11T00:00:00Z' }));
+    fs.writeFileSync(path.join(e.runs, 'batch.json'), JSON.stringify({ pid: 999999, outage: { at: 'then' }, finishedAt: null }));
     fs.writeFileSync(path.join(e.runs, 'agent-outage.json'), JSON.stringify({ cli: 'claude', reason: 'usage limit', at: new Date().toISOString() }));
     r = await requeue(e.config, {}, e.deps);
     assert.match(r.reason, /agent provider is unavailable \(claude: usage limit/);
     fs.writeFileSync(path.join(e.runs, 'agent-outage.json'), JSON.stringify({ cli: 'claude', reason: 'usage limit', at: '2020-01-01T00:00:00Z' }));
     assert.equal(blockedReason(e.config), null, 'an old outage no longer blocks');
+  } finally {
+    e.cleanup();
+  }
+});
+
+// One pass over a record nobody works on: what it starts for it, before the tickets a person resolved.
+test('a run that died is resumed by the timer, recovery.maxRetries times at most, then its tickets are told', async () => {
+  const e = env({ resolved: ['BUG-1'] });
+  e.config.recovery = { maxRetries: 2 };
+  const file = path.join(e.runs, 'batch.json');
+  const record = () => JSON.parse(fs.readFileSync(file, 'utf8'));
+  const dies = (more) => fs.writeFileSync(file, JSON.stringify({ pid: 999999, startedAt: 'then', finishedAt: null, ...more }));
+  const pass = async () => {
+    e.calls.runs.length = 0;
+    await requeue(e.config, {}, e.deps);
+    return e.calls.runs.map((a) => a.slice(0, 2).join(' '));
+  };
+  try {
+    dies();
+    for (const n of [1, 2]) assert.deepEqual([await pass(), record().resumes], [['resume', 'run BUG-1'], n]);
+    assert.deepEqual(await pass(), ['resume --give-up', 'run BUG-1']);
+    // An outage, and a run that only has something to tell, are no death.
+    for (const more of [{ outage: { at: 'then' } }, { toSay: [] }]) {
+      dies({ resumes: 2, ...more });
+      assert.deepEqual([await pass(), record().resumes], [['resume', 'run BUG-1'], 2], Object.keys(more)[0]);
+    }
+    dies();
+    await requeue(e.config, { dryRun: true }, e.deps);
+    assert.deepEqual([e.calls.runs.length, record().resumes], [2, undefined], 'a dry run starts nothing');
+    assert.ok(e.calls.logs.some((l) => l === 'Would run: implement resume (the last run did not finish)'));
+  } finally {
+    e.cleanup();
+  }
+});
+
+test('a resume that meets the outage again starts no batch', async () => {
+  const e = env({ resolved: ['BUG-1'], exit: () => 75 });
+  try {
+    fs.writeFileSync(path.join(e.runs, 'batch.json'), JSON.stringify({ pid: 999999, outage: { at: 'then' }, finishedAt: null }));
+    const r = await requeue(e.config, {}, e.deps);
+    assert.deepEqual([r.exit, e.calls.runs, e.calls.board], [75, [['resume']], []]);
   } finally {
     e.cleanup();
   }

@@ -70,9 +70,6 @@ async function deliver({ root, cases, specs, key = 'feat/x', tickets = null, pla
     runAgent: () => {
       throw new Error('no agent in this test');
     },
-    postComment: () => {
-      throw new Error('no comment in this test');
-    },
   };
   const config = { prVideo: { specPatterns: ['e2e/*.spec.ts'], recordCmd: 'record {specs}' }, ...(scenarioLoad ? { featureVerification: { scenarioLoad } } : {}) };
   const r = await produceLocal({ root, config, base: 'main', key, tickets, plans, headSha: 'f00dfeed', host: { repo: 'acme/shop', fileUrl: (f, b) => `https://host/${b}/${f}` }, deps, log: (m) => logs.push(m), env });

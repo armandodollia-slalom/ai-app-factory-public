@@ -22,8 +22,8 @@ const touch = (t) => (t.updatedAt = new Date().toISOString(), t);
 
 const OPS = {
   describe: () => ({
-    operations: ['reachable', 'identity', 'tickets.get', 'tickets.find', 'tickets.list', 'tickets.search', 'tickets.create', 'tickets.update', 'tickets.children', 'tickets.parent', 'tickets.setParent', 'tickets.comment', 'tickets.comments', 'tickets.editComment', 'tickets.link', 'board.lanes', 'board.lane', 'board.item', 'board.move', 'board.moveItem', 'board.items', 'board.setup', 'board.syncAssignees'],
-    capabilities: { boardLanes: true, customFields: false, parentChild: true, attachments: false, commentEdit: true, bodyHistory: false, archive: false, labels: true, assignees: true },
+    operations: ['reachable', 'identity', 'tickets.get', 'tickets.find', 'tickets.list', 'tickets.search', 'tickets.create', 'tickets.update', 'tickets.children', 'tickets.parent', 'tickets.setParent', 'tickets.comment', 'tickets.comments', 'tickets.editComment', 'tickets.deleteComment', 'tickets.link', 'board.lanes', 'board.lane', 'board.item', 'board.move', 'board.moveItem', 'board.items', 'board.setup', 'board.syncAssignees'],
+    capabilities: { boardLanes: true, customFields: false, parentChild: true, attachments: false, commentEdit: true, commentDelete: true, bodyHistory: false, archive: false, labels: true, assignees: true },
     traits: { keyFromTitle: false, blockBody: false, ticketNoun: 'ticket' },
   }),
   reachable: () => ({ ok: true, reason: null }),
@@ -62,12 +62,17 @@ const OPS = {
     const list = (db.comments[id] ??= []);
     const existing = marker ? list.filter((c) => c.body.includes(marker)).at(-1) : null;
     if (existing) existing.body = body;
-    else list.push({ id: `c${list.length + 1}`, author: 'acme-bot', body, createdAt: new Date().toISOString(), url: `https://acme.example/tickets/${id}#c${list.length + 1}` });
+    else {
+      const commentId = `c${db.next++}`;
+      list.push({ id: commentId, author: 'acme-bot', body, createdAt: new Date().toISOString(), url: `https://acme.example/tickets/${id}#${commentId}` });
+    }
     const c = existing ?? list.at(-1);
     return { id: c.id, url: c.url };
   },
   'tickets.editComment': (db, id, commentId, body) => (((db.comments[id] ?? []).find((c) => c.id === commentId) ?? {}).body = body, null),
-  'tickets.link': (db, id, { url, title }) => OPS['tickets.comment'](db, id, `${title ?? 'Pull request'}: ${url}`, { marker: url }),
+  'tickets.deleteComment': (db, id, commentId) => ((db.comments[id] = (db.comments[id] ?? []).filter((c) => c.id !== commentId)), null),
+  // A link, never a comment: people hear of a pull request once it is ready.
+  'tickets.link': (db, id, { url, title }) => ((db.tickets[id].links = { ...db.tickets[id].links, [url]: title ?? 'Pull request' }), null),
   'board.lanes': () => LANES.map((lane) => ({ lane, name: lane, id: lane })),
   'board.lane': (db, id) => db.tickets[id]?.lane ?? null,
   'board.item': (db, issue) => ({ id: issue.number ?? issue.id ?? issue, column: db.tickets[issue.number ?? issue.id ?? issue]?.lane ?? null }),

@@ -162,6 +162,10 @@ export async function fakeGitlab(prefix = '/gitlab') {
       return page(state.notes.get(mr.iid), q);
     }
     const nm = /^\/notes\/(\d+)$/.exec(sub);
+    if (nm && method === 'DELETE') {
+      state.notes.set(mr.iid, state.notes.get(mr.iid).filter((x) => x.id !== Number(nm[1])));
+      return [204, undefined];
+    }
     if (nm && method === 'PUT') {
       const n = state.notes.get(mr.iid).find((x) => x.id === Number(nm[1]));
       n.body = body.body;
@@ -306,8 +310,13 @@ export async function fakeAzure(prefix = '/tfs') {
       return [200, t];
     }
     const cm = /^\/threads\/(\d+)\/comments\/(\d+)$/.exec(sub);
-    if (cm && method === 'PATCH') {
+    if (cm) {
       const c = pr.threads.find((t) => t.id === Number(cm[1])).comments.find((x) => x.id === Number(cm[2]));
+      // The host keeps a deleted comment in its thread, marked.
+      if (method === 'DELETE') {
+        c.isDeleted = true;
+        return [200, ''];
+      }
       c.content = body.content;
       return [200, c];
     }

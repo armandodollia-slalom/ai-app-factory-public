@@ -2,10 +2,12 @@
 // PASS 10/10; the gate then rated the ticket high confidence. The harness keeps open acceptance lines open.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { askOnce } from '../pr-check.mjs';
 import { scoreRound } from '../lib/loop.mjs';
 import { confidence, ticketSignals } from '../../review-gate/lib/confidence.mjs';
 import { decideGate } from '../../review-gate/lib/gate.mjs';
-import { needsDecision, ownerDecisionBlock } from '../../implement/lib/implement.mjs';
+import { needsDecision } from '../../implement/lib/ci-wait.mjs';
+import { ownerDecisionBlock } from '../../implement/lib/implement.mjs';
 
 const lenses = ['acceptance', 'flow'];
 const acc = { id: 'ACC-1-1', lens: 'acceptance', severity: 'major', title: 'No error page after sign-in', detail: '', requirement: 'Expected: lands on the home page; no error page is shown', status: 'open' };
@@ -171,5 +173,17 @@ test('a question that names no ticket ambiguity, contradiction or second reading
   for (const kind of ['ambiguous', 'contradiction', 'two-readings', 'impossible']) {
     const q = scoreRound({ lenses, findings: [acc], rulings: [{ id: 'ACC-1-1', ruling: 'dismissed', questionKind: kind, question: 'Which reading?' }], coverage: partialRow });
     assert.equal(q.questions[0].kind, kind);
+  }
+});
+
+test('the question of a pull request with several tickets is asked on the first that can be told, and the others wait for it', () => {
+  const calls = [];
+  askOnce(['BUG-1', 'BUG-2', 'BUG-3', 'BUG-4'], (key, waiting) => ['fail', key, waiting.join()], (args) => (calls.push(args.join(' ')), { status: args[1] === 'BUG-1' ? 3 : 0, stderr: 'hands-off' }));
+  assert.deepEqual(calls, ['fail BUG-1 BUG-2,BUG-3,BUG-4', 'fail BUG-2 BUG-3,BUG-4', 'event BUG-3 idle --for BUG-2', 'event BUG-4 idle --for BUG-2']);
+  // Exit 1: the tracker failed, perhaps with the stop on the ticket already and only its label missing.
+  for (const [isAsked, want] of [[true, ['fail BUG-1 BUG-2,BUG-3', 'event BUG-2 idle --for BUG-1', 'event BUG-3 idle --for BUG-1']], [false, ['fail BUG-1 BUG-2,BUG-3', 'event BUG-2 idle --for BUG-1', 'fail BUG-2 BUG-3', 'event BUG-3 idle --for BUG-2']]]) {
+    calls.length = 0;
+    askOnce(['BUG-1', 'BUG-2', 'BUG-3'], (key, waiting) => ['fail', key, waiting.join()], (args) => (calls.push(args.join(' ')), { status: args.join(' ').startsWith('fail BUG-1') ? 1 : args.at(-1) === 'BUG-1' && !isAsked ? 3 : 0, stderr: '' }));
+    assert.deepEqual(calls, want);
   }
 });

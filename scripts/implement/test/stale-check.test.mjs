@@ -105,14 +105,28 @@ test('a stale check before the open is started again once on the current impleme
     if (restarts && t >= 120_000) updateState(config, 'K-4', (s) => Object.assign(s.prCheck, { status: 'done', hash: 'h2', verdict: 'PASS', score: 10 }));
     else if (restarts) updateState(config, 'K-4', (s) => Object.assign(s.prCheck, { status: 'waiting', hash: 'h2', pid: process.pid }));
   };
-  const prc = await waitForHookPrCheck(config, 'K-4', { pollSec: 15, died: () => false, now: () => t, wait, log: (m) => said.push(m), restartStale: () => restarts++ });
+  const prc = await waitForHookPrCheck(config, 'K-4', { pollSec: 15, died: () => false, now: () => t, wait, log: (m) => said.push(m), restart: () => restarts++ });
   assert.equal(restarts, 1);
   assert.deepEqual([prc.status, prc.hash, prc.verdict], ['done', 'h2', 'PASS']);
   assert.match(said.join('\n'), /waited for h1, current h2/);
   // A second stale is not restarted again: it ends the wait as not complete.
   updateState(config, 'K-5', (s) => Object.assign(s.prCheck, { status: 'stale', hash: 'h1', currentHash: 'h2' }));
   let n = 0;
-  const again = await waitForHookPrCheck(config, 'K-5', { pollSec: 15, died: () => false, now: () => t, wait: async (ms) => { t += ms; updateState(config, 'K-5', (s) => Object.assign(s.prCheck, { status: 'stale', hash: 'h2', currentHash: 'h3' })); }, restartStale: () => n++ });
+  const again = await waitForHookPrCheck(config, 'K-5', { pollSec: 15, died: () => false, now: () => t, wait: async (ms) => { t += ms; updateState(config, 'K-5', (s) => Object.assign(s.prCheck, { status: 'stale', hash: 'h2', currentHash: 'h3' })); }, restart: () => n++ });
   assert.equal(n, 1);
   assert.equal(again.status, 'stale');
+});
+
+test('a PR check that crashed, failed or was skipped before the open is started again once', async () => {
+  const { config } = repo();
+  for (const status of ['crashed', 'error', 'skipped']) {
+    // The implementation is the same, and so is its hash.
+    const becomes = (now) => updateState(config, `K-${status}`, (s) => Object.assign(s.prCheck, { status: now, hash: 'h1' }));
+    const wait = (then) => waitForHookPrCheck(config, `K-${status}`, { died: () => false, now: () => 0, wait: async () => becomes(then), restart: () => (starts++, becomes('waiting')) });
+    let starts = 0;
+    becomes(status);
+    assert.deepEqual([(await wait('done')).status, starts], ['done', 1]);
+    becomes(status);
+    assert.deepEqual([(await wait(status)).status, starts], [status, 2], 'a second time it is what the run ends on');
+  }
 });

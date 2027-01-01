@@ -1,8 +1,8 @@
 // Human-in-the-loop decisions for tickets the pipeline moves to Failed. See docs/ai-pipeline/escalations.md.
 //
 //  1. `board fail` asks one cheap agent (escalation-questions, Sonnet) for 0-3 questions only a human can
-//     answer, from the escalation notes, findings and log tail. Mechanical failures (crashes, timeouts,
-//     agent outages) get none. If the call fails the comment still goes out, without questions.
+//     answer, from the escalation notes, findings and log tail. A stop with nothing to decide (STOPS: a crash, a
+//     limit) gets none, and says what to do. If the call fails the comment still goes out, without questions.
 //  2. The failure comment holds the questions as task-list checkboxes, the details collapsed, a
 //     **Resolved** checkbox and a hidden marker (`<!-- pipeline-escalation:{json} -->`).
 //  3. Ticking Resolved edits the comment; the board-escalation-resolve workflow runs `board resolve-check`,
@@ -14,6 +14,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { escapeRe, extractResult, nowIso, tail } from '../../pipeline/lib/util.mjs';
 import { trackerFor } from './trackers/index.mjs';
+import { linesOutsideCode, withClosedCode } from './trackers/shared.mjs';
 import { authoritative } from '../../pipeline/lib/redact.mjs';
 import { leftToPeople } from '../../pipeline/lib/set-aside.mjs';
 import { defaultSettings, setting } from '../../pipeline/lib/settings.mjs';
@@ -24,23 +25,74 @@ const OTHER_PATTERN = escapeRe(OTHER_ANSWER);
 // An answer line of a question in the escalation comment: `- [x] **A.** text`, or the free-text answer `- [ ] **Other**`.
 const ANSWER_LINE = new RegExp(`^\\s*[-*]\\s+\\[([ xX])\\]\\s+\\*\\*(${OTHER_PATTERN}|[A-Z])\\.?\\*\\*\\s*(.*)$`);
 
+// The marker of a reply that belongs to the stop above it (own-comments.mjs).
+export const REPLY_MARKER = '<!-- pipeline-reply -->';
+
 export const resolvedLabel = (config) => setting(config, 'board.resolvedLabel');
 
 const DEFAULTS = defaultSettings().board.questions;
 export const questionSettings = (config) => ({ ...DEFAULTS, ...(config.board?.questions ?? {}) });
 
-// Outcomes where nothing went wrong that a human must decide: the run crashed, timed out or lost its agent
-// provider. They get no questions, only the Resolved box (fix the cause, then re-queue).
-const MECHANICAL = new Set(['error', 'crashed', 'timed-out', 'interrupted', 'fv-crashed', 'fv-timed-out', 'fv-not-started', 'fv-interrupted', 'agent-unavailable', 'provider-unavailable', 'limit', 'time-limit', 'budget-exceeded', 'skipped']);
+// What a stop asks of the person, by its outcome: `todo` goes in the comment as it is, and `asks` marks one where there is
+// something to decide, which an agent turns into questions. The others are a cause to remove, or an act on the code host, and
+// `next` says what comes after Resolved.
+// `epic-fv-<status>` and `limit-<limit>` share one entry each.
+const asks = (todo) => ({ todo: () => todo, asks: true });
+const does = (todo, next = '') => ({ todo: typeof todo === 'function' ? todo : () => todo, next, asks: false });
+const FIX_THE_CAUSE = does('Read the end of the log and fix the cause (the agent CLI is signed out, the container engine is down, a test hangs).');
+const RESOLVE_THE_CONFLICT = does('Resolve the conflict on the branch, in the files the reason or the details name.');
+const CLEARER_TESTS = asks('The tests could not be settled. Read the gaps in the details and make the ticket clearer there.');
+const prOf = (result) => result.pr ?? 'the pull request';
+export const STOPS = {
+  error: FIX_THE_CAUSE,
+  'fv-not-started': FIX_THE_CAUSE,
+  'fv-crashed': FIX_THE_CAUSE,
+  'fv-interrupted': FIX_THE_CAUSE,
+  'fv-timed-out': FIX_THE_CAUSE,
+  'pr-check-incomplete': FIX_THE_CAUSE,
+  'not-delivered': does('Read what the code host answered and allow it (a branch rule, a permission), or open the pull request by hand.'),
+  'pr-refused': does('The code host refused the text of the pull request. Read what it answered and allow it, or open the pull request by hand.'),
+  'gate-assessment-failed': does('The review gate could not rate the change. Fix the agent CLI it runs on, or turn the gate off.'),
+  'hold-failed': does((result) => `The code host did not confirm the hold. Set ${prOf(result)} to draft by hand.`),
+  'release-unconfirmed': does((result) => `The code host did not confirm the release. Mark ${prOf(result)} as ready for review by hand.`),
+  'ci-unverified': does('Start the checks that never reported (the reason names them), or find out why they do not run.'),
+  'ci-red': asks('Fix the failing checks on the branch, or say in the ticket how to go on with them.'),
+  'ci-flaky': asks('Fix the tests that pass only on a retry, or say in the ticket that a retry is good enough.'),
+  'ci-escalated': asks('The factory could not fix the failing checks. Fix them on the branch, or say in the ticket how to go on.'),
+  'ci-conflict': RESOLVE_THE_CONFLICT,
+  'merge-conflict': RESOLVE_THE_CONFLICT,
+  'needs-decision': asks('Write the answer to the question in the details into the ticket.'),
+  blocked: asks('Answer the open question in the ticket, finish the blocker, or take the secret out of the worktree: the reason says which.'),
+  'plan-rejected': asks('Split the ticket, or make it clearer.'),
+  'pair-exhausted': asks('Read the rounds in the details. Make the ticket clearer there, or fix the code on the branch.'),
+  unresolved: asks('Read what the checks still ask for in the details. Change the ticket, or fix the code on the branch.'),
+  'no-changes': asks('The run changed no code. Close the ticket if it is done already, or say in it what is missing.'),
+  'review-escalated': asks('Read what the review still asks for in the details. Change the ticket, or fix the code on the branch.'),
+  'fv-product-bug': asks('The tests contradict the code. Fix the code on the branch if they match the ticket, else correct the ticket.'),
+  'fv-escalated': CLEARER_TESTS,
+  'fv-blocked-on-plan': CLEARER_TESTS,
+  'rule-unproved': asks('A business rule was not proved. Change the code, approve a change to the rule, or prove it by hand.'),
+  'pr-check-escalated': asks('Read the findings in the details. Fix them on the branch, or say in the ticket why one is out of scope.'),
+  'demo-video-blocked': asks('The bug could not be shown before its fix. Correct the steps to reproduce it in the ticket.'),
+  'fv-reverify-failed': asks('Tests that passed before fail with the other tickets of the unit. Read them in the details, then fix the code or the ticket.'),
+  'epic-fv': asks('The journeys across the tickets of the epic failed. Read them in the details, then fix the code or the ticket.'),
+  limit: does('The run used up its budget. Read in the log what used it, and raise the limit the reason names if the ticket is just large.', 'The next run goes on where this one stopped.'),
+  'model-policy': does('Allow the model or the CLI the reason names, or choose another one.', 'The next run goes on where this one stopped.'),
+  'no-disk': does('`factory prune --dry-run` lists what the factory holds. Free the disk space the reason names.'),
+  'held-up': does('This ticket waits for the one the reason names. Finish that one, move it back to Ready, or close it.'),
+  undelivered: does('No part of the run took this ticket up.', 'Run its epic again after that.'),
+};
+const stopOf = (outcome) => STOPS[outcome] ?? STOPS[/^(epic-fv|limit)-/.exec(outcome ?? '')?.[1]];
+
 const MECHANICAL_REASON = /\b(outage|unavailable|rate.?limit|overloaded|ECONN\w*|ETIMEDOUT|timed out|crashed|exited \d+ without a result|killed)\b/i;
 
 export function isMechanical(result) {
   const outcome = result?.outcome ?? null;
   if (!outcome) return true;
-  if (MECHANICAL.has(outcome)) return true;
-  // A failure with escalation notes or findings is about the ticket, whatever the reason text says.
-  if (result.findings?.length) return false;
-  return ['blocked', 'unresolved'].includes(outcome) ? false : MECHANICAL_REASON.test(result.reason ?? '');
+  const stop = stopOf(outcome);
+  if (stop) return !stop.asks;
+  // An outcome without an entry with findings is about the ticket, whatever the reason text says.
+  return !result.findings?.length && MECHANICAL_REASON.test(result.reason ?? '');
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -157,19 +209,19 @@ export function normalizeQuestions(raw, { max = DEFAULTS.maxQuestions } = {}) {
   return out;
 }
 
-// Asks the escalation-questions agent. Never throws: { questions, mechanical, error }.
+// Asks the escalation-questions agent. Never throws: { questions, error }.
 export function generateQuestions(config, key, result, { runAgent, notes = [], story = null, log = () => {} } = {}) {
-  if (isMechanical(result)) return { questions: [], mechanical: true, error: null };
+  if (isMechanical(result)) return { questions: [], error: null };
   const s = questionSettings(config);
   try {
     const task = questionsTask({ key, result, notes, story: story ? tail(story, s.storyChars) : null, log: logTail(config, result, s.logTailChars), maxQuestions: s.maxQuestions });
     const res = runAgent(config, { name: 'escalation-questions', task, mode: 'read', timeoutSec: s.timeoutSec, usage: { stage: 'board', story: key, step: 'escalation questions' } });
     const raw = res?.ok ? extractResult(res.output ?? '') : null;
-    if (!raw) return { questions: [], mechanical: false, error: res?.ok ? 'the agent returned no AGENT_RESULT' : `the agent ${res?.timedOut ? 'timed out' : `failed (exit ${res?.status})`}` };
-    return { questions: normalizeQuestions(raw, { max: s.maxQuestions }), mechanical: false, error: null };
+    if (!raw) return { questions: [], error: res?.ok ? 'the agent returned no AGENT_RESULT' : `the agent ${res?.timedOut ? 'timed out' : `failed (exit ${res?.status})`}` };
+    return { questions: normalizeQuestions(raw, { max: s.maxQuestions }), error: null };
   } catch (error) {
     log(`${key}: escalation questions not generated: ${error.message}`);
-    return { questions: [], mechanical: false, error: error.message.split('\n')[0] };
+    return { questions: [], error: error.message.split('\n')[0] };
   }
 }
 
@@ -196,7 +248,7 @@ export function failureDetails(result, { host = 'this machine', maxFindings = 20
   const findings = Array.isArray(r.findings) ? r.findings : [];
   if (findings.length) {
     lines.push('**Findings**', '');
-    for (const f of findings.slice(0, maxFindings)) lines.push(`- ${findingText(f)}`);
+    for (const f of findings.slice(0, maxFindings)) lines.push(withClosedCode(`- ${findingText(f)}`));
     if (findings.length > maxFindings) lines.push(`- ... and ${findings.length - maxFindings} more`);
     lines.push('');
   }
@@ -236,17 +288,20 @@ export function renderReviewComment({ key, kind, round = 1, intro, questions, de
 
 export const RESOLVED_LINE = "- [ ] **Resolved**: I've answered the questions; re-queue this ticket";
 
-// Renders the failure comment. `questions` from normalizeQuestions; `notes` from escalationNotes.
-export function renderEscalationComment(config, { key, result = {}, questions = [], notes = [], round = 1, host, mechanical = false, questionsError = null, putOff = [], maxNoteChars = DEFAULTS.noteChars }) {
+// Renders the failure comment. `questions` from normalizeQuestions; `notes` from escalationNotes; `isHandsOff`: the ticket is in
+// a status that belongs to people.
+export function renderEscalationComment(config, { key, result = {}, questions = [], notes = [], round = 1, host, isHandsOff = false, questionsError = null, putOff = [], maxNoteChars = DEFAULTS.noteChars }) {
   const blocked = config.board.blockedLabel;
-  const lines = [`The pipeline stopped: **${result.outcome ?? 'no result'}**${result.reason ? ` (${result.reason})` : ''}.${round > 1 ? ` (Round ${round}; earlier answers are under **Decisions** in the issue body.)` : ''}`, ''];
-  // A ticket skipped because a blocker failed did not run at all: its blocker holds the decision.
-  const blocker = result.outcome === 'skipped' ? /^blocker (\S+)/.exec(result.reason ?? '')?.[1] ?? null : null;
-  if (blocker) lines.push(`This ticket did not run: its blocker **${blocker}** did not finish. There is nothing to decide here. Resolve ${blocker} first, then tick **Resolved** to re-queue this ticket with it.`, '');
-  else if (questions.length) lines.push(`I need ${questions.length} decision${questions.length > 1 ? 's' : ''} from you. Tick one answer per question; for **${OTHER_ANSWER}**, reply in a new comment that starts with \`Qn:\` (for example \`Q1: ...\`).`, '');
-  else if (mechanical) lines.push('This looks like a mechanical failure (crash, timeout or agent outage): there is nothing to decide. Fix the cause if there is one, then tick **Resolved** to re-queue the ticket.', '');
-  else if (questionsError) lines.push(`I could not prepare questions (${questionsError}). Read the details, fix or decide what is needed (write it in a comment), then tick **Resolved** to re-queue the ticket.`, '');
-  else lines.push('No decision is needed from you. Read the details, fix what is needed, then tick **Resolved** to re-queue the ticket.', '');
+  const lines = [withClosedCode(`The pipeline stopped: **${result.outcome ?? 'no result'}**${result.reason ? ` (${result.reason})` : ''}.${round > 1 ? ` (Round ${round}; earlier answers are under **Decisions** in the issue body.)` : ''}`), ''];
+  if (questions.length) lines.push(`I need ${questions.length} decision${questions.length > 1 ? 's' : ''} from you. Tick one answer per question; for **${OTHER_ANSWER}**, reply in a new comment that starts with \`Qn:\` (for example \`Q1: ...\`).`, '');
+  else {
+    const stop = stopOf(result.outcome);
+    const todo = stop?.todo(result) ?? 'Read the details, and fix or decide what is needed.';
+    lines.push(`${questionsError ? `I could not prepare questions (${questionsError}). ` : ''}${todo}${isHandsOff ? '' : ' Then tick **Resolved** to re-queue the ticket.'}${stop?.next ? ` ${stop.next}` : ''}`, '');
+  }
+  const ready = config.board.columns.ready;
+  // The factory may not record answers on such a ticket, so no box says that it does.
+  if (isHandsOff) lines.push(`The factory changes nothing on a ticket in this status. When this is settled, move the ticket back to **${ready}** and run it again.`, '');
   for (const q of questions) lines.push(...questionLines(q));
   if (putOff.length) lines.push('Put off by a worth-it checkpoint of the review, and on no pull request yet:', '', ...putOff, '');
   const details = failureDetails(result, { host });
@@ -256,14 +311,25 @@ export function renderEscalationComment(config, { key, result = {}, questions = 
   for (const n of notes) lines.push(`#### Escalation note: ${n.stage}`, '', fence(tail(n.text, maxNoteChars), 'markdown'), '');
   if (details) lines.push(details, '');
   lines.push('</details>', '');
-  lines.push(`When you tick **Resolved**, the board-escalation-resolve workflow checks the answers, swaps \`${blocked}\` for \`${resolvedLabel(config)}\` and records them under **Decisions** in the issue body; the next \`board sync\` moves the card back to ${config.board.columns.ready} and the next run gets them as binding requirements. (Adding the \`${resolvedLabel(config)}\` label by hand does the same, without recording answers.)`, '');
-  lines.push(RESOLVED_LINE, '');
+  if (!isHandsOff) lines.push(`When you tick **Resolved**, the board-escalation-resolve workflow checks the answers, swaps \`${blocked}\` for \`${resolvedLabel(config)}\` and records them under **Decisions** in the issue body; the next \`board sync\` moves the card back to ${ready} and the next run gets them as binding requirements. (Adding the \`${resolvedLabel(config)}\` label by hand does the same, without recording answers.)`, '', RESOLVED_LINE, '');
   lines.push(encodeEscalationMarker({ key, round, questions: questions.map(markerQuestion) }));
   return lines.join('\n');
 }
 
-// The round of the next failure comment: one more than the escalation comments already on the issue.
-export const nextRound = (comments) => Math.max(0, ...comments.map((c) => parseEscalationMarker(c.body)?.round ?? 0)) + 1;
+// The round of the next failure comment: one more than any on the ticket, in its comments or its recorded answers (a
+// comment that was overtaken is gone). A round a comment only holds free (roundMarker) is still the next one.
+export function nextRound(comments, body = '') {
+  const said = comments.map((c) => parseEscalationMarker(c.body)).filter(Boolean).map((m) => m.round - (m.free ? 1 : 0));
+  return Math.max(0, ...said.filter(Number.isFinite), ...decisionRounds(body).keys()) + 1;
+}
+
+// For a comment that asks nothing, on a ticket that had rounds: an engine that counts the rounds of the comments alone, and
+// replaces a whole round of answers, then takes a later number. Not below an owner review: its marker has to stay the latest.
+export function roundMarker(key, comments, body) {
+  const latest = comments.map((c) => parseEscalationMarker(c.body)).findLast(Boolean);
+  const round = nextRound(comments, body);
+  return latest?.kind || round === 1 ? null : encodeEscalationMarker({ key, round, questions: [], free: true });
+}
 
 // ---------------------------------------------------------------------------------------------
 // Reading the answers
@@ -275,10 +341,7 @@ export function parseAnswers(body) {
   const out = { resolved: false, questions: {} };
   let q = null;
   let skip = false;
-  let fenced = false;
-  for (const line of String(body ?? '').replace(/\r\n/g, '\n').split('\n')) {
-    if (/^\s*(```|~~~)/.test(line)) fenced = !fenced;
-    if (fenced) continue;
+  for (const line of linesOutsideCode(body)) {
     if (/^\s*<details\b/i.test(line)) skip = true;
     if (/<\/details>/i.test(line)) {
       skip = false;
@@ -365,7 +428,14 @@ const D_END = '<!-- pipeline-decisions:end -->';
 const D_INTRO = "A human's answers to the pipeline's escalation questions. Later runs give them to every agent as binding requirements.";
 
 const oneLine = (s) => String(s).replace(/\s+/g, ' ').trim();
-const answerLine = (a) => `- **${a.id}. ${oneLine(a.title)}** ${a.other ? `${OTHER_ANSWER}: ${oneLine(a.text)}` : `${a.choice}. ${oneLine(a.text)}`}`;
+const questionOf = (a) => `- **${a.id}. ${oneLine(a.title)}**`;
+const spoken = (choice, text) => (choice === OTHER_ANSWER ? `${OTHER_ANSWER}: ${text}` : `${choice}. ${text}`);
+const answerLine = (a) => `${questionOf(a)} ${oneLine(a.said ?? spoken(a.choice, a.text))}`;
+const UNCONFIRMED = ' (ticked, not confirmed with Resolved)';
+// A tracker may split the markup of a title with code in it: `**Q1. Keep **`x`**?**`.
+const withoutMarkup = (s) => s.replace(/[*_`\\]/g, '').replace(/\s+/g, ' ');
+const answersSame = (line, answer) => withoutMarkup(line).startsWith(withoutMarkup(questionOf(answer)));
+const isConfirmedAnswer = (line) => /^- \**Q\d+\b/.test(line) && !line.endsWith(UNCONFIRMED);
 
 function parseRounds(inner) {
   const rounds = new Map();
@@ -383,23 +453,57 @@ export function extractDecisions(body) {
   const inner = b.slice(start + D_BEGIN.length, end).trim();
   return parseRounds(inner).size ? inner : null;
 }
+const decisionRounds = (body) => parseRounds(extractDecisions(body) ?? '');
 
-// Adds (or replaces) round `round` of the decisions section. Idempotent: the same answers for the same
-// round leave the body unchanged. Returns the new body.
-export function upsertDecisions(body, { round, by, at, answers, note = null }) {
+// Adds answers (or a note) to round `round` of the decisions section, and returns the new body. No line is lost: an answer
+// replaces only an earlier one to the same question. `by` is who confirmed the answers with Resolved: without one (a stop
+// that goes, whose ticks are read) a confirmed line stays as it is, and only somebody's answer changes who confirmed a round.
+// Idempotent: a round that already says all of it leaves the body unchanged.
+export function upsertDecisions(body, { round, by, at, answers, note = null, confirmed = true }) {
   const b = String(body ?? '').replace(/\r\n/g, '\n');
   const start = b.indexOf(D_BEGIN);
   const end = start < 0 ? -1 : b.indexOf(D_END, start);
-  const rounds = start >= 0 && end >= 0 ? parseRounds(b.slice(start + D_BEGIN.length, end)) : new Map();
-  const lines = answers.map(answerLine);
-  if (note) lines.push(`- ${oneLine(note)}`);
-  const existing = rounds.get(round);
-  // Same answers: keep the recorded who/when.
-  if (existing && existing.split('\n').filter((l) => l.startsWith('- ')).join('\n') === lines.join('\n')) return b;
-  rounds.set(round, [`### Round ${round} (resolved by @${by ?? 'unknown'}, ${at})`, '', ...(lines.length ? lines : ['- (no questions; re-queued)'])].join('\n'));
+  const rounds = decisionRounds(b);
+  const [heading, ...said] = (rounds.get(round) ?? '').split('\n').filter((l) => l.trim());
+  // Some trackers give their lists back with `*`.
+  const before = said.map((l) => l.replace(/^\* /, '- '));
+  const lines = [...before];
+  for (const answer of answers) {
+    const line = answerLine(answer) + (confirmed ? '' : UNCONFIRMED);
+    const earlier = lines.findIndex((l) => answersSame(l, answer));
+    if (earlier < 0) lines.push(line);
+    else if (by || lines[earlier].endsWith(UNCONFIRMED)) lines[earlier] = line;
+  }
+  if (note && !lines.includes(`- ${oneLine(note)}`)) lines.push(`- ${oneLine(note)}`);
+  // Nothing new: keep the recorded who/when.
+  if (heading && lines.join('\n') === before.join('\n')) return b;
+  const isStillTheirs = before.some(isConfirmedAnswer) && !(by && answers.length);
+  rounds.set(round, [isStillTheirs ? heading : `### Round ${round} (${confirmed ? `resolved by @${by ?? 'unknown'}` : 'not resolved'}, ${at})`, '', ...(lines.length ? lines : ['- (no questions; re-queued)'])].join('\n'));
   const section = [D_BEGIN, '## Decisions', '', D_INTRO, '', [...rounds.keys()].sort((x, y) => x - y).map((k) => rounds.get(k)).join('\n\n'), D_END].join('\n');
   if (start >= 0 && end >= 0) return `${b.slice(0, start)}${section}${b.slice(end + D_END.length)}`;
   return `${b.trimEnd()}\n\n${section}\n`;
+}
+
+// What a person ticked on a stop that is about to go, in its own round under Decisions. What Resolved confirmed is there
+// already. `later`: the comments after it, for the `Qn:` replies. Throws when the ticket does not take it.
+export function recordTickedAnswers(config, number, comment, later) {
+  const marker = parseEscalationMarker(comment.body);
+  const parsed = parseAnswers(comment.body);
+  // A `Qn:` below the next stop answers that one.
+  const next = later.map((c) => parseEscalationMarker(c.body)).findIndex((m) => m && !m.free);
+  const replies = otherReplies(next < 0 ? later : later.slice(0, next));
+  const answers = (marker?.questions ?? []).flatMap(({ id, reply = [] }) => {
+    const ticked = (parsed.questions[id]?.options ?? []).filter((o) => o.checked);
+    if (!ticked.length) return [];
+    const answer = replies[id]?.text ?? 'no reply';
+    const said = (o) => spoken(o.id, o.id === OTHER_ANSWER ? answer : o.text + (reply.includes(o.id) ? `: ${answer}` : ''));
+    return [{ id, title: parsed.questions[id].title, said: ticked.map(said).join(' / ') }];
+  });
+  if (!answers.length) return;
+  const { tickets } = trackerFor(config);
+  const was = tickets.get(number)?.body ?? '';
+  const body = upsertDecisions(was, { round: marker.round ?? 1, at: nowIso(), answers, confirmed: parsed.resolved });
+  if (body !== was.replace(/\r\n/g, '\n')) tickets.update(number, { body });
 }
 
 // Carries the decisions section of `from` (the issue body on GitHub) over to a re-rendered body.
@@ -424,7 +528,7 @@ export function readIssue(config, number) {
   return { number: t?.id ?? Number(number), title: t?.title ?? '', body: t?.body ?? '', labels: t?.labels ?? [], comments };
 }
 
-function addLabelCreating(config, number, label) {
+export function addLabelCreating(config, number, label) {
   const tracker = trackerFor(config);
   try {
     tracker.tickets.update(number, { labels: { add: [label] } });
@@ -445,12 +549,10 @@ function postRecord(config, number, record, publisher) {
 }
 const removeLabel = (config, number, label) => trackerFor(config).tickets.update(number, { labels: { remove: [label] } });
 
-const summarize = (answers) => answers.map((a) => (a.other ? `${a.id} → "${oneLine(a.text).slice(0, 80)}${oneLine(a.text).length > 80 ? '…' : ''}"` : `${a.id} → ${a.choice}`)).join(', ');
-
 // An older failure comment without questions: the label alone re-queues it.
 function resolveWithoutMarker(config, issue, viaLabel) {
   if (!viaLabel) return { status: 'no-escalation' };
-  if (issue.labels.includes(config.board.blockedLabel)) removeLabel(config, issue.number, config.board.blockedLabel);
+  removeLabel(config, issue.number, config.board.blockedLabel);
   return { status: 'resolved', round: null, answers: [], missing: [] };
 }
 
@@ -460,6 +562,8 @@ function resolveWithoutMarker(config, issue, viaLabel) {
 // comment); `viaLabel`: a human added `escalation-resolved` by hand. Returns { status, ... }.
 export function resolveCheck(config, number, { actor = null, comment = null, viaLabel = false, now = nowIso(), reviews = {}, deliveryDeps } = {}) {
   const issue = readIssue(config, number);
+  // The label answers an open question only: board sync adds it too, to a ticket that waited for another one.
+  if (viaLabel && !issue.labels.includes(config.board.blockedLabel)) return { status: 'already-resolved' };
   const idx = issue.comments.findLastIndex((c) => parseEscalationMarker(c.body));
   if (idx < 0) return resolveWithoutMarker(config, issue, viaLabel);
   const c = issue.comments[idx];
@@ -469,10 +573,10 @@ export function resolveCheck(config, number, { actor = null, comment = null, via
   const resolved = resolvedLabel(config);
   const evaluation = evaluateAnswers(marker, c.body, issue.comments.slice(idx + 1));
   if (!viaLabel && !evaluation.resolved) return { status: 'not-ticked' };
-  if (issue.labels.includes(resolved) && !issue.labels.includes(blocked) && !viaLabel) return { status: 'already-resolved' };
+  if (issue.labels.includes(resolved) && !issue.labels.includes(blocked)) return { status: 'already-resolved' };
   if (!evaluation.complete && !viaLabel) {
     if (c.id) trackerFor(config).tickets.editComment(issue.number, c.id, untickResolved(c.body));
-    replyWith(config, issue.number, [`⚠️ Not resolved yet${actor && !isBot(actor) ? `, @${actor}` : ''}:`, '', ...evaluation.missing.map((m) => `- ${m}`), '', 'I unticked **Resolved**. Answer the questions above, then tick it again.'].join('\n'));
+    replyWith(config, issue.number, [`⚠️ Not resolved yet${actor && !isBot(actor) ? `, @${actor}` : ''}:`, '', ...evaluation.missing.map((m) => `- ${m}`), '', 'I unticked **Resolved**. Answer the questions above, then tick it again.', '', REPLY_MARKER].join('\n'));
     return { status: 'incomplete', missing: evaluation.missing };
   }
   const round = marker.round ?? 1;
@@ -481,10 +585,9 @@ export function resolveCheck(config, number, { actor = null, comment = null, via
   const body = upsertDecisions(issue.body, { round, by, at: now, answers: evaluation.answers, note });
   if (body !== issue.body.replace(/\r\n/g, '\n')) trackerFor(config).tickets.update(issue.number, { body });
   if (reviews[marker.kind]) return finishReview(config, issue, { marker, evaluation, by, now, round, apply: reviews[marker.kind], deliveryDeps });
-  if (issue.labels.includes(blocked)) removeLabel(config, issue.number, blocked);
+  // This order: a tracker that fails in between leaves the ticket for the next try.
   if (!issue.labels.includes(resolved)) addLabelCreating(config, issue.number, resolved);
-  const decided = evaluation.answers.length ? ` Decisions recorded: ${summarize(evaluation.answers)}.` : '';
-  replyWith(config, issue.number, `✅ Resolved by @${by}.${decided} The ticket goes back to ${config.board.columns.ready} at the next \`board sync\` and re-runs with these answers.`);
+  if (issue.labels.includes(blocked)) removeLabel(config, issue.number, blocked);
   return { status: 'resolved', round, answers: evaluation.answers, missing: evaluation.missing };
 }
 
@@ -515,11 +618,11 @@ function finishReview(config, issue, { marker, evaluation, by, now, round, apply
 }
 
 // The whole failure comment for `board fail`: notes, questions (or none), round. Never throws for the
-// questions step; `comments` are the issue's comments (for the round).
-export function failureComment(config, key, result, { runAgent, comments = [], story = null, host = 'this machine', log = () => {} } = {}) {
+// questions step; `comments` and `body` are the ticket's (for the round).
+export function failureComment(config, key, result, { runAgent, comments = [], body = '', isHandsOff = false, story = null, host = 'this machine', log = () => {} } = {}) {
   const notes = escalationNotes(config, key, result ?? {});
   const q = generateQuestions(config, key, result ?? {}, { runAgent, notes, story, log });
-  return renderEscalationComment(config, { key, result: result ?? {}, questions: q.questions, notes, round: nextRound(comments), host, mechanical: q.mechanical, questionsError: q.error, putOff: result?.pr ? [] : putOffLines(config, key, result) });
+  return renderEscalationComment(config, { key, result: result ?? {}, questions: q.questions, notes, round: nextRound(comments, body), isHandsOff, host, questionsError: q.error, putOff: result?.pr ? [] : putOffLines(config, key, result) });
 }
 
 // What the ticket's worth-it checkpoints put off, from the records of its worktree. Without a PR no other place lists it.
@@ -528,36 +631,4 @@ function putOffLines(config, key, result) {
   const { followUps, dropped } = leftToPeople({ ...config, root, metricsDir: setting(config, 'metricsDir') }, [key]);
   const line = (u) => `${u.title} (${u.id}: ${u.reason})`.replace(/\s+/g, ' ');
   return [...followUps.filter((u) => String(u.id).startsWith('LATER-')).map((u) => `- ${line(u)}`), ...dropped.map((u) => `- Dropped: ${line(u)}`)];
-}
-
-// The same decision on the PR (council C7: a decision a person must make never exists only on local disk or only on
-// the ticket). Answers stay on the ticket: the copy has no marker and no Resolved box.
-export function prDecisionComment({ key, issue = null, body }) {
-  const text = String(body ?? '')
-    .replace(/<!-- pipeline-escalation:[\s\S]*?-->\n?/g, '')
-    .split('\n')
-    .filter((l) => l.trim() !== RESOLVED_LINE.trim())
-    .join('\n')
-    .trim();
-  return [`## Needs a person's decision: ${key}${issue ? ` (#${issue})` : ''}`, '', `The pipeline stopped ${key}; this PR must not be merged until the ticket's owner decides. Answer on the ticket${issue ? ` (#${issue})` : ''}, where the Resolved box re-queues it.`, '', text, ''].join('\n');
-}
-
-// A failure reported for a ticket already waiting in Failed is a new decision when it stops for something else (another
-// outcome or reason) than the ticket's latest open stop (council C12: a CI gate found a retry-only pass on a PR whose
-// ticket was waiting on an earlier red CI; the ticket kept saying "no decision is needed" while the PR said the options
-// were on the ticket). Returns the comment to post on the ticket, or null when it is the same stop again.
-const firstLine = (t) => String(t ?? '').split('\n')[0].trim();
-export function supersedingStop({ body, issueComments = [] }) {
-  const latest = [...issueComments].reverse().find((c) => /^The pipeline stopped/.test(String(c ?? '')));
-  if (!latest || firstLine(latest) === firstLine(body)) return null;
-  return `${firstLine(body)}\n\n_This replaces the earlier stop on this ticket (${firstLine(latest).replace(/^The pipeline stopped:?\s*/, '').slice(0, 160)}); answer this one._\n${String(body).split('\n').slice(1).join('\n')}`;
-}
-
-// What board fail posts on the PR: the new decision when the card moved to Failed; when the card was already in Failed
-// (still waiting for its owner), the ticket's latest open decision, once (a PR that has it already gets nothing).
-export function decisionForPr({ key, issue = null, applied, body, issueComments = [], prComments = [] }) {
-  if (applied) return prDecisionComment({ key, issue, body });
-  if (prComments.some((c) => String(c).startsWith(`## Needs a person's decision: ${key}`))) return null;
-  const open = [...issueComments].reverse().find((c) => /^The pipeline stopped/.test(String(c ?? '')));
-  return prDecisionComment({ key, issue, body: open ?? body });
 }

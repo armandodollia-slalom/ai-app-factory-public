@@ -18,7 +18,7 @@ import { LANES, TrackerError, UnsupportedError, boardItem, expandEnv, laneNames,
 import { metaFor } from '../ticket-format.mjs';
 
 export const LINEAR_TYPES = { epic: 'Epic', story: 'Story', bug: 'Bug', spike: 'Spike' };
-export const CAPABILITIES = { boardLanes: true, customFields: false, parentChild: true, attachments: 'partial', commentEdit: true, bodyHistory: false, archive: true, labels: true, assignees: 'partial' };
+export const CAPABILITIES = { boardLanes: true, customFields: false, parentChild: true, attachments: 'partial', commentEdit: true, commentDelete: true, bodyHistory: false, archive: true, labels: true, assignees: 'partial' };
 const META_SUFFIX = '#factory-ticket';
 const ISSUE = 'id identifier title description url updatedAt state { id name type } labels { nodes { id name } } assignee { id name email displayName } parent { identifier } team { id key } attachments { nodes { id url title metadata } }';
 
@@ -173,7 +173,7 @@ export function linearTracker(config, { send } = {}) {
     const p = gql('query($id: String!) { issue(id: $id) { id } }', { id: idOf(parent) }).issue?.id;
     gql('mutation($id: String!, $input: IssueUpdateInput!) { issueUpdate(id: $id, input: $input) { success } }', { id: c.raw.id, input: { parentId: p } });
   }
-  const comments = (id) => pages('issue.comments', 'query($id: String!, $after: String) { issue(id: $id) { comments(first: 100, after: $after) { nodes { id body url createdAt user { displayName email } } pageInfo { hasNextPage endCursor } } } }', { id: idOf(id) }).map((c) => ({ id: c.id, author: c.user?.email ?? c.user?.displayName ?? null, body: c.body ?? '', createdAt: c.createdAt ?? null, url: c.url ?? null })).sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)));
+  const comments = (id) => pages('issue.comments', 'query($id: String!, $after: String) { issue(id: $id) { comments(first: 100, after: $after) { nodes { id body url createdAt user { displayName email } parent { id } } pageInfo { hasNextPage endCursor } } } }', { id: idOf(id) }).map((c) => ({ id: c.id, author: c.user?.email ?? c.user?.displayName ?? null, body: c.body ?? '', createdAt: c.createdAt ?? null, url: c.url ?? null, ...(c.parent ? { parent: c.parent.id } : {}) })).sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)));
   function comment(id, body, { marker = null } = {}) {
     const existing = marker ? comments(id).filter((c) => c.body.includes(marker)).at(-1) : null;
     if (existing) {
@@ -185,6 +185,8 @@ export function linearTracker(config, { send } = {}) {
     return { id: c?.id ?? null, url: c?.url ?? null };
   }
   const editComment = (_id, commentId, body) => gql('mutation($id: String!, $input: CommentUpdateInput!) { commentUpdate(id: $id, input: $input) { success } }', { id: commentId, input: { body } });
+  // The replies to a comment go with it.
+  const deleteComment = (_id, commentId) => gql('mutation($id: String!) { commentDelete(id: $id) { success } }', { id: commentId });
   const link = (id, { url, title }) => gql('mutation($issueId: String!, $url: String!, $title: String) { attachmentLinkURL(issueId: $issueId, url: $url, title: $title) { success } }', { issueId: get(id)?.raw?.id, url, title: title ?? 'Pull request' });
   const attachments = (id) => (get(id)?.raw?.attachments?.nodes ?? []).filter((a) => !String(a.url).endsWith(META_SUFFIX)).map((a) => ({ name: a.title ?? a.url, url: a.url }));
 
@@ -252,7 +254,7 @@ export function linearTracker(config, { send } = {}) {
       return { login: v?.email ?? v?.name ?? null, id: v?.id ?? null };
     },
     tickets: {
-      get, find, list, search, create, update, children, parent: parentOf, setParent, comment, comments, editComment, link, attachments,
+      get, find, list, search, create, update, children, parent: parentOf, setParent, comment, comments, editComment, deleteComment, link, attachments,
       attach: () => {
         throw new UnsupportedError('Linear files are uploaded through its signed upload flow, which the factory does not use: mockups are linked from the repository\'s assets branch');
       },

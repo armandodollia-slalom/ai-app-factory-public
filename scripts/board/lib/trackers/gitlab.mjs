@@ -23,7 +23,7 @@ import { LANES, TrackerError, UnsupportedError, boardItem, expandEnv, keyFromLab
 import { metaFor } from '../ticket-format.mjs';
 
 export const GITLAB_TYPES = { epic: 'epic', story: 'story', bug: 'bug', spike: 'spike' };
-export const CAPABILITIES = { boardLanes: true, customFields: false, parentChild: 'partial', attachments: 'partial', commentEdit: true, bodyHistory: false, archive: false, labels: true, assignees: true };
+export const CAPABILITIES = { boardLanes: true, customFields: false, parentChild: 'partial', attachments: 'partial', commentEdit: true, commentDelete: true, bodyHistory: false, archive: false, labels: true, assignees: true };
 const META = /\n*<!-- factory-ticket:([A-Za-z0-9+/=]+) -->\s*$/;
 const PARENT = 'factory-parent-';
 
@@ -160,6 +160,7 @@ export function gitlabTracker(config, { send } = {}) {
     return { id: note?.id ?? existing?.id, url: `${base}/${project}/-/issues/${n}#note_${note?.id ?? existing?.id}` };
   }
   const editComment = (id, commentId, body) => call('PUT', `${P}/issues/${iid(id)}/notes/${commentId}`, { body });
+  const deleteComment = (id, commentId) => call('DELETE', `${P}/issues/${iid(id)}/notes/${commentId}`);
   function attach(id, { name, data, file }) {
     const bytes = data ?? fs.readFileSync(file);
     const boundary = `factory${Date.now()}`;
@@ -175,7 +176,8 @@ export function gitlabTracker(config, { send } = {}) {
     if (dest) fs.writeFileSync(dest, res.body);
     return res.body;
   }
-  const link = (id, { url, title }) => comment(id, `${title ?? 'Pull request'}: ${url}`, { marker: `<!-- factory-link:${url} -->` });
+  // GitLab has no link to a page elsewhere: the ready comment names the pull request.
+  const link = () => {};
 
   // A move swaps the lane labels; `done` closes the issue, any other lane reopens it.
   function move(id, lane) {
@@ -257,7 +259,7 @@ export function gitlabTracker(config, { send } = {}) {
       const me = call('GET', '/user');
       return { login: me.username, id: me.id };
     },
-    tickets: { get, find, list, search, create, update, children, parent: parentOf, setParent, comment, comments, editComment, attach, attachments, download, link, history: () => { throw new UnsupportedError('GitLab\'s API gives no earlier versions of a description: the cached history folder (.factory/state/board/<KEY>/history) is used instead'); } },
+    tickets: { get, find, list, search, create, update, children, parent: parentOf, setParent, comment, comments, editComment, deleteComment, attach, attachments, download, link, history: () => { throw new UnsupportedError('GitLab\'s API gives no earlier versions of a description: the cached history folder (.factory/state/board/<KEY>/history) is used instead'); } },
     labels: {
       ensure(name, { color = 'ededed', description = '' } = {}) {
         try {

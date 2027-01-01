@@ -98,8 +98,14 @@ test('a PR is marked ready only by afterOpen, once its checks are green', () => 
   const fn = src.slice(src.indexOf('export async function afterOpen('));
   // ADV-31: on green every hold not yet released is released (a failed or unconfirmed one included).
   // A bug PR is released only when the PR's change on the host is the one rated (rated again first when it changed).
-  assert.match(fn, /if \(ci\.state === 'success' && holds\.some\(\(h\) => !h\.to\) && !onGreen\) \{[\s\S]*?if \(isBug && \(!current \|\| current !== ratedDiff\)\) \{[\s\S]*?if \(failed\) return failed;\s*\}\s*releaseAll\(\);/, 'released only on green, on a rated change');
+  assert.match(fn, /if \(ci\.state === 'success' && !deliveryDecision\(ci\) && holds\.some\(\(h\) => !h\.to\) && !onGreen\) \{[\s\S]*?if \(isBug && \(!current \|\| current !== ratedDiff\)\) \{[\s\S]*?if \(failed\) return failed;\s*\}\s*const isReleased = releaseAll\(\);/, 'released only on green, on a rated change, with nothing left to decide');
   assert.equal((fn.match(/\brelease\(h\)/g) ?? []).length, 1, 'release() is called only from releaseAll');
+});
+
+test('a standalone ticket\'s PR is linked to it at the open, by the board command that says nothing on the ticket', () => {
+  const src = fs.readFileSync(path.join(root, 'scripts/implement/lib/implement.mjs'), 'utf8');
+  const fn = src.slice(src.indexOf('function storyDelivery('), src.indexOf('\n}\n', src.indexOf('function storyDelivery(')));
+  assert.match(fn, /onOpen = \(url\) => boardEvent\(worktree, key, \['link', key, '--pr', url\]\)/);
 });
 
 test('no setting brings back an open before the work and CI are done', async () => {
@@ -154,7 +160,7 @@ test('an open PR on hold is delivered without a second open: proven, body refres
   };
   const held = [{ mode: 'draft', from: new Date(Date.now() - 1000).toISOString(), why: 'reopened' }];
   const out = await deliverFinished(config, config, { id: 'BUG-9', keys: ['BUG-9'], label: 'BUG-9', branch: 'feat/bug-9', worktree: dir, base: 'main', title: 't', body: 'Implements BUG-9.\n\n- Test plan and automated tests: verified\n', isBug: true, existingPr: pr, holds: held, readyAt: '2026-11-01T00:00:00.000Z', io, open: () => assert.fail('an open PR is never opened again') });
-  assert.deepEqual(order, ['push', 'branch-ci', 'sync', 'assess', 'update-body', 'gate', 'pr-ci:0', 'ready']);
+  assert.deepEqual(order, ['push', 'branch-ci', 'sync', 'assess', 'update-body', 'gate', 'pr-ci:0', 'ready', 'pr-ci:0']);
   assert.equal(out.pr, pr);
   assert.ok(out.holds[0].to, 'released');
 });

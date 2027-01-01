@@ -112,7 +112,7 @@ function delivery(t, { threads = [EMPTY_SPEC, LOOSE_ASSERT], accounts = [BOT], m
   };
   const config = { root, stateDir: '.factory/state', metricsDir: '.factory/metrics', implement: { ci: { maxFixRounds, commentAccounts: accounts } }, project: { languages: [] }, host: { type: 'github', repo: 'acme/shop' }, ci: { provider: 'github-actions' } };
   s.config = config;
-  s.run = () => afterOpen(config, config, { id: 'X-1', keys: ['X-1'], label: 'X-1', prUrl: PR, branch: 'feat/x-1', worktree: root, base: 'main', isBug: false, result: { outcome: 'done' }, readyAt: s.rec.readyAt ?? readyAt, holds: s.rec.holds ?? s.holds, save: (p) => Object.assign(s.rec, structuredClone(p)), load: () => s.rec, io, env: {} });
+  s.run = () => afterOpen(config, config, { id: 'X-1', keys: ['X-1'], label: 'X-1', prUrl: PR, branch: 'feat/x-1', worktree: root, base: 'main', isBug: false, result: { outcome: 'done' }, readyAt: s.rec.readyAt ?? readyAt, holds: s.rec.holds ?? s.holds, save: (p) => Object.assign(s.rec, structuredClone(p)), load: () => s.rec, onReady: async () => (s.onReady?.(), {}), io, env: {} });
   s.thread = (id) => s.threads.find((x) => x.id === id);
   s.replies = (id) => s.thread(id).comments.filter((c) => c.author !== BOT).map((c) => c.body);
   s.left = () => followUpsFromPrBody(s.body).split('\n').filter(Boolean);
@@ -153,6 +153,14 @@ test('a named bot\'s open comments get one fixing round while the PR is held, an
   assert.ok(s.did.indexOf('hold') < s.did.indexOf('fixer') && s.did.indexOf('fixer') < s.did.indexOf('release'), s.did.join(', '));
   assert.ok(s.did.indexOf('wait') < s.did.indexOf('read'), 'read only once the checks are done');
   assert.deepEqual([s.count('fixer'), s.rec.ciFixSpent, s.left()], [1, 1, []]);
+});
+
+test('the ticket hears that the PR is ready only after the bots\' comments got their round and their answers', async (t) => {
+  const s = delivery(t);
+  const told = [];
+  s.onReady = () => told.push([s.count('fixer'), s.thread('71').open, s.thread('72').open, s.draft]);
+  delivered(await s.run(), s);
+  assert.deepEqual(told, [[1, false, false, false]]);
 });
 
 test('the finding names the file, the line and what the bot asks for, its text as data the fixer may disagree with', async (t) => {
@@ -504,7 +512,7 @@ const ASKED = { recheck: { asked: true } };
 test('a delivered PR sent back gets one whole check while it is held, with no account named and no comment open', async (t) => {
   const s = delivery(t, { accounts: [], rec: ASKED, fixer: () => ({}) });
   delivered(await s.run(), s);
-  assert.deepEqual([s.seeds, s.did, s.left()], [[[]], ['wait', 'hold', 'wait', 'fixer', 'committed', 'fixed', 'wait', 'release'], []]);
+  assert.deepEqual([s.seeds, s.did, s.left()], [[[]], ['wait', 'hold', 'wait', 'fixer', 'committed', 'fixed', 'wait', 'release', 'wait'], []]);
   await s.run();
   assert.equal(s.count('fixer'), 1, 'once, also when the run is resumed');
 });
@@ -546,6 +554,29 @@ test('a check that was not accepted still corrects the checks by hand, on the PR
   delivered(await s.run(), s);
   assert.deepEqual([handChecksFromPrBody(s.body), s.corrected], ['- [ ] Sign out', ['X-1']]);
   assert.match(s.left().join('\n'), /^- New check of this pull request \([^\n]*1 problem came back[^\n]*$/);
+});
+
+test('a new check that ends with a question of the owner stops the run once: the PR stays held, and nobody hears that it is ready', async (t) => {
+  // CI is red after it too: no other round runs over an open question.
+  for (const ci of [[], [GREEN, GREEN, RED]]) {
+    const s = delivery(t, { accounts: [], rec: ASKED, ci, fixer: () => ({ verdict: 'QUESTION', questions: [{ id: 'ACC-2-1', title: 'Which page?', question: 'home or profile?' }] }) });
+    s.onReady = () => assert.fail('told that it is ready');
+    const out = await s.run();
+    assert.deepEqual([out.outcome, out.findings[0].id, out.phase, s.draft, s.count('fixer'), s.count('release')], ['needs-decision', 'ACC-2-1', null, true, 1, 0]);
+  }
+});
+
+test('a question of the owner survives the death of the run in the wait after its round', async (t) => {
+  const asks = () => ({ verdict: 'QUESTION', questions: [{ id: 'ACC-2-1', title: 'Which page?', question: 'home or profile?' }] });
+  // A new check, a round on the bots' comments, and one on a red CI.
+  for (const how of [{ accounts: [], rec: ASKED }, {}, { accounts: [], red: true }]) {
+    const s = delivery(t, { ...how, fixer: asks });
+    s.waits.shift = dieAtWait(s, 3, how.red ? [RED, RED] : []);
+    await assert.rejects(s.run(), /the run died/);
+    s.onReady = () => assert.fail('told that it is ready');
+    const out = await s.run();
+    assert.deepEqual([out.outcome, out.findings[0].id, s.draft, s.count('fixer'), s.count('release')], ['needs-decision', 'ACC-2-1', true, 1, 0]);
+  }
 });
 
 test('a check that dies is not run a second time by the resume, which says so', async (t) => {

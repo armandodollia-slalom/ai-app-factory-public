@@ -386,14 +386,14 @@ test('who sits: both councils at unit feature verification, each following its m
   await shot(page, 'sidebar-prcheck-4', 'aside#side');
 });
 
-test('a bug-fix PR on the default delivery path is held for its rating and released when green', async (t) => {
+test('a PR on the default delivery path opens on hold and is released when green', async (t) => {
   const e = evOf(preset('ui-bug'));
   const ready = flow.nodes.find((n) => n.id === 'ready');
   const page = await open(t, WIDE, `${URL_}#${F.encodeHash(flow, preset('ui-bug'), {}, { phase: ready.phase }).slice(1)}`);
   if (!page) return;
   const rows = await page.locator('#graph .row').evaluateAll((els) => els.map((x) => x.dataset.row));
   assert.ok(rows.indexOf('ready') > rows.indexOf('checks') && rows.indexOf('checks') >= 0, `held, then released: ${rows.join(' ')}`);
-  assert.ok((await page.locator('#graph').textContent()).includes(e.edges.find((x) => x.from === 'open' && x.live && x.label.includes('rating')).label), 'the open says it holds the PR');
+  assert.ok((await page.locator('#graph').textContent()).includes(e.edges.find((x) => x.from === 'open' && x.live && x.label.includes('held')).label), 'the open says it holds the PR');
   await shot(page, 'ui-bug-hold-release-1440');
 });
 
@@ -431,10 +431,12 @@ test('"the route in full" lists what the settings allow apart from what the path
   await page.reload();
   assert.match(await page.locator('#route [data-result="released"]').textContent(), /: no$/);
   assert.match(await page.locator('#route [data-result="openedHeld"]').textContent(), /: yes$/);
-  // CI red, then a green fixing round: the PR opens on the head CI proved again, and a PR never held lists no release.
+  // CI red, then a green fixing round: the PR opens on the head CI proved again. A PR never held lists no release.
   await page.goto(`${URL_}#${F.encodeHash(flow, { pr: true }, { branchCi: 'red' }).slice(1)}`);
   await page.reload();
   assert.match(await page.locator('#route [data-result="provenOnBranch"]').textContent(), /: yes$/);
+  await page.goto(`${URL_}#${F.encodeHash(flow, { pr: true, ciWaitEnabled: false }).slice(1)}`);
+  await page.reload();
   assert.equal(await page.locator('#route [data-result="released"]').count(), 0);
   // A check fails after the open: the fixing-round hold is released when green.
   await page.goto(`${URL_}#${F.encodeHash(flow, { pr: true }, { checks: 'failed' }).slice(1)}`);

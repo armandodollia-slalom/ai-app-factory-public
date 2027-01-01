@@ -383,6 +383,9 @@ export function guardAdapter(adapter, kind, ops, { all = false } = {}) {
   return adapter;
 }
 
+// The text agents get: only the harness speaks to people, with a run's result (docs/contributing.md, rule 7).
+export const AGENT_SILENCE_RULE = 'Never write on a ticket or a pull request and ask nobody: put what a person must know in your result.';
+
 // The text agents get: never write a credential anywhere; refer to it by name or place; use the placeholder.
 export const AGENT_SECRET_RULE = [
   '## Secrets (every agent, every CLI)',

@@ -38,6 +38,7 @@ The key is `AB-<id>`; `tracker.keyPrefix` changes the prefix.
 | `parentChild` | yes | nothing to change |
 | `attachments` | yes | nothing to change |
 | `commentEdit` | yes | nothing to change |
+| `commentDelete` | yes | nothing to change |
 | `bodyHistory` | yes | nothing to change |
 | `archive` | no | an abandoned ticket stays in its lane, closed |
 | `labels` | partial | the factory's markers live in its metadata block |

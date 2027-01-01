@@ -2,9 +2,9 @@
 // the bug's reproduction case drives the service through its public interface, inside `reproduction(label, fn)` of the
 // shared e2e fixtures (templates/e2e/fixtures.ts), which records every exchange. It runs against the application built
 // from the merge base, where it must fail inside the reproduction (at its check), and against the fixed branch, where it
-// passes. The harness then posts the ticket's "Reproduction" comment (one comment, edited in place, found by a hidden
-// marker) and writes the PR's "Before the fix / After the fix" section. Requests and responses are inserted verbatim from
-// the recording (after the redaction boundary); only the wording of the steps and of the "what is wrong" lines may come
+// passes. The harness then leaves the "Reproduction" for the ticket's ready comment and writes the PR's
+// "Before the fix / After the fix" section. Requests and responses are inserted verbatim from the recording (after the
+// redaction boundary); only the wording of the steps and of the "what is wrong" lines may come
 // from the demo-narrator agent, and prose that quotes a status, body or value the recording does not hold is refused.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -827,14 +827,6 @@ export function cardValuesIn(exchanges, { env = process.env } = {}) {
   return found;
 }
 
-const readJson = (f) => {
-  try {
-    return JSON.parse(fs.readFileSync(f, 'utf8'));
-  } catch {
-    return null;
-  }
-};
-
 // One exchange as it may be shown: the path and query only (no scheme or host), allow-listed headers, credentials masked
 // by name, payment card data masked (by key in JSON-like, form-encoded, key/value text and XML bodies, card numbers
 // anywhere, and their echoes), every value through the detector, bodies truncated with byte count. Masks are spliced into
@@ -1190,26 +1182,14 @@ export function responseBlock(x) {
   return withNotes(fence([`HTTP ${x.status}`, ...x.responseHeaders.map(([k, v]) => `${k}: ${v}`), ...(x.responseBody ? ['', x.responseBody] : [])].join('\n')), notesOf(x, 'response'));
 }
 
-export const REPRO_MARKER = (key) => `<!-- factory:reproduction:${key} -->`;
-// The ticket's "Reproduction" comment.
-export function reproductionComment(key, ev, prose) {
-  const lines = [REPRO_MARKER(key), '## Reproduction', '', `Recorded on the test stack, on the code this fix starts from${ev.base ? ` (${ev.base.slice(0, 7)})` : ''}. The requests and responses are copied from the recording; credentials are masked.`, '', `1. ${prose.preconditions}`];
+// The "Reproduction" of the ticket's ready comment.
+export function reproductionText(ev, prose) {
+  const lines = ['### Reproduction', '', `Recorded on the test stack, on the code this fix starts from${ev.base ? ` (${ev.base.slice(0, 7)})` : ''}. The requests and responses are copied from the recording; credentials are masked.`, '', `1. ${prose.preconditions}`];
   ev.pairs.forEach((p, i) => {
     lines.push(`${i + 2}. ${prose.steps[i]}`, '', requestBlock(p.before).replace(/^/gm, '   '), '', '   The response:', '', responseBlock(p.before).replace(/^/gm, '   '), '', `   What is wrong: ${prose.wrong[i]}`);
   });
-  lines.push('', `<sub>Written by the factory's demo step${prose.by === 'agent' ? '; the wording by the demo-narrator agent' : ''}. Edited in place on every delivery.</sub>`);
+  lines.push('', `<sub>Written by the factory's demo step${prose.by === 'agent' ? '; the wording by the demo-narrator agent' : ''}.</sub>`);
   return lines.join('\n');
-}
-
-export function commentNote(key, comment, { env = process.env } = {}) {
-  if (!comment) return null;
-  if (!comment.posted) {
-    return `> Note: the Reproduction comment was not posted on ticket ${key}: ${redactText(comment.why || 'unknown error', { env }).text}.`;
-  }
-  if (comment.reduced) {
-    return `> Note: the Reproduction comment on ticket ${key} was shortened by the tracker's refusal fallback (dropped: ${(comment.reduced.dropped ?? []).join(', ') || 'sections'}).`;
-  }
-  return null;
 }
 
 // The PR's "Before the fix / After the fix" section for every backend bug (most important pair first: the first is the
@@ -1233,8 +1213,6 @@ export function evidenceSection(items, s = API_EVIDENCE_DEFAULTS) {
       order.slice(s.maxPairs).forEach((i) => lines.push(...show(i)));
       lines.push('', '</details>');
     }
-    const note = commentNote(it.key, it.comment);
-    if (note) lines.push('', note);
     lines.push('');
   }
   return lines.join('\n').trim();
@@ -1245,10 +1223,4 @@ export function evidenceSection(items, s = API_EVIDENCE_DEFAULTS) {
 export function scanHits(text, { env = process.env } = {}) {
   const r = cleanEvidenceText(String(text ?? ''), { env });
   return [...new Set([...r.hits, ...(genericHits(String(text ?? '')).length ? ['generic-key-pattern'] : [])])];
-}
-
-// The issue number of a ticket, from the ticket cache.
-export function issueNumberOf(root, key, stateDir = '.factory/state') {
-  const meta = readJson(path.join(root, stateDir, 'board', key, 'meta.json'));
-  return meta?.issue?.number ?? (Number(/\/issues\/(\d+)/.exec(meta?.issue?.url ?? '')?.[1]) || null);
 }

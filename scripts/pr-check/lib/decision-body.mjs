@@ -7,29 +7,39 @@ import { isCommentFinding } from '../../implement/lib/bot-comments.mjs';
 const START = '<!-- pipeline-decision:start -->';
 const END = '<!-- pipeline-decision:end -->';
 
-export function withDecision(body, { keys = [], outcome, reason, issues = [], prCheck = null, dropIds = [] }) {
-  let text = String(body ?? '').replace(/\r\n/g, '\n');
-  text = text.replace(new RegExp(`${escapeRe(START)}[\\s\\S]*?${escapeRe(END)}\\n*`), '');
-  const block = [START, `> **Needs a person's decision: not delivered.** ${keys.join(', ')}: ${String(reason ?? outcome).replace(/\s+/g, ' ').trim()}. The options are on the ticket${issues.length ? ` (${issues.map((n) => `#${n}`).join(', ')})` : ''} and in this PR's comments. Do not merge until a person decides.`, END, ''].join('\n');
-  const lines = text.split('\n');
-  // The stories table: the Outcome column (and the PR check column, when given) of each ticket's row.
+const oneLine = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
+const BLOCK = new RegExp(`${escapeRe(START)}[\\s\\S]*?${escapeRe(END)}\\n*`);
+// Whether a body asks for a decision, and for the one with this reason when one is given.
+export const hasDecision = (body, reason = '') => oneLine(BLOCK.exec(String(body ?? ''))?.[0]).includes(oneLine(reason) || START);
+
+const withoutBlock = (body) => String(body ?? '').replace(/\r\n/g, '\n').replace(BLOCK, '');
+
+// The lines of a body with the stories table's cells of the tickets `keys` set: { <column heading>: <text> }.
+function withCells(lines, keys, cells) {
   const header = lines.findIndex((l) => /^\|.*\bOutcome\b.*\|/.test(l));
-  if (header >= 0) {
-    const cols = lines[header].split('|').map((c) => c.trim());
-    const outcomeCol = cols.indexOf('Outcome');
-    const checkCol = cols.indexOf('PR check');
-    for (let i = header + 2; i < lines.length && lines[i].startsWith('|'); i++) {
-      const cells = lines[i].split('|');
-      const first = String(cells[1] ?? '').trim();
-      if (!keys.some((k) => new RegExp(`^${escapeRe(k)}\\b`).test(first))) continue;
-      if (outcomeCol > 0) cells[outcomeCol] = ` ${outcome} `;
-      if (prCheck && checkCol > 0) cells[checkCol] = ` ${prCheck} `;
-      lines[i] = cells.join('|');
-    }
-  }
+  if (header < 0) return lines;
+  const columns = lines[header].split('|').map((c) => c.trim());
+  const end = lines.findIndex((l, i) => i > header && !l.startsWith('|'));
+  return lines.map((line, i) => {
+    if (i < header + 2 || (end >= 0 && i >= end)) return line;
+    const row = line.split('|');
+    const first = String(row[1] ?? '').trim();
+    if (!keys.some((k) => new RegExp(`^${escapeRe(k)}\\b`).test(first))) return line;
+    for (const [name, text] of Object.entries(cells)) if (text && columns.indexOf(name) > 0) row[columns.indexOf(name)] = ` ${text} `;
+    return row.join('|');
+  });
+}
+
+// `issues`: the numbers of the tickets that have the options, or null when the ticket could not be told.
+export function withDecision(body, { keys = [], outcome, reason, issues = [], prCheck = null, dropIds = [] }) {
+  const block = [START, `> **Needs a person's decision: not delivered.** ${keys.join(', ')}: ${oneLine(reason ?? outcome)}.${issues ? ` The options are on the ticket${issues.length ? ` (${issues.map((n) => `#${n}`).join(', ')})` : ''}.` : ''} Do not merge until a person decides.`, END, ''].join('\n');
+  const lines = withCells(withoutBlock(body).split('\n'), keys, { Outcome: outcome, 'PR check': prCheck });
   const kept = lines.filter((l) => !(dropIds.length && /^\s*[-*] /.test(l) && dropIds.some((id) => new RegExp(`\\(PR check (?:before this PR )?${escapeRe(id)}[:,]`).test(l))));
   return `${block}\n${kept.join('\n').replace(/^\n+/, '')}`;
 }
+
+// The body of a PR that was delivered after all.
+export const withoutDecision = (body, keys) => withCells(withoutBlock(body).split('\n'), keys, { Outcome: 'done' }).join('\n').replace(/^\n+/, '');
 
 // The verdict the PR body states, refreshed from the latest check of an open PR (council C8 audit: #137's body said
 // "PASS 10/10" after a later re-check ended ACCEPTED 9/10). The stories table's "PR check" column for the checked

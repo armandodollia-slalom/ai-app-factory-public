@@ -10,13 +10,17 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { afterOpen, carryHeldPr, confirmRecordedHold, deliverFinished, demoVideoArgs, describePlan, headMovedSince, takeRemoteHead, loadRun, openPending, plan, publishRatingOrHold, saveRun, startResolvedReruns } from '../lib/implement.mjs';
+import { afterOpen, carryHeldPr, confirmRecordedHold, deliverFinished, demoVideoArgs, describePlan, headMovedSince, holdOpenPr, implementStory, takeRemoteHead, loadRun, openPending, plan, publishRatingOrHold, saveRun, startResolvedReruns } from '../lib/implement.mjs';
 import { prIsOpen } from '../lib/reopen.mjs';
 import { reviewGateAssess, reviewGatePublish } from '../lib/post-publish.mjs';
-import { agentRunsAfterReady, confirmPrState, headActivities, holdMode, holdPr, preOpenProblems, preOpenWarnings, releasePr } from '../lib/pre-open.mjs';
+import { agentRunsAfterReady, clearPr, confirmPrState, headActivities, holdMode, holdPr, preOpenProblems, preOpenWarnings, releasePr } from '../lib/pre-open.mjs';
 import { createBitbucketHost } from '../../pipeline/lib/hosts/bitbucket.mjs';
 import { configWarnings, loadConfig } from '../../pipeline/lib/config.mjs';
 import { UnsupportedError } from '../../pipeline/lib/hosts/errors.mjs';
+import { hostOf } from '../../pipeline/lib/hosts/index.mjs';
+import { withDecision } from '../../pr-check/lib/decision-body.mjs';
+import { encodeState } from '../../review-gate/lib/gate.mjs';
+import { fakeGh } from '../../review-gate/test/fake-gh.mjs';
 
 function tmpRepo() {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'delivery-guards-')));
@@ -33,6 +37,8 @@ function tmpRepo() {
   };
 }
 
+// A workflow that runs nothing on a draft, and nothing when it becomes ready either.
+const SKIPS_DRAFTS = 'name: ci\non:\n  pull_request:\njobs:\n  test:\n    if: github.event.pull_request.draft == false\n    runs-on: x\n';
 const GREEN = { state: 'success', names: ['CI'], failing: [], pending: [], rounds: 0 };
 
 function baseIo(order, extra = {}) {
@@ -133,7 +139,173 @@ test('D2: bug-fix delivery passes noAgent: true on publishGate and allows open w
     open: async () => (order2.push('open'), { pushed: true, url: 'https://github.com/acme/shop/pull/44' }),
   });
   assert.equal(out2.pr, 'https://github.com/acme/shop/pull/44');
-  assert.deepEqual(order2, ['assess-off', 'open']);
+  // (As above: with no target branch the release publishes first; the gate that is off then publishes nothing.)
+  assert.deepEqual(order2.slice(0, 2), ['assess-off', 'open']);
+  assert.ok(!order2.includes('assess'));
+});
+
+// ---- ready means ready: the ticket hears of a PR once it is released and nothing it started is red --------------------
+
+const RED = { state: 'failure', names: ['CI'], failing: ['pr-only'], pending: [], rounds: 0 };
+// Delivers a feature. `ci`: what each wait for the PR's CI, and each fixing round, answers. Returns { out, order, saved }.
+async function deliver(t, { ci = [], implement = {}, open = {}, io = {}, workflow = null, ...more } = {}) {
+  const r = tmpRepo();
+  t.after(() => fs.rmSync(r.dir, { recursive: true, force: true }));
+  if (workflow) {
+    fs.mkdirSync(path.join(r.dir, '.github/workflows'), { recursive: true });
+    fs.writeFileSync(path.join(r.dir, '.github/workflows/ci.yml'), workflow);
+  }
+  const config = { ...r.config, implement, ...(workflow ? { host: { type: 'github', repo: 'acme/shop' } } : {}) };
+  const [order, saved] = [[], {}];
+  const states = [GREEN, ...ci];
+  const out = await deliverFinished(config, config, {
+    id: 'A-1', keys: ['A-1'], label: 'A-1', branch: 'feat/a-1', worktree: r.dir, base: 'main', title: 'A-1: x', body: 'Implements A-1.', isBug: false, result: { outcome: 'done' },
+    save: (s) => Object.assign(saved, structuredClone(s)),
+    load: () => saved,
+    open: async ({ draft }) => (order.push(draft ? 'open draft' : 'open'), { pushed: true, url: 'https://github.com/acme/shop/pull/7', draft, ...open }),
+    onReady: async () => (order.push(`ready ${saved.phase}`), {}),
+    io: baseIo(order, {
+      confirmHold: () => true,
+      gate: async (o) => (order.push(!/^https/.test(o.pr) ? 'branch CI' : o.fixRounds ? 'fix' : 'wait'), states.shift() ?? GREEN),
+      hold: (pr, { mode }) => (order.push(`hold ${mode}`), { mode, label: 'work-in-progress', ok: true, from: new Date().toISOString() }),
+      release: (pr, { mode }) => (order.push(`release ${mode}`), true),
+      stateDecision: async (pr, d) => order.push(`decision ${d.outcome}`),
+      clearPr: () => order.push('clear'),
+      ...io,
+    }),
+    ...more,
+  });
+  return { out, order, saved, config, dir: r.dir };
+}
+
+test('a PR opens held, and its ticket hears of it once: after the release, and after what the release started', async (t) => {
+  const { out, order, saved } = await deliver(t);
+  // `ci-wait`: a run that dies before the ticket was told goes on from there, and tells it.
+  assert.deepEqual(order, ['branch CI', 'open draft', 'wait', 'release draft', 'wait', 'clear', 'ready ci-wait']);
+  assert.deepEqual([out.outcome, saved.phase, saved.holds.every((h) => h.to)], ['done', null, true]);
+});
+
+test('a check that only a ready PR runs and that fails puts the PR back on hold, and nothing is said before it is green', async (t) => {
+  const fixed = await deliver(t, { ci: [GREEN, RED] });
+  assert.deepEqual(fixed.order.slice(1), ['open draft', 'wait', 'release draft', 'wait', 'hold draft', 'fix', 'release draft', 'wait', 'clear', 'ready ci-wait']);
+  const left = await deliver(t, { ci: [GREEN, RED], implement: { ci: { maxFixRounds: 0 } } });
+  assert.deepEqual(left.order.slice(1), ['open draft', 'wait', 'release draft', 'wait', 'hold draft', 'decision ci-red']);
+  assert.deepEqual([left.out.outcome, left.saved.holds.at(-1).to], ['ci-red', undefined], 'a PR that waits for a person is not shown as ready');
+});
+
+test('CI that stays red after the rounds that are left: the PR stays on hold and nobody hears that it is ready', async (t) => {
+  const { out, order } = await deliver(t, { ci: [RED, RED], implement: { ci: { maxFixRounds: 1 } } });
+  assert.deepEqual(order.slice(1), ['open draft', 'wait', 'fix', 'decision ci-red']);
+  assert.equal(out.outcome, 'ci-red');
+});
+
+test('checks that could not be read are not a person\'s to decide: the run stops at its wait and says nothing on the PR', async (t) => {
+  const unread = { state: 'unknown', names: [], failing: [], pending: [], rounds: 0, error: 'HTTP 502' };
+  const { out, order, saved } = await deliver(t, { ci: [unread] });
+  assert.deepEqual([order.slice(1), out.outcome, out.phase, saved.phase], [['open draft', 'wait'], 'ci-unverified', 'ci-wait', 'ci-wait']);
+  const late = await deliver(t, { ci: [{ ...unread, state: 'pending', timedOut: true }] });
+  // A wait that ran to its full time is a person's: the PR says so, and the answered stop goes back to the wait.
+  assert.deepEqual([late.order.at(-1), late.out.outcome, late.saved.phase], ['decision ci-unverified', 'ci-unverified', 'ci-wait']);
+});
+
+test('a question of the owner raised on the branch is asked before the PR opens, also by the run after the one that died', async (t) => {
+  const question = { id: 'ACC-2-1', title: 'Which page?', question: 'home or profile?' };
+  const saved = {};
+  const more = { save: (s) => Object.assign(saved, structuredClone(s)), load: () => saved };
+  const gate = async (o) => {
+    o.beforeFix?.();
+    o.afterFix?.({ verdict: 'QUESTION', questions: [question] });
+    throw new Error('the run died');
+  };
+  await assert.rejects(deliver(t, { ...more, io: { gate } }), /the run died/);
+  const { out, order } = await deliver(t, more);
+  assert.deepEqual([out.outcome, out.findings?.[0].id, order], ['needs-decision', 'ACC-2-1', []]);
+});
+
+test('the PR is linked to its ticket when it opens, before the gate can merge it', async (t) => {
+  const order = [];
+  const { order: steps } = await deliver(t, { isBug: true, onOpen: () => order.push('link'), io: { regate: () => order.push('regate'), assess: () => ({ skipped: true }) } });
+  assert.deepEqual(order, ['link', 'regate']);
+  assert.ok(steps.includes('ready ci-wait'));
+});
+
+// A run can die on either side of the hold; the host keeps the label.
+test('the hold of an open PR is in the record before the host has it, and a resume holds a PR that was never ready', async (t) => {
+  const { resumeOpened } = await import('../lib/implement.mjs');
+  for (const diesBefore of [true, false]) {
+    const host = { label: false };
+    const died = {};
+    const saved = {};
+    const order = [];
+    const io = {
+      hold: (pr, { mode }) => {
+        if (diesBefore) Object.assign(died, structuredClone(saved));
+        host.label = true;
+        return { mode, label: 'work-in-progress', ok: true, from: '2026-11-20T01:00:00.000Z' };
+      },
+      publishGate: () => Object.assign(died, Object.keys(died).length ? {} : structuredClone(saved)),
+      release: () => !(host.label = false),
+      confirmHold: (pr, { mode }) => mode === 'label' && host.label,
+    };
+    const { config, dir } = await deliver(t, { isBug: true, open: { draft: false }, save: (s) => Object.assign(saved, structuredClone(s)), load: () => saved, io });
+    assert.deepEqual(died.holds.map((h) => [h.mode, h.ok, h.to]), [['label', !diesBefore, undefined]], `died ${diesBefore ? 'before' : 'after'} the label`);
+    host.label = !diesBefore;
+    const o = { id: 'A-1', keys: ['A-1'], label: 'A-1', branch: 'feat/a-1', worktree: dir, base: 'main', isBug: true, result: { outcome: 'done' }, save: (s) => Object.assign(died, structuredClone(s)), load: () => died, onReady: async () => (order.push(`ready, label ${host.label}`), {}) };
+    const out = await resumeOpened(config, config, { ...o, io: baseIo(order, { ...io, hold: (pr, { mode }) => (order.push('hold'), (host.label = true), { mode, label: 'work-in-progress', ok: true, from: '2026-11-20T01:00:00.000Z' }), publishGate: () => order.push(`rated, label ${host.label}`) }) }, died);
+    assert.deepEqual(order.filter((x) => typeof x === 'string'), [...(diesBefore ? ['hold'] : []), 'rated, label true', 'ready, label false']);
+    assert.deepEqual([out.outcome, died.phase], ['done', null]);
+  }
+});
+
+test('a PR that waits for a person is held again when its hold was never confirmed, and the stop says when it cannot be', async (t) => {
+  for (const isConfirmed of [true, false]) {
+    let holds = 0;
+    const hold = (pr, { mode }) => ({ mode, label: 'work-in-progress', ok: ++holds > 1 && isConfirmed, from: '2026-11-20T01:00:00.000Z' });
+    const { out } = await deliver(t, { open: { draft: false }, ci: [RED], implement: { ci: { maxFixRounds: 0 } }, io: { hold } });
+    assert.deepEqual([out.outcome, holds], ['ci-red', 2]);
+    assert.equal(/could not be put on hold/.test(out.reason), !isConfirmed, out.reason);
+  }
+});
+
+test('a PR that could not be cleared of what an earlier stop said is in the outcome of the run', async (t) => {
+  const { out } = await deliver(t, { io: { clearPr: () => 'the pull request may still say that it waits: HTTP 502' } });
+  assert.match(out.reason, /may still say that it waits: HTTP 502/);
+});
+
+test('a run that died between the release and the ticket goes on after the open, and tells it', async (t) => {
+  const order = [];
+  const { saved, config, dir } = await deliver(t);
+  const rec = { ...saved, phase: 'ci-wait' };
+  await afterOpen(config, config, { id: 'A-1', keys: ['A-1'], label: 'A-1', prUrl: rec.pr, branch: 'feat/a-1', worktree: dir, base: 'main', isBug: false, result: { outcome: 'done' }, readyAt: rec.readyAt, holds: rec.holds, save: () => {}, load: () => rec, onReady: async () => (order.push('ready'), {}), io: baseIo(order, { release: () => assert.fail('released already') }) });
+  assert.deepEqual(order, ['ready']);
+});
+
+test('without the wait for CI a PR opens ready, and its ticket is told at once', async (t) => {
+  const { order } = await deliver(t, { implement: { ci: { wait: { enabled: false } } } });
+  assert.deepEqual(order, ['open', 'clear', 'ready ci-wait']);
+});
+
+test('where the checks skip drafts a PR is held by its label, at the open and at a later fix', async (t) => {
+  const workflow = SKIPS_DRAFTS;
+  const { order, out } = await deliver(t, { workflow, ci: [GREEN, RED] });
+  assert.deepEqual(order.slice(1), ['open', 'hold label', 'wait', 'release label', 'wait', 'hold label', 'fix', 'release label', 'wait', 'clear', 'ready ci-wait']);
+  assert.equal(out.outcome, 'done');
+});
+
+test('on a host with neither drafts nor labels a PR opens ready, is never closed for it, and its ticket hears of it after the wait', async (t) => {
+  const { order, saved } = await deliver(t, { io: { openMode: () => null } });
+  assert.deepEqual(order, ['branch CI', 'open', 'wait', 'clear', 'ready ci-wait']);
+  assert.deepEqual([saved.holds, Boolean(saved.readyAt)], [[], true]);
+});
+
+test('a PR that could not open as a draft is held by its label', async (t) => {
+  const { order } = await deliver(t, { open: { draft: false } });
+  assert.deepEqual(order.slice(1, 5), ['open draft', 'hold label', 'wait', 'release label']);
+});
+
+test('a ticket that could not be told is in the outcome of the run', async (t) => {
+  const { out } = await deliver(t, { onReady: async () => ({ 'A-1': 'the ticket was not told: it is in QA' }) });
+  assert.deepEqual([out.outcome, out.reason, out.untold], ['done', 'the ticket was not told: it is in QA', { 'A-1': 'the ticket was not told: it is in QA' }]);
 });
 
 // ---- D3: unconfirmed hold / unconfirmed release in afterOpen ----------------------------------------------------------
@@ -175,8 +347,7 @@ test('D3: when putting an open PR on hold is not confirmed, no fixing agent runs
   assert.match(out.reason, /could not confirm putting .* on hold/i);
   assert.equal(out.holds.length, 1);
   assert.equal(out.holds[0].ok, false);
-  assert.equal(stated.length, 1);
-  assert.equal(stated[0].d.outcome, 'hold-failed');
+  assert.equal(stated.length, 0, 'the run is tried again before the PR asks a person');
   assert.equal(regated.length, 1);
   assert.equal(saved.at(-1).holds[0].ok, false);
 
@@ -225,8 +396,7 @@ test('D3: when releasing a held PR is not confirmed by the host, ready is not re
   assert.equal(headActivities(r.config, prUrl, head), null, 'ready_for_review activity must not be recorded');
   assert.equal(saved.at(-1).readyAt, null);
   assert.equal(saved.at(-1).releaseConfirmed, false);
-  assert.equal(stated.length, 1);
-  assert.equal(stated[0].d.outcome, 'release-unconfirmed');
+  assert.equal(stated.length, 0);
 
   // Contrast: when the host confirms release (returns true), ready IS recorded and outcome stays delivered.
   const okOut = await afterOpen(r.config, r.config, {
@@ -276,7 +446,7 @@ test('ADV-6 (D3): holdPr and releasePr confirm by re-reading PR state (ignoring 
   const hDraft = holdPr(workingHost, 7, { mode: 'draft', why: 'ci' });
   assert.equal(hDraft.ok, true);
   assert.equal(state.draft, true);
-  assert.equal(comments.length, 1);
+  assert.deepEqual(comments, [], 'the draft says it: people get no comment');
   assert.equal(releasePr(workingHost, 7, { mode: 'draft' }), true);
   assert.equal(state.draft, false);
 
@@ -289,7 +459,6 @@ test('ADV-6 (D3): holdPr and releasePr confirm by re-reading PR state (ignoring 
   assert.equal(releasePr(workingHost, 7, { mode: 'close-reopen' }), true);
 
   // 2. No-op adapter whose update() neither throws nor changes state -> re-read catches it and refuses confirmation.
-  const noopComments = [];
   const noopHost = {
     type: 'custom',
     capabilities: { drafts: true, labels: true },
@@ -297,11 +466,9 @@ test('ADV-6 (D3): holdPr and releasePr confirm by re-reading PR state (ignoring 
     pr: {
       update: () => {},
       get: () => ({ draft: false, state: 'closed', labels: [] }),
-      comment: (_pr, body) => noopComments.push(body),
     },
   };
   assert.equal(holdPr(noopHost, 7, { mode: 'draft', why: 'ci', sleep: () => {} }).ok, false, 'hold unconfirmed when re-read shows draft=false');
-  assert.equal(noopComments.length, 0, 'must not post On hold comment when hold was not confirmed');
   assert.equal(releasePr(noopHost, 7, { mode: 'close-reopen', sleep: () => {} }), false, 'release unconfirmed when re-read shows state=closed');
 
   // 3. Bitbucket adapter: holdMode never chooses close-reopen, and pr.update({ state: "open" }) throws UnsupportedError.
@@ -319,6 +486,36 @@ test('ADV-6 (D3): holdPr and releasePr confirm by re-reading PR state (ignoring 
   assert.equal(holdMode(bb, 'close-reopen'), 'draft', 'Bitbucket must not pick close-reopen');
   await assert.rejects(() => bb.pr.update(7, { state: 'open' }), UnsupportedError);
   assert.deepEqual(requests, [], 'refused before sending any request');
+});
+
+// What an engine from before 0.2.130 left on a pull request, and what a stop puts on it.
+const OLD_HOLD = "**On hold: the pipeline is working on this PR again** (converted to draft).\n\nWhy: the PR's CI is not green\n\nIt is marked ready again only when the change has passed the whole stack again (static analysis, council, architecture review, feature verification, PR check, CI on the head).";
+const OLD_DECISION = "## Needs a person's decision: A-1 (#4)\n\nThe pipeline stopped A-1; this PR must not be merged until the ticket's owner decides. Answer on the ticket (#4), where the Resolved box re-queues it.\n\nThe pipeline stopped: **ci-red**.\n\n- [ ] **A.** Fix it\n";
+const TABLE = '| Ticket | Outcome | PR check |\n| --- | --- | --- |\n| A-1 Cart | done | PASS 10/10 |\n| A-2 Total | done | PASS 10/10 |';
+
+test('a delivered PR no longer says that it waits: the decision, its labels and the old comments go, and what others wrote stays', (t) => {
+  const r = tmpRepo();
+  t.after(() => fs.rmSync(r.dir, { recursive: true, force: true }));
+  const cleared = (pr) => {
+    const gh = fakeGh();
+    const it = gh.addPr(7, pr);
+    clearPr(r.config, it.url, ['A-1', 'A-2'], { host: hostOf(gh.gh, { repo: 'acme/shop' }), log: () => {} });
+    return it;
+  };
+  const kept = [{ id: 3, author: 'dana', body: `Is it still on hold?\n\n> ${OLD_HOLD.split('\n')[0]}` }, { id: 4, author: 'pipeline-bot', body: '<!-- factory:holds [{"type":"closed","event":1}] -->\nThe pipeline closed this PR itself.' }];
+  const old = [{ id: 1, body: OLD_HOLD }, { id: 2, body: OLD_DECISION }];
+  const held = withDecision(TABLE, { keys: ['A-1'], outcome: 'ci-red', reason: 'CI red', issues: [4] });
+  assert.match(held, /\| A-1 Cart \| ci-red \|/);
+  const labels = ['needs-human', 'approvals:1', 'theirs'];
+  const plain = cleared({ labels: [...labels], body: held, comments: [...old, ...kept] });
+  assert.deepEqual([plain.labels, plain.body.trim(), plain.comments], [['theirs'], TABLE, kept]);
+  assert.match(fs.readFileSync(path.join(r.dir, '.git/ai-pipeline/board/A-1.removed.jsonl'), 'utf8'), /On hold[^]*Needs a person's decision/);
+  // The gate asks for a review of its own.
+  const notice = { id: 5, body: `## Review gate\n\n${encodeState({ v: 1, action: 'review', approvals: 2, tickets: [] })}` };
+  const gated = cleared({ labels: ['needs-human', 'approvals:2'], body: held, comments: [notice] });
+  assert.deepEqual([gated.labels, gated.body.trim(), gated.comments], [['needs-human', 'approvals:2'], TABLE, [notice]]);
+  // Without a stop of the factory's the labels are somebody else's.
+  assert.deepEqual(cleared({ labels: [...labels], body: TABLE, comments: old }).labels, labels);
 });
 
 test('ADV-11 (D2): reviewGatePublish always passes --no-agent on argv, and reviewGateAssess distinguishes off (skipped), failure (null), and success', (t) => {
@@ -468,6 +665,10 @@ test('ADV-17: gate-assessment-failed, release-unconfirmed, and after-open hold-f
   const releasedNow = await afterOpenCall(cfg, r.dir, 'BUG-17B', prB, { readyAt: null, holds: relFail.holds, io: baseIo([], { gate: async () => GREEN, release: () => true }) });
   assert.ok(releasedNow.outcome === 'done' && releasedNow.readyAt);
 
+  // A run that could not read the checks goes on at the wait too.
+  saveRun(cfg, 'BUG-17B', { outcome: 'ci-unverified' });
+  assert.equal(plan(cfg, [writeTicketFixture(r.dir, 'BUG-17B')], { base: 'main', reopenDeps: { prIsOpen: () => true } })[0].ciResume, prB);
+
   // 3. after-open hold-failed -> phase: 'ci-wait' -> plan() ciResume, failed hold does not burn draftCycles.
   const prC = 'https://github.com/acme/shop/pull/173';
   const red = { state: 'failure', names: ['CI'], failing: ['pr-only'], pending: [], rounds: 0 };
@@ -479,7 +680,7 @@ test('ADV-17: gate-assessment-failed, release-unconfirmed, and after-open hold-f
   assert.deepEqual([pC.resume, pC.ciResume], [true, prC]);
   let holdTries = 0;
   let step = 0;
-  const resumedHold = await afterOpenCall(cfg, r.dir, 'BUG-17C', prC, { readyAt: holdFail.readyAt, holds: holdFail.holds, io: baseIo([], { gate: async (o) => (++step === 1 ? red : (assert.ok(o.fixRounds > 0), GREEN)), hold: () => (++holdTries, { mode: 'draft', label: 'work-in-progress', ok: true, from: '2026-11-20T01:10:00.000Z', why: 'ci' }), release: () => true }) });
+  const resumedHold = await afterOpenCall(cfg, r.dir, 'BUG-17C', prC, { readyAt: holdFail.readyAt, holds: holdFail.holds, io: baseIo([], { gate: async (o) => (++step === 1 ? red : (step === 2 && assert.ok(o.fixRounds > 0), GREEN)), hold: () => (++holdTries, { mode: 'draft', label: 'work-in-progress', ok: true, from: '2026-11-20T01:10:00.000Z', why: 'ci' }), release: () => true }) });
   assert.deepEqual([holdTries, resumedHold.outcome], [1, 'done']);
 });
 
@@ -581,7 +782,6 @@ const simIo = (host, extra = {}) => baseIo([], {
   release: (pr, { mode, label }) => releasePr(host, pr, { mode, label, sleep: nosleep }),
   ...extra,
 });
-const RED = { state: 'failure', names: ['CI'], failing: ['unit'], pending: [], rounds: 0 };
 
 test('ADV-30 (D3): after release-unconfirmed, a resumed red CI holds again and confirms before the fixing round', async (t) => {
   const r = tmpRepo();
@@ -1087,4 +1287,73 @@ test('a delivered ticket sent back after its worktree and branch were removed ge
   });
   assert.match(log, /resuming at the CI wait of https:\/\/github\.com\/acme\/shop\/pull\/70/);
   assert.deepEqual(checkout(), [true, true]);
+});
+
+// ---- a refused push -------------------------------------------------------------------------------------------------
+
+// The remote refuses the delivery's first push (`first`: what the delivery had to say by then). `between` happens before the
+// resume, which goes through the real entry point with a real remote and a code host that answers nothing.
+async function afterRefusedPush(t, { first = {}, between = () => {} } = {}) {
+  const r = tmpRepo();
+  const [origin, bin] = ['origin', 'bin'].map((name) => fs.mkdtempSync(path.join(os.tmpdir(), `delivery-guards-${name}-`)));
+  t.after(() => [r.dir, origin, bin].forEach((d) => fs.rmSync(d, { recursive: true, force: true })));
+  const g = (cwd, ...a) => sh('git', ['-c', 'user.email=t@example.com', '-c', 'user.name=T', ...a], { cwd, encoding: 'utf8' }).stdout.trim();
+  g(origin, 'init', '-q', '--bare');
+  g(r.dir, 'remote', 'add', 'origin', origin);
+  g(r.dir, 'push', '-q', 'origin', 'main');
+  g(r.dir, 'checkout', '-qb', 'feat/a-1');
+  g(r.dir, 'commit', '-q', '--allow-empty', '-m', 'A-1: work');
+  fs.writeFileSync(path.join(bin, 'gh'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+  const config = { ...r.config, baseRef: 'main' };
+  fs.mkdirSync(path.join(r.dir, '.factory'), { recursive: true });
+  fs.writeFileSync(path.join(r.dir, '.factory/config.json'), JSON.stringify({ host: { type: 'github', repo: 'acme/shop' } }));
+  const out = await deliverFinished(config, config, { id: 'A-1', keys: ['A-1'], label: 'A-1', branch: 'feat/a-1', worktree: r.dir, base: 'main', title: 'A-1: x', body: 'Implements A-1.', result: { key: 'A-1' }, io: baseIo([], { push: () => ({ pushed: false, reason: 'the remote said no' }) }), open: () => assert.fail('no PR opens'), ...first });
+  assert.deepEqual([out.outcome, out.phase], ['not-delivered', 'push']);
+  saveRun(config, 'A-1', { ...out, status: 'finished' });
+  await between({ dir: r.dir, origin, g });
+  const { PATH } = process.env;
+  process.env.PATH = `${bin}${path.delimiter}${PATH}`;
+  try {
+    return { out: await implementStory(config, { key: 'A-1', base: 'main', branch: 'feat/a-1', worktree: r.dir, resume: true, pr: true }), config, dir: r.dir, g };
+  } finally {
+    process.env.PATH = PATH;
+  }
+}
+
+test('a refused push drops nothing that stops the delivery: an open owner question and an unfinished PR check still do', async (t) => {
+  const question = { id: 'Q-1', title: 'Is the 10% off the net or the gross price?' };
+  const asked = await afterRefusedPush(t, { first: { questions: [question] } });
+  assert.deepEqual([asked.out.outcome, asked.out.pr], ['needs-decision', null], asked.out.reason);
+  assert.match(asked.out.reason, /net or the gross/);
+  const unfinished = await afterRefusedPush(t, { first: { prcIncomplete: { outcome: 'pr-check-incomplete', reason: 'the check crashed', findings: [] } } });
+  assert.deepEqual([unfinished.out.outcome, unfinished.out.reason, unfinished.out.pr], ['pr-check-incomplete', 'the check crashed', null]);
+});
+
+test('a run goes on at a refused push while the remote has nothing it lacks; what a person pushed meanwhile is taken first', async (t) => {
+  // The network was down, then the remote answers, with the branch on it from before.
+  const first = { questions: [{ id: 'Q-1', title: 'net or gross?' }] };
+  const down = await afterRefusedPush(t, { first, between: ({ dir, g }) => g(dir, 'push', '-q', 'origin', 'HEAD~1:refs/heads/feat/a-1') });
+  assert.equal(down.out.outcome, 'needs-decision', down.out.reason);
+  const person = await afterRefusedPush(t, {
+    first,
+    between: ({ dir, origin, g }) => {
+      const theirs = path.join(dir, '.git', 'theirs');
+      g(dir, 'clone', '-q', origin, theirs);
+      g(theirs, 'checkout', '-qb', 'feat/a-1');
+      g(theirs, 'commit', '-q', '--allow-empty', '-m', 'a person');
+      g(theirs, 'push', '-q', 'origin', 'feat/a-1');
+    },
+  });
+  assert.deepEqual([person.out.outcome, /have diverged; a person brings them together/.test(person.out.reason)], ['error', true], person.out.reason);
+});
+
+test('a hold is made the way the repository needs it wherever it is made: its checks skip drafts, so by label', (t) => {
+  const r = tmpRepo();
+  t.after(() => fs.rmSync(r.dir, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(r.dir, '.github/workflows'), { recursive: true });
+  fs.writeFileSync(path.join(r.dir, '.github/workflows/ci.yml'), SKIPS_DRAFTS);
+  const config = { ...r.config, host: { type: 'github', repo: 'acme/shop' } };
+  const modes = [];
+  holdOpenPr(config, 'https://github.com/acme/shop/pull/7', 'the ticket was reopened', { io: { hold: (pr, { mode }) => (modes.push(mode), { mode, ok: true }) } });
+  assert.deepEqual(modes, ['label']);
 });

@@ -58,6 +58,11 @@ export function fakeGh(repo = 'acme/shop') {
         for (const pr of state.prs.values()) for (const c of pr.comments) if (c.id === id) c.body = JSON.parse(input).body;
         return ok('{}');
       }
+      if (a === 'api' && flag(args, '-X') === 'DELETE') {
+        const id = Number(args.find((x) => x.startsWith('repos/')).split('/').pop());
+        for (const pr of state.prs.values()) pr.comments = pr.comments.filter((c) => c.id !== id);
+        return ok('');
+      }
       if (a === 'api' && args[1] === `repos/${repo}` && args.includes('.allow_auto_merge')) return ok(String(state.allowAuto ?? true));
       // The repository reads of the code host contract (the adapter conformance suite).
       // Who the gate's gh acts as (`whoami`; `whoamiFail` breaks the read).

@@ -224,6 +224,8 @@ test('a multi-ticket check (--epic, --stories) runs the design lens for every fr
     delete env.PIPELINE_DISABLE;
     return spawnSync(process.execPath, ['scripts/pr-check/pr-check.mjs', 'run', ...args], { cwd: repo, encoding: 'utf8', env });
   };
+  // What people answered on a ticket holds for the whole pull request.
+  write('.factory/state/board/DEMO-3/decisions.md', 'Q1: an expired coupon stays in the box.\n');
   const missing = { severity: 'major', title: 'Coupon box has no error state', detail: 'the mockup shows an expired-coupon error', evidence: 'src/Basket/Coupons.cs:1', requirement: 'DEMO-3 Main.dc.html', fix: 'add the error state' };
   const r = run(['--epic', 'checkout', '--lenses', 'design', '--no-fix', '--json'], {
     'pr-check-design': [{ result: { lens: 'design', score: 8, summary: 'one state missing', coverage: [], findings: [missing] } }],
@@ -235,7 +237,9 @@ test('a multi-ticket check (--epic, --stories) runs the design lens for every fr
   // --lenses narrows the critics, never the clean-code seat (GEN-16).
   assert.deepEqual([result.id, result.story, result.stories, result.epic, result.lenses], ['epic-checkout', 'DEMO-3', ['DEMO-3', 'DEMO-4'], 'epic-checkout', ['design', 'clean-code']]);
   assert.deepEqual(Object.keys(calls()).sort(), ['pr-check-defender', 'pr-check-design', 'pr-check-judge'], 'only the design lens ran (the unscripted clean-code critic is not counted)');
-  const prompt = fs.readFileSync(`${scriptFile}.prompts.log`, 'utf8').split('=== pr-check-design #1')[1].split('\n=== ')[0];
+  const promptOf = (agent) => fs.readFileSync(`${scriptFile}.prompts.log`, 'utf8').split(`=== ${agent} #1`)[1].split('\n=== ')[0];
+  for (const agent of Object.keys(calls())) assert.match(promptOf(agent), /Human decisions \(binding requirements\)[^]*#### DEMO-3\n\nQ1: an expired coupon stays in the box\./, agent);
+  const prompt = promptOf('pr-check-design');
   assert.match(prompt, /### Tickets in this check \(2, epic epic-checkout\)/);
   assert.match(prompt, /- DEMO-3 \(frontend\): DEMO-3: \[FE - WebApp\] - Cart coupon box\n {2}- Story: .*DEMO-3\/story\.md\n {2}- Mockups: .*DEMO-3-cart\/Main\.dc\.html/);
   assert.match(prompt, /- DEMO-4: .*\n {2}- Story: .*\n {2}- Mockups: \(no mockup: use its Outputs and the design system\)/);
@@ -428,7 +432,7 @@ else console.log('[]');
     assert.match(fs.readFileSync(sent, 'utf8'), /^Implements DEMO-1\.[^]*- \[x\] Scan one in PROD\n- \[ \] [^]*Print one in TEST[^]*- Round totals to the cent/);
     assert.match(judgePrompt(), /already listed[^]*\n- \[x\] Scan one in PROD/, 'what a person ticked on the open PR too');
     // The next check corrects its own line, on the PR and on the ticket.
-    fs.writeFileSync(commentFile, '## Ready for review\n\n### Check by hand\n\n- [ ] Print one in TEST\n');
+    fs.writeFileSync(commentFile, '## Ready for review\n\n### Check by hand\n\n- [ ] Print one in TEST\n\n<!-- pipeline-board:{"seq":1} -->\n');
     const next = (...handChecks) => prCheck(['--no-fix', '--push', '--pr', '7', '--json'], { ...others, 'pr-check-flow': [clean('flow')], 'pr-check-judge': [{ result: { ...passes.result, handChecks } }] }, { PATH: `${bin}:${process.env.PATH}` });
     next();
     const [, id] = /"id": "(HAND-[0-9A-F]{8})",\s+"check": "[^"]*Print one in TEST/.exec(judgePrompt()) ?? [];
@@ -1352,6 +1356,13 @@ console.log(a === 'pr' && b === 'view' ? ${JSON.stringify(JSON.stringify(pr))} :
     forgetChecks();
     prCheck(['--json', '--until', 'major', '--max-rounds', '2', '--fix-first', seed, '--push', '--pr', '7', '--debate-turns', '0'], { 'pr-check-fixer': [{ writeImpl: 'src/Basket/Pushed.cs', result: { fixed: ['CI-COMMENT-1'], notFixed: [], summary: 'x' } }], 'pr-check-acceptance': [clean('acceptance')], 'pr-check-flow': [clean('flow')], 'pr-check-style': [clean('style')], 'pr-check-judge': [{ result: { score: 10, lensScores: {}, summary: 'ok', rulings: [] } }] }, { PATH: `${dir}:${process.env.PATH}` });
     assert.match(fs.readFileSync(story, 'utf8'), /Fixed CI-COMMENT-1/);
+    // An owner question goes on the pull request and the ticket, unless the run that asked for the check says it itself.
+    const said = path.join(repo, '.factory/state/pr-check/DEMO-1-needs-decision.json');
+    for (const flags of [['--no-decision'], []]) {
+      forgetChecks();
+      const asked = prCheck(['--json', '--until', 'major', '--push', '--pr', '7', '--debate-turns', '0', ...flags], { 'pr-check-acceptance': [partial], 'pr-check-flow': [clean('flow')], 'pr-check-style': [clean('style')], 'pr-check-judge': [{ result: { score: 8, lensScores: {}, summary: 'q', rulings: [{ id: 'ACC-1-1', ...asks }] } }] }, { PATH: `${dir}:${process.env.PATH}` });
+      assert.deepEqual([JSON.parse(asked.stdout).verdict, fs.existsSync(said)], ['QUESTION', !flags.length], asked.stderr.slice(-800));
+    }
   } finally {
     fs.writeFileSync(story, text);
     sh('git', ['remote', 'remove', 'origin']);

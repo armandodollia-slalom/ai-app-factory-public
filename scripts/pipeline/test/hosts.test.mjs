@@ -125,6 +125,8 @@ test('github: every method maps onto the gh command it used before, normalised',
   assert.equal(f.calls.at(-1).input, 'B');
   assert.deepEqual(await host.pr.comment(5, 'new <!-- m -->', { marker: '<!-- m -->' }), { id: 77, url: 'https://github.com/acme/shop/pull/5#issuecomment-77' });
   assert.deepEqual(f.calls.at(-1).args.slice(0, 4), ['api', '-X', 'PATCH', 'repos/acme/shop/issues/comments/77']);
+  await host.pr.deleteComment(5, 77);
+  assert.deepEqual(f.calls.at(-1).args, ['api', '-X', 'DELETE', 'repos/acme/shop/issues/comments/77']);
   assert.deepEqual((await host.pr.comments(5))[0], { id: 77, author: 'dev', body: 'x <!-- m -->', createdAt: null, url: 'https://github.com/acme/shop/pull/5#issuecomment-77' });
   assert.deepEqual(await host.pr.reviews(5), [{ id: 1, author: 'alice', bot: false, state: 'approved', submittedAt: 't1', commit: 'abc', body: '' }]);
   assert.deepEqual(await host.pr.reviewComments(5), [{ id: 2, author: 'alice', body: 'nit', path: 'a.js', line: 3, reviewId: 1, createdAt: 't2' }]);
@@ -253,6 +255,8 @@ test('gitlab: every method against a self-managed server under /gitlab', async (
   assert.equal(c1.id, c2.id, 'upserted by marker');
   assert.equal(c2.url, `https://gl.example/grp/sub/app/-/merge_requests/${n}#note_${c1.id}`);
   assert.deepEqual((await host.pr.comments(n)).map((c) => c.body), ['notice v2 <!-- gate -->']);
+  await host.pr.deleteComment(n, (await host.pr.comment(n, 'overtaken')).id);
+  assert.deepEqual((await host.pr.comments(n)).map((c) => c.id), [c1.id]);
   mr.approvals = [{ username: 'bob', id: 12 }];
   mr.reviewerStates = [{ user: { username: 'carol' }, state: 'requested_changes', created_at: 't3' }, { user: { username: 'bob' }, state: 'approved' }];
   assert.deepEqual((await host.pr.reviews(n)).map((r) => [r.author, r.state, r.commit]), [['bob', 'approved', mr.sha], ['carol', 'changes_requested', mr.sha]]);
@@ -337,6 +341,8 @@ test('azure-devops: every method against an Azure DevOps Server under /tfs', asy
   const c2 = await host.pr.comment(n, 'v2 <!-- gate -->', { marker: '<!-- gate -->' });
   assert.equal(c1.id, c2.id);
   assert.deepEqual((await host.pr.comments(n)).map((c) => [c.author, c.body]), [['alice@acme.test', 'v2 <!-- gate -->']]);
+  await host.pr.deleteComment(n, (await host.pr.comment(n, 'overtaken')).id);
+  assert.deepEqual((await host.pr.comments(n)).map((c) => c.id), [c1.id]);
   pr.reviewers = [{ uniqueName: 'bob@acme.test', id: 'u-bob', vote: 10 }, { uniqueName: 'carol@acme.test', id: 'u-c', vote: -5 }, { uniqueName: 'dan@acme.test', id: 'u-d', vote: 0 }, { uniqueName: '[Shop]\\Team', id: 'g', vote: 10, isContainer: true }];
   assert.deepEqual((await host.pr.reviews(n)).map((r) => [r.author, r.state, r.commit]), [['bob@acme.test', 'approved', pr.lastMergeSourceCommit.commitId], ['carol@acme.test', 'changes_requested', pr.lastMergeSourceCommit.commitId]]);
   pr.threads.push({ id: 50, threadContext: { filePath: '/src/a.js', rightFileStart: { line: 7 } }, comments: [{ id: 1, content: 'fix this', commentType: 'text', author: { uniqueName: 'carol@acme.test' }, publishedDate: 't6' }] });

@@ -4,7 +4,7 @@
 // answer. The test controls it over HTTP:
 //   GET  /__fake/state            the whole state, with every request received (`requests`)
 //   POST /__fake/seed             merges JSON into the state
-//   POST /__fake/fail             { path (regex), status, times, retryAfter } answers the next requests
+//   POST /__fake/fail             { path (regex), method?, status, times, retryAfter } answers the next requests
 // Jira: `state.me` ({ accountId, key, name }) is the account the credentials act as (/myself), and an upload stores it as
 // the attachment's `author`, returned as Cloud has it ({ accountId }) or as Data Center does ({ key, name }).
 // Everything else is served under `prefix` (a self-hosted base path such as /jira or /tfs/Collection)
@@ -41,7 +41,7 @@ const server = http.createServer((req, res) => {
       state.requests.push({ method: req.method, path: url.pathname, search: url.search, contentType: req.headers['content-type'] ?? null, body: raw.length && /json/.test(req.headers['content-type'] ?? '') ? JSON.parse(raw.toString('utf8')) : null });
       if (!url.pathname.startsWith(prefix)) return send(res, 404, { error: 'outside the base path' });
       if (req.headers.authorization !== auth) return send(res, 401, { message: 'bad credentials' });
-      const fail = state.fails.find((f) => new RegExp(f.path).test(url.pathname) && f.times > 0);
+      const fail = state.fails.find((f) => new RegExp(f.path).test(url.pathname) && (f.method ?? req.method) === req.method && f.times > 0);
       if (fail) {
         fail.times--;
         return send(res, fail.status, { message: 'injected' }, fail.retryAfter != null ? { 'Retry-After': String(fail.retryAfter) } : {});
@@ -127,6 +127,11 @@ function indexLag(jql, issue) {
 // An uploader as the attachment field gives it: Cloud names the account id only, Data Center the key and the name.
 const authorOf = (who) => (state.deployment === 'Cloud' ? { accountId: who.accountId } : { key: who.key, name: who.name });
 
+// Cloud alone takes a comment's properties with its text; Data Center has a call of their own.
+function commentProperties(id, { properties = [] }) {
+  if (state.deployment === 'Cloud' && properties.length) state.commentProps[id] = Object.fromEntries(properties.map((x) => [x.key, x.value]));
+}
+
 function jira(method, p, q, body) {
   let m;
   const v = /^\/rest\/api\/(2|3)(\/.*)$/.exec(p);
@@ -209,11 +214,19 @@ function jira(method, p, q, body) {
   if (sub === '/comment' && method === 'POST') {
     const c = { id: String(state.nextComment++), body: body.body, author: { accountId: 'acc-1', name: 'jdoe' }, created: new Date().toISOString() };
     state.comments[key] = [...(state.comments[key] ?? []), c];
+    commentProperties(c.id, body);
     return { status: 201, body: c };
   }
-  if ((m = /^\/comment\/([^/]+)$/.exec(sub)) && method === 'PUT') {
+  if ((m = /^\/comment\/([^/]+)$/.exec(sub))) {
     const c = (state.comments[key] ?? []).find((x) => x.id === m[1]);
+    if (!c) return { status: 404, body: { errorMessages: ['Comment does not exist'] } };
+    if (method === 'DELETE') {
+      state.comments[key] = state.comments[key].filter((x) => x !== c);
+      delete state.commentProps[c.id];
+      return { status: 204, body: '' };
+    }
     c.body = body.body;
+    commentProperties(c.id, body);
     return { body: c };
   }
   if (sub === '/transitions' && method === 'GET') return { body: { transitions: STATUSES.filter((s) => s.name !== 'Failed').map((s) => ({ id: `t${s.id}`, name: `to ${s.name}`, to: { id: s.id, name: s.name } })) } };
@@ -327,12 +340,18 @@ function azure(method, p, q, body) {
       all.push(c);
       return { body: c };
     }
+    // The service lists the newest first unless it is asked for `order=asc`.
+    const listed = q.get('order') === 'asc' ? all : [...all].reverse();
     const start = Number(q.get('continuationToken') ?? 0);
     const next = start + 2 < all.length ? String(start + 2) : undefined;
-    return { body: { comments: all.slice(start, start + 2), ...(next ? { continuationToken: next } : {}) } };
+    return { body: { comments: listed.slice(start, start + 2), ...(next ? { continuationToken: next } : {}) } };
   }
-  if ((m = /^\/_apis\/wit\/workItems\/(\d+)\/comments\/(\d+)$/.exec(rest)) && method === 'PATCH') {
+  if ((m = /^\/_apis\/wit\/workItems\/(\d+)\/comments\/(\d+)$/.exec(rest))) {
     const c = state.comments[m[1]].find((x) => x.id === Number(m[2]));
+    if (method === 'DELETE') {
+      state.comments[m[1]] = state.comments[m[1]].filter((x) => x !== c);
+      return { status: 204, body: '' };
+    }
     c.text = body.text;
     return { body: c };
   }

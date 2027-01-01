@@ -108,8 +108,8 @@ const TRACKERS = {
     start: async () => ({ close: () => {} }),
     config: () => ({ type: 'github' }),
     legacy: { tickets: { repo: 'acme/shop' }, board: { owner: 'acme', ownerType: 'user', repo: 'acme/shop', projectNumber: 1, statusField: 'Status' } },
-    // GitHub with a GitHub PR: `Closes #N` in the PR body; with a PR elsewhere: a comment on the issue.
-    linked: async (_fake, gh, ticket, pr, hostType) => (hostType === 'github' ? gh.prs.get(pr.number).body.includes(`Closes #${ticket.id}`) : [...gh.comments.values()].some((c) => c.on === ticket.id && c.body.includes(pr.url))),
+    // GitHub with a GitHub PR: `Closes #N` in the PR body; with a PR elsewhere: nothing here, the ready comment names it.
+    linked: async (_fake, gh, ticket, pr, hostType) => (hostType === 'github' ? gh.prs.get(pr.number).body.includes(`Closes #${ticket.id}`) : ![...gh.comments.values()].some((c) => c.on === ticket.id)),
   },
   jira: {
     start: () => startTrackerFake('jira-cloud', { auth: `Basic ${Buffer.from('me@example.com:jira-secret').toString('base64')}` }),
@@ -165,7 +165,7 @@ async function flow(hostType, trackerType) {
 
     // 3. Link the PR to the ticket: the board's own code (board.mjs `board review` does this).
     linkPullRequest(config, { number: ticket.id }, pr.url, { key: 'PROMO-3' }, { host, tracker });
-    assert.ok(await T.linked(fake, gh, ticket, pr, hostType), 'the PR is linked from the ticket');
+    assert.ok(await T.linked(fake, gh, ticket, pr, hostType), 'the PR is linked from the ticket, with no comment for it alone');
     steps.push(['link PR to ticket', 'ok']);
 
     // 4. Move the ticket's lane.

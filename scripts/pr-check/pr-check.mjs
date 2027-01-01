@@ -5,7 +5,6 @@
 import { writeText, appendText } from '../pipeline/lib/redact.mjs';
 import { hostFor } from '../pipeline/lib/hosts/index.mjs';
 import { ciTarget } from '../pipeline/lib/ci/index.mjs';
-import { trackerFor } from '../board/lib/trackers/index.mjs';
 import { prAnalysisSection } from '../pipeline/lib/analysis/fixloop.mjs';
 import { withStaticAnalysis } from '../pipeline/lib/analysis/report.mjs';
 import { correctTicketNotes, refreshLeftToPeople } from '../implement/lib/follow-ups.mjs';
@@ -45,7 +44,7 @@ const USAGE = `Usage: node scripts/pr-check/pr-check.mjs <command> [options]
 
   run [--pr <n>] [--story <KEY>] [--stories <KEY>,...] [--epic <EPIC>] [--lenses <lens>,...]
       [--base <ref>] [--videos <path|url>,...]
-      [--no-fix] [--max-rounds <n>] [--until blocking|major|minor] [--fix-lenses video,...] [--fix-first <result.json>] [--debate-turns <n>] [--comment] [--push] [--accepted-only] [--json]
+      [--no-fix] [--max-rounds <n>] [--until blocking|major|minor] [--fix-lenses video,...] [--fix-first <result.json>] [--debate-turns <n>] [--comment] [--push] [--accepted-only] [--no-decision] [--json]
         Review the PR (or the current branch) against its story until it scores 10/10.
         Without --pr it checks the current branch. --no-fix runs one report-only round. --until stops the
         fixing loop (ACCEPTED) once nothing of that severity or worse is upheld.
@@ -308,8 +307,8 @@ async function executeCheck(config, flags) {
     }
     // Owner questions on an open PR (council C6): the ticket is not done. Its card goes to Failed with the escalation
     // questions (options and a recommendation, from the questions as findings) and the gate notice is refreshed, so it
-    // states the decision and never auto-merges.
-    if (result.verdict === 'QUESTION' && ctx.pr && flags.push) {
+    // states the decision and never auto-merges. `--no-decision`: the run that asked for this check says it itself.
+    if (result.verdict === 'QUESTION' && ctx.pr && flags.push && !flags['no-decision']) {
       const qs = last?.questions ?? [];
       postDecision(config, ctx.workRoot, { keys: (ctx.tickets ?? []).map((t) => t.key), pr: ctx.pr.url, outcome: 'needs-decision', reason: `needs an owner decision: ${qs.map((q) => q.title).join('; ')}`, findings: qs.map((q) => ({ id: q.id, severity: 'question', title: q.title, detail: q.question || q.reason || '' })), prCheck: `QUESTION ${last?.score ?? '?'}/10`, dropIds: qs.map((q) => q.id) });
     }
@@ -398,7 +397,7 @@ async function executeCheck(config, flags) {
   }
 }
 
-// A decision a person must make, posted where people see it (council C6/C7): each ticket fails on the board with the
+// A decision a person must make, posted where people see it (council C6/C7): a ticket fails on the board with the
 // escalation questions (options and a recommendation) on the ticket and on the PR, and the gate notice is rebuilt so it
 // states the decision and never auto-merges. Nothing a person must decide stays only on this disk.
 function regateWith(cwd, pr, extra = []) {
@@ -431,6 +430,22 @@ function setPrBody(config, number, body) {
   }
 }
 
+// One question of a pull request is asked once: on the first of its tickets that can be told. The others wait for its answer.
+export function askOnce(keys, failArgs, board) {
+  let asked = null;
+  // One where the tracker failed: the question can stand on it all the same, without its label. The next ticket tells.
+  let perhaps = null;
+  for (const [i, key] of keys.entries()) {
+    const blocker = asked ?? perhaps;
+    const wait = blocker && board(['event', key, 'idle', '--for', blocker]);
+    if (wait?.status === 0) asked = blocker;
+    const r = asked ? wait : board(failArgs(key, keys.slice(i + 1)));
+    log(`${key}: ${r.status !== 0 ? `the ticket was not told (${String(r.stderr || r.stdout).trim().split('\n').pop()})` : asked ? `waits for ${asked}` : 'the ticket asks its owner, and the PR says so'}`);
+    if (r.status === 0) asked ??= key;
+    else if (r.status === 1) perhaps ??= key;
+  }
+}
+
 export function postDecision(config, cwd, { keys, pr, outcome, reason, findings, delivery = null, prCheck = null, dropIds = [] }) {
   const board = path.join(INSTALL_ROOT, 'scripts/board/board.mjs');
   const dir = path.join(config.root, config.stateDir, 'pr-check');
@@ -446,12 +461,11 @@ export function postDecision(config, cwd, { keys, pr, outcome, reason, findings,
       log(`PR #${prNumber}: ${e.status === 0 ? 'body states the decision' : `body not updated (${e.error})`}`);
     }
   }
-  for (const key of keys) {
+  askOnce(keys, (key, waiting) => {
     const file = path.join(dir, `${key}-${outcome}.json`);
     writeJson(file, { key, outcome, reason, findings, pr, finishedAt: nowIso() });
-    const f = spawnSync(process.execPath, [board, 'fail', key, '--result', file], { cwd, encoding: 'utf8', env: { ...process.env, PIPELINE_ROOT: cwd } });
-    log(`${key}: ${f.status === 0 ? `${outcome}: the decision is on the ticket and the PR with the escalation questions` : `${outcome}: the decision was not posted (${String(f.stderr || f.stdout).trim().split('\n').pop()})`}`);
-  }
+    return ['fail', key, '--result', file, ...(waiting.length ? ['--waiting', waiting.join(',')] : [])];
+  }, (args) => spawnSync(process.execPath, [board, ...args], { cwd, encoding: 'utf8', env: { ...process.env, PIPELINE_ROOT: cwd } }));
   let extra = [];
   if (delivery) {
     const file = path.join(dir, `delivery-${String(pr).split('/').pop()}.json`);
@@ -512,8 +526,8 @@ function publishTickets(config, ctx) {
   }
 }
 
-// D-C8-1: what the fixer changed reaches the PR body (a section the harness owns, resolved Follow-ups removed) and
-// each ticket's issue, so neither the reviewer nor the board reads a description of the PR as it was before.
+// D-C8-1: what the fixer changed reaches the PR body (a section the harness owns, resolved Follow-ups removed), so the
+// reviewer never reads a description of the PR as it was before. The ticket gets the result only.
 function publishFixNote(config, ctx, history, commits) {
   const fixes = fixesOf(history);
   const note = fixNote(fixes, commits);
@@ -522,15 +536,6 @@ function publishFixNote(config, ctx, history, commits) {
   const body = withFixNote(current ?? ctx.pr.body, note, fixes.fixed);
   const edited = setPrBody(config, ctx.pr.number, body);
   log(edited.status === 0 ? `PR #${ctx.pr.number}: body updated with what the PR check changed` : `PR #${ctx.pr.number}: body not updated (${edited.error})`);
-  for (const t of ctx.tickets ?? [ctx.story]) {
-    const issue = readJson(path.join(t.dir, 'meta.json'), null)?.issue?.number;
-    if (!issue) continue;
-    try {
-      trackerFor(config).tickets.comment(issue, `${note}\n\nPull request: ${ctx.pr.url}\n`);
-    } catch {
-      log(`${t.key}: the PR check note was not posted on #${issue}`);
-    }
-  }
 }
 
 // The follow-ups across the rounds (a finding the judge dismissed as pre-existing or out of scope, a non-blocking

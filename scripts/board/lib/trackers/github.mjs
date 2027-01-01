@@ -38,7 +38,7 @@ const originMatches = (root, repo, runner = exec) => {
 };
 
 // What GitHub Issues and Projects can do for the harness (providers/contracts.mjs CAPABILITIES.tracker).
-export const CAPABILITIES = { boardLanes: true, customFields: true, parentChild: true, attachments: 'partial', commentEdit: true, bodyHistory: true, archive: true, labels: true, assignees: true };
+export const CAPABILITIES = { boardLanes: true, customFields: true, parentChild: true, attachments: 'partial', commentEdit: true, commentDelete: true, bodyHistory: true, archive: true, labels: true, assignees: true };
 
 // Closing an issue with a reason (`not planned`), when one is given.
 const closeReason = (reason) => (reason ? ['--reason', reason] : []);
@@ -274,6 +274,9 @@ export function githubTracker(config, { gh = defaultGh } = {}) {
   function editComment(id, commentIdValue, body) {
     ok(['api', '-X', 'PATCH', `repos/${boardRepo()}/issues/comments/${commentIdValue}`, '--input', '-'], { input: JSON.stringify({ body }) });
   }
+  function deleteComment(_id, commentIdValue) {
+    ok(['api', '-X', 'DELETE', `repos/${boardRepo()}/issues/comments/${commentIdValue}`]);
+  }
   // Posts a comment, or edits the one that carries `marker` (a substring, usually a hidden marker).
   // Returns { id, url, created }.
   function comment(id, body, { marker = null } = {}) {
@@ -316,10 +319,8 @@ export function githubTracker(config, { gh = defaultGh } = {}) {
 
   // A pull request on any code host: GitHub itself links a PR whose body says `Closes #N`; for one on
   // another product, a comment carries the link.
-  function link(id, { pr, url, title }) {
-    const href = url ?? pr;
-    return comment(id, `Linked pull request: [${title ?? href}](${href})\n\n<!-- pipeline-link:${JSON.stringify({ url: href })} -->`, { marker: `<!-- pipeline-link:${JSON.stringify({ url: href })} -->` });
-  }
+  // GitHub has no link to a page elsewhere: the ready comment names the pull request.
+  const link = () => {};
 
   function ensureLabel(name, { color = 'ededed', description = '' } = {}) {
     ok(['label', 'create', name, '-R', ticketsRepo(), '--color', color, '--description', description, '--force']);
@@ -632,7 +633,7 @@ export function githubTracker(config, { gh = defaultGh } = {}) {
       const login = ok(['api', 'user', '--jq', '.login']).trim();
       return { login, id: login };
     },
-    tickets: { get, find: findIssue, view, list, search, create, update, children, parent: parentOf, setParent, comment, comments, editComment, attach, attachments, download, link, history },
+    tickets: { get, find: findIssue, view, list, search, create, update, children, parent: parentOf, setParent, comment, comments, editComment, deleteComment, attach, attachments, download, link, history },
     labels: { ensure: ensureLabel },
     // The body codec: the source Markdown inside the board-ticket block (ticket-format.mjs).
     format: {

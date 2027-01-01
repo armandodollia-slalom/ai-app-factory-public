@@ -884,11 +884,11 @@ the allowed values, and a name not listed here.
 | `implement.autoMerge.method` | How an auto-merged PR is merged. | choice | `squash`, `merge`, `rebase` | `squash` | none |
 | `implement.autoMerge.appTokenEnv` | The environment variable holding the token of the `app` merge identity. | text | a variable name | `REVIEW_GATE_APP_TOKEN` | none |
 | `implement.preOpen.branches` | Branch patterns whose pushes run CI before a PR exists (`null`: from the branch prefixes). | list | list of branch pattern, or `null` | `null` | none |
-| `implement.preOpen.afterOpen` | How an open PR is held while agents work on it again. | choice | `draft`, `label`, `close-reopen` | `draft` | none |
+| `implement.preOpen.afterOpen` | How an open PR is held until its checks are green, and while agents work on it again. | choice | `draft`, `label`, `close-reopen` | `draft` | none |
 | `implement.preOpen.wipLabel` | The blocking label of a held PR (`label` mode). | text | text | `work-in-progress` | none |
 | `implement.ci.maxFixRounds` | How many times agents try to fix CI failures on a ticket (or an epic group), counting every round: CI's checks run here before the push and before the PR, the branch's CI before the PR, and the PR's CI after it opens; a round counts in the run record when it starts, so a resumed run never gets more. Then a person decides (`0`: a person decides at once). | whole number | whole number of 0 or more rounds | `2` | `PIPELINE_CI_FIX_ROUNDS` |
 | `implement.ci.commentAccounts` | The accounts of bots whose open review comments on a finished PR the factory works on, named as the code host names them (a GitHub login, `[bot]` included; an Azure DevOps account, with or without what follows the `@`). Once CI is green they get one fixing round of `implement.ci.maxFixRounds`; a comment whose code changed by a fix the PR check accepted is answered and resolved, any other stays open and is listed in the PR. Everyone else's comments are left alone. | list | list of account | `[]` | none |
-| `implement.worker.maxRetries` | How many times a ticket whose run failed is started again. | whole number | whole number of 0 or more | `2` | none |
+| `implement.worker.maxRetries` | How many times a ticket or an epic unit that stopped for something outside the change goes on by itself before a person is asked. | whole number | whole number of 0 or more | `2` | none |
 | `implement.worker.retryDelaySec` | How long to wait before a failed ticket's first retry; the wait doubles each time. | whole number | whole number of 0 or more seconds | `30` | none |
 | `implement.maxOrchestratorRuns` | The most times the orchestrator may run on one ticket after the subtasks are done (integration, review fixes, bug fixes, PR check fixes); when reached, the ticket stops unresolved. | whole number | whole number of 1 or more | `8` | none |
 | `implement.maxBugFixReturns` | How many times bugs found by the automated tests are sent back to the implementer before the ticket escalates. | whole number | whole number of 0 or more | `2` | none |
@@ -914,7 +914,7 @@ the allowed values, and a name not listed here.
 | `implement.timeoutsSec.checks` | The normal time the build checks after a pair round may take. | whole number | whole number of 1 or more seconds | `1800` | none |
 | `implement.timeoutsSec.orchestratorFix` | The normal time one run of the main implementer may take after the subtasks. | whole number | whole number of 1 or more seconds | `5400` | none |
 | `implement.timeoutsSec.epicPlanner` | The normal time the agent that plans an epic may take. | whole number | whole number of 1 or more seconds | `1800` | none |
-| `implement.requeue.outageCooldownSec` | How long tickets stay paused after the AI provider was unavailable before they are queued again. | whole number | whole number of 0 or more seconds | `3600` | none |
+| `implement.requeue.outageCooldownSec` | How long the requeue pauses after the AI provider was unavailable. | whole number | whole number of 0 or more seconds | `3600` | none |
 | `implement.ci.wait.enabled` | Waits for CI before and after a PR opens (off: the PR says CI was not proven). | on/off | `true`, `false` | `true` | none |
 | `implement.ci.parity.enabled` | Runs CI's own checks locally before pushing. | on/off | `true`, `false` | `true` | none |
 | `implement.autoMerge.hostAutoMerge.enabled` | Lets the code host's own auto-merge finish an approved PR; off means the pipeline merges it after re-checking the final commit. | on/off | `true`, `false` | `false` | none |
@@ -1123,7 +1123,7 @@ the allowed values, and a name not listed here.
 | Setting | What it does | Type | Allowed values | Default | Environment variable |
 | --- | --- | --- | --- | --- | --- |
 | `recovery.startingGraceSec` | How long a background run may take to start before it counts as dead. | whole number | whole number of 1 or more seconds | `120` | none |
-| `recovery.maxRetries` | How many times a background run that died (test writing, PR check, review) is restarted. | whole number | whole number of 0 or more | `3` | none |
+| `recovery.maxRetries` | How many times a run that died (an implement run on the requeue timer, test writing, PR check, review) is restarted. | whole number | whole number of 0 or more | `3` | none |
 | `recovery.retryDelaySec` | How long to wait before the first restart of a dead background run; the wait doubles each time. | whole number | whole number of 0 or more seconds | `60` | none |
 
 ### `resources`
@@ -1307,7 +1307,7 @@ the allowed values, and a name not listed here.
 | `tracker.auth` | The tracker's credentials as `${NAME}` references (`user` and `token`, or `token`). | object | see the linked page | none | none |
 | `tracker.board` | The tracker's board the pipeline moves tickets on. | object | see the linked page | none | none |
 | `tracker.scope` | Jira: the JQL of the team's tickets, when the board's saved filter (`tracker.board.id`) is not the right one. Every list and search is ANDed with it (in parentheses), and a write to a ticket outside it is refused; a ticket asked for by key is still read. | text | a JQL clause | none | none |
-| `tracker.handsOff` | Jira: names of statuses that belong to people, not the factory (e.g. `QA`, `Ready for Regression`, even one in the Done category). A ticket in one has no lane, reads as open, is never moved, commented on or changed by the factory (a write to it is refused; its comments and fields are still read), board sync leaves it where it is, and for its epic it counts as Pending Review. | list | list of string | none | none |
+| `tracker.handsOff` | Jira: names of statuses that belong to people, not the factory (e.g. `QA`, `Ready for Regression`, even one in the Done category). A ticket in one has no lane, reads as open, is never moved or changed by the factory and gets no new comment (a write to it is refused, but for an update of the factory's own comment there; its comments and fields are still read), board sync leaves it where it is, and for its epic it counts as Pending Review. | list | list of string | none | none |
 | `tracker.createFields` | Jira: raw field values (by field id) set on every ticket the factory creates, so it lands inside the board's filter (`tracker.board.id` / `tracker.scope`). The factory checks the new ticket is in scope (the search index can lag, so it asks up to 5 times, 2 s apart); one that is not is closed with a comment and the create fails. | map | names to any | none | none |
 | `tracker.lanes` | The pipeline's lanes mapped to the tracker's statuses or columns. On Jira a lane can be a label on a status, `{ "label", "status" }` (failed as In Progress plus a label), for a workflow with no status of its own for it: the ticket is in that lane while it has that status and that label, and a move adds or removes the label. Any other tracker refuses it. | map | names to a status name, or for Jira `{ "label", "status" }` | none | none |
 | `tracker.types` | The pipeline's ticket types mapped to the tracker's types. | map | names to string | none | none |

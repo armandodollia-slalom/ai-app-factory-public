@@ -150,7 +150,7 @@ test('implement run: each story gets a worktree and branch, loops with the revie
   // The machine dies while DEMO-3 is being worked on: its runner never records an outcome.
   const runs = path.join(repo, '.factory/state/implement');
   const edit = (file, patch) => fs.writeFileSync(path.join(runs, file), JSON.stringify({ ...JSON.parse(fs.readFileSync(path.join(runs, file), 'utf8')), ...patch }));
-  edit('batch.json', { pid: 2 ** 22 + 7, finishedAt: null });
+  edit('batch.json', { pid: 2 ** 22 + 7, finishedAt: null, toSay: undefined });
   edit('DEMO-3.json', { status: 'running', outcome: null });
   edit('DEMO-4.json', { findings: [{ issue: 'from an earlier attempt' }], agentRuns: 9 }); // DEMO-4 starts fresh, not resumed
   assert.match(pipeline(['implement', 'status']).stdout, /last implement run was interrupted.*implement resume/);
@@ -480,6 +480,7 @@ test('a change that edits another story\'s verified tests verifies them again be
   r = reverifyEditedStories({}, { worktree: '/wt', base: 'origin/main', key: 'MORE-1', ...deps([failing, { status: 0 }, { status: 2 }, failing]) });
   assert.equal(r.ok, false);
   assert.match(r.reason, /edits the verified tests of CAT-1, and feature verification could not verify them again/);
+  assert.equal(r.outcome, 'fv-reverify-failed', 'nothing the code host answered, and nothing to try again');
   assert.deepEqual(reverifyEditedStories({}, { worktree: '/wt', base: 'b', key: 'MORE-1', ...deps([{ status: 0 }]) }), { ok: true, keys: [] });
 });
 

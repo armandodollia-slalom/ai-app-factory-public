@@ -1,5 +1,5 @@
 import { writeText } from './redact.mjs';
-import { AGENT_SECRET_RULE } from './redact.mjs';
+import { AGENT_SECRET_RULE, AGENT_SILENCE_RULE } from './redact.mjs';
 import { spawn, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
@@ -98,7 +98,7 @@ export function buildPrompt(definition, task, { cleanCodeText = definition.clean
   if (cleanCodeText) parts.push(cleanCodeText);
   parts.push(`## Task\n\n${task}`);
   // Every agent and council member, on every CLI (redact.mjs).
-  parts.push(AGENT_SECRET_RULE);
+  parts.push(AGENT_SILENCE_RULE, AGENT_SECRET_RULE);
   return parts.join('\n\n');
 }
 

@@ -49,7 +49,7 @@ The pipeline only knows what the story says: the implementer builds from it, the
 Write a bug as the symptom a user or client sees. Before its fix's PR opens, the pipeline adds the evidence, recorded on the test stack, never written from memory:
 
 - **A bug a browser shows**: the PR's demo video section opens with its *Before the fix* video (the reproduction recorded on the code the fix starts from) and its *After the fix* video ([pr-demo-video.md](pr-demo-video.md#bugs-before-and-after-the-fix)).
-- **A bug in a service's answer**: the ticket gets one **Reproduction** comment (edited in place on every delivery): the preconditions in words, then numbered steps, each request as a copyable block (method, path, the headers that matter, body) with the response the service gave before the fix and one line on what is wrong with it; the PR gets the same requests with the responses before and after the fix ([pr-demo-video.md](pr-demo-video.md#backend-bugs-the-requests-before-and-after-the-fix)).
+- **A bug in a service's answer**: the ticket's ready-for-review comment has its **Reproduction**: the preconditions in words, then numbered steps, each request as a copyable block (method, path, the headers that matter, body) with the response the service gave before the fix and one line on what is wrong with it; the PR gets the same requests with the responses before and after the fix ([pr-demo-video.md](pr-demo-video.md#backend-bugs-the-requests-before-and-after-the-fix)).
 - A bug with both gets both. When the reproduction does not fail on the code the fix starts from, the ticket gets no reproduction and the PR says why.
 
 ## Mockups (frontend stories)

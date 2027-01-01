@@ -8,7 +8,7 @@ The code is in `scripts/review-gate/`; its settings are `implement.reviewGate` a
 
 ```mermaid
 flowchart LR
-  B["Bug fix: every agent stage done, CI green on the branch head<br/>(or unproven: draft first, or ci.wait off)"] --> A["bug-triage agent, before the PR<br/>Impact, Complexity, Fix risk per ticket"]
+  B["Bug fix: every agent stage done, CI green on the branch head<br/>(or unproven: no branch pipelines, or ci.wait off)"] --> A["bug-triage agent, before the PR<br/>Impact, Complexity, Fix risk per ticket"]
   A --> H["harness: systems touched, Severity,<br/>Confidence from pipeline records"]
   A -->|"no assessment"| NA[["gate-assessment-failed,<br/>no PR, branch pushed"]]
   H --> O["PR opens once<br/>rating published, no model call"]
@@ -59,6 +59,8 @@ A bug-fix PR's body also shows the bug itself: for a bug visible in the browser,
 | **auto-merge** | the PR severity is **Low**, every ticket is assessed with **high confidence** and has no **human reopen** and no owner question, the delivery waits for no person, the PR's **checks pass** and the retry check has run on its head, nobody pushed since the assessment, and `implement.autoMerge.enabled` | see [Auto-merge](#auto-merge) |
 | **wait** | everything qualifies but the checks are still running (or none reported yet) | the label `approvals:0` and the notice; `board sync` evaluates the PR again ([Re-evaluation](#re-evaluation)) |
 | **review** | anything else: Medium, High or Severe, low confidence, a human reopen, an owner question, a delivery waiting for a person, failing checks, a push after the assessment, a ticket that was not assessed, auto-merge switched off | **1 required approval** (the [approvals policy](#approvals-policy) table; never fewer than 1), the labels `approvals:N` and `needs-human`, review requests, and the notice. The card stays in Pending Review |
+
+While a PR is on hold nobody is asked to review it and nothing merges it, whatever the decision.
 
 Reviewers are requested from each ticket's **assignees**, or, for a ticket without one, the **CODEOWNERS** of the files it touches (`.github/CODEOWNERS` as on the PR's base branch, as GitHub reads it, so a fix branch cut before the file existed still gets owners); never the PR's author. The pipeline's PRs are authored by the developer's [PR bot](setup.md#the-pipelines-pr-bot) `dev-bot-<login>`, so the developer who ran the pipeline is not the author and can be requested like anyone else. CODEOWNERS stay optional reviewers on every PR, and the team can bring in more reviewers themselves: the gate only sets the **number** of required approvals.
 
@@ -128,7 +130,7 @@ A **human reopen** is a person rejecting a delivery of a bug fix, rated by the g
 | `issue` | the issue was reopened (open, closed earlier, its card in any column); an issue that stands reopened is one reopen until it is closed again, not one more at each later pipeline event |
 | `changes-requested` | a "changes requested" review on an open gated PR, against the tickets it **names** (in its body or inline comments), or against **every ticket in the PR** when it names none. Each review counts once (the PR's gate state keeps the ids); an assessment also counts the ones on its own PR that no sync has recorded yet |
 | `pr-closed` | a gated PR closed without merge by a close that is not one of the pipeline's own recorded holds (below): a rejection of each of its tickets. The close is marked handled only after every ticket's rejection is stored; until then the next sync tries again. A close whose history cannot be read is stored as nothing yet (the gate reads it as unknown, so review) and tried again at the next sync |
-| `requeue` | `implement requeue` running a ticket again after a person resolved an escalation of a delivery that had a PR. Stored before `escalation-resolved` is cleared; if it cannot be, the label stays and the ticket waits for the next requeue |
+| `requeue` | `implement requeue` running a ticket again after a person resolved an escalation of a delivery that had a PR. Stored before `escalation-resolved` is cleared; if it cannot be, the label stays and the card goes back to Ready at the end of the run, where the next requeue takes it |
 
 Each reopen:
 

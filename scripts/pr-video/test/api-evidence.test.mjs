@@ -1,6 +1,6 @@
 // A backend bug's evidence (owner requirement): the reproduction case's requests, recorded by `reproduction()` of the
-// shared fixtures, run against the merge base (where they must fail at the check) and the fix; the ticket gets one
-// "Reproduction" comment edited in place, the PR a "Before the fix / After the fix" section, with the requests and
+// shared fixtures, run against the merge base (where they must fail at the check) and the fix; the ticket's
+// ready comment gets the "Reproduction", the PR a "Before the fix / After the fix" section, with the requests and
 // responses verbatim from the recording, redacted, credentials masked by name, large bodies truncated. Real Playwright
 // runs against a fixture service, a scripted narrator for the wording (no live model).
 import assert from 'node:assert/strict';
@@ -95,7 +95,6 @@ const goodProse = (task) => {
 
 async function deliver(root, server, { baseMode, scope = { video: false, api: true }, prose = goodProse, config = {} }) {
   const published = [];
-  const comments = [];
   const tasks = [];
   const events = [];
   const env = { ...process.env, BASE_URL: `http://127.0.0.1:${server.address().port}`, E2E_CANARY: TOKEN };
@@ -115,51 +114,52 @@ async function deliver(root, server, { baseMode, scope = { video: false, api: tr
       const answer = /Describe the reproduction/.test(opts.task) ? prose(opts.task, tasks.length) : { videos: [] };
       return { ok: true, status: 0, output: `AGENT_RESULT: ${JSON.stringify(answer)}`, usage: { costUsd: 0.01 } };
     },
-    postComment: (issue, body, opts) => (comments.push({ issue, body, opts }), { id: 1, url: 'https://example.invalid/c/1', created: comments.length === 1 }),
   };
   const recordCmd = `node ${JSON.stringify(path.join(INSTALL, 'node_modules/@playwright/test/cli.js'))} test -c playwright.config.ts {specs}`;
   // The exchanges' bodies are checked here: the masking mode (the default withholds a payment exchange's bodies).
   const r = await produceLocal({ root, config: { video: { apiEvidence: { paymentBodies: 'mask' } }, ...config, prVideo: { specPatterns: ['e2e/*.spec.ts'], recordCmd, testTimeoutSec: 45 } }, base: 'main', key: 'fix/bug-8', headSha: 'cafe1234', host: { repo: 'acme/shop', fileUrl: (f, b) => `https://host/${b}/${f}` }, deps, log: () => {}, env: { ...env, E2E_DEMO_PACING: JSON.stringify({ stepDelayMs: 50, holdMs: 150, typeDelayMs: 5, cursorMs: 50 }) } });
-  return { r, published, comments, tasks, events };
+  return { r, published, reproduction: reproductionIn(root), tasks, events };
 }
 
-const everything = (root, x) => [JSON.stringify(x.r), ...x.published, ...x.comments.map((c) => c.body), ...x.tasks, ...fs.readdirSync(path.join(root, '.factory/state/demo-videos/branch-fix-bug-8')).map((f) => fs.readFileSync(path.join(root, '.factory/state/demo-videos/branch-fix-bug-8', f), 'utf8'))].join('\n');
+const reproductionIn = (root) => {
+  const file = path.join(root, '.factory/state/demo-videos/branch-fix-bug-8/BUG-8.reproduction.md');
+  return fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null;
+};
 
-test('a backend bug that reproduces: the ticket\'s Reproduction comment and the PR\'s Before/After section, exchanges verbatim, secrets masked, large bodies cut', { timeout: 600_000 }, async () => {
+const everything = (root, x) => [JSON.stringify(x.r), ...x.published, ...x.tasks, ...fs.readdirSync(path.join(root, '.factory/state/demo-videos/branch-fix-bug-8')).map((f) => fs.readFileSync(path.join(root, '.factory/state/demo-videos/branch-fix-bug-8', f), 'utf8'))].join('\n');
+
+test('a backend bug that reproduces: the ticket\'s Reproduction and the PR\'s Before/After section, exchanges verbatim, secrets masked, large bodies cut', { timeout: 600_000 }, async () => {
   const server = app();
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const root = repo();
   try {
     const x = await deliver(root, server, { baseMode: 'buggy' });
     assert.deepEqual(x.r.findings, []);
-    assert.deepEqual(x.r.apiEvidence.map((e) => [e.key, e.ok, e.case, e.prose, e.comment.posted]), [['BUG-8', true, 'TC-BUG-8-01', 'agent', true]]);
+    assert.deepEqual(x.r.apiEvidence.map((e) => [e.key, e.ok, e.case, e.prose]), [['BUG-8', true, 'TC-BUG-8-01', 'agent']]);
     // The before run's base checkout and its images go as soon as its stack is down (prune.mjs planBaseCheckouts).
     assert.deepEqual(x.events.slice(0, 2), ['down', ['remove-base', root]]);
-    // One comment, on the ticket's issue, found by its hidden marker (edited in place on the next delivery).
-    assert.equal(x.comments.length, 1);
-    const c = x.comments[0];
-    assert.equal(c.issue, 808);
-    assert.equal(c.opts.marker, '<!-- factory:reproduction:BUG-8 -->');
-    assert.match(c.body, /^<!-- factory:reproduction:BUG-8 -->\n## Reproduction/);
-    assert.match(c.body, /1\. Sign in as the demo user alice/);
-    assert.match(c.body, /2\. Place an order that names a card type/);
+    // Left beside the videos, for the ticket's ready comment.
+    const text = x.reproduction;
+    assert.match(text, /^### Reproduction\n/);
+    assert.match(text, /1\. Sign in as the demo user alice/);
+    assert.match(text, /2\. Place an order that names a card type/);
     // Verbatim from the recording: the request line and body, the base's response.
-    assert.match(c.body, /POST \/api\/orders\n {3}Authorization: \(masked\)\n {3}content-type: application\/json/);
-    assert.match(c.body, /"cardTypeId": 99/);
-    assert.match(c.body, /HTTP 500\n {3}content-type: application\/problem\+json/);
-    assert.match(c.body, /What is wrong: The base answers 500/);
+    assert.match(text, /POST \/api\/orders\n {3}Authorization: \(masked\)\n {3}content-type: application\/json/);
+    assert.match(text, /"cardTypeId": 99/);
+    assert.match(text, /HTTP 500\n {3}content-type: application\/problem\+json/);
+    assert.match(text, /What is wrong: The base answers 500/);
     // Only the reproduction's calls (not the setup GET), the path only (no host), no header outside the allow-list.
-    assert.ok(!/GET \/\n/.test(c.body) && !/127\.0\.0\.1|host\.invalid|x-internal-trace|node-7/.test(c.body));
-    // Credentials masked by name, the canary nowhere: comment, section, records, the narrator's task, state files.
-    assert.match(c.body, /Authorization: \(masked\)/);
-    assert.match(c.body, /"token": ?"\(masked\)"/);
+    assert.ok(!/GET \/\n/.test(text) && !/127\.0\.0\.1|host\.invalid|x-internal-trace|node-7/.test(text));
+    // Credentials masked by name, the canary nowhere: reproduction, section, records, the narrator's task, state files.
+    assert.match(text, /Authorization: \(masked\)/);
+    assert.match(text, /"token": ?"\(masked\)"/);
     // The response as it was received: the large integer to its last digit, both duplicate keys, no reformatting.
-    assert.ok(c.body.includes(`{"orderRef":${BIG_INT},"status":500,"status":"failed","title":"An unhandled error occurred"`), c.body);
+    assert.ok(text.includes(`{"orderRef":${BIG_INT},"status":500,"status":"failed","title":"An unhandled error occurred"`), text);
     assert.ok(!everything(root, x).includes(TOKEN), 'the canary is in nothing stored, posted or sent to the agent');
     const runConditions = fs.readdirSync(path.join(root, '.factory'), { recursive: true }).filter((f) => /run-conditions/.test(String(f)));
     for (const f of runConditions) assert.ok(!fs.statSync(path.join(root, '.factory', String(f))).isFile() || !fs.readFileSync(path.join(root, '.factory', String(f)), 'utf8').includes(TOKEN));
     // A body over the limit is cut, with its size stated.
-    assert.match(c.body, /… \(truncated: \d+ bytes in all, \d+ not shown\)/);
+    assert.match(text, /… \(truncated: \d+ bytes in all, \d+ not shown\)/);
     // The PR: before and after responses of the same request, and the difference.
     const section = x.published.at(-1);
     assert.match(section, /## Demo video\n\nNo demo video: this change has no browser-visible part \(backend only\)/);
@@ -167,7 +167,7 @@ test('a backend bug that reproduces: the ticket\'s Reproduction comment and the 
     assert.match(section, /Before the fix:\n\n```\nHTTP 500[\s\S]*After the fix:\n\n```\nHTTP 400[\s\S]*The card type is not one the shop accepts/);
     assert.match(section, /\*\*What changed:\*\* The status changes from 500 to 400/);
     // The layout never puts a credential word straight before a hash-like value.
-    assert.ok(!/(token|key|secret|password)["']?\s*[:=]\s*["']?[A-Za-z0-9+/_.~-]{16,}/i.test(`${section}\n${c.body}`));
+    assert.ok(!/(token|key|secret|password)["']?\s*[:=]\s*["']?[A-Za-z0-9+/_.~-]{16,}/i.test(`${section}\n${text}`));
   } finally {
     server.close();
     fs.rmSync(root, { recursive: true, force: true });
@@ -199,7 +199,7 @@ test('a backend bug that does not reproduce on the base: no evidence, the reason
   const root = repo();
   try {
     const same = await deliver(root, server, { baseMode: 'fixed', prose: (task) => goodProse(task) });
-    assert.equal(same.comments.length, 0, 'nothing is posted without a reproduction');
+    assert.equal(same.reproduction, null);
     assert.match(same.r.apiEvidence[0].why, /TC-BUG-8-01: the bug does not reproduce on the base/);
     assert.deepEqual(same.r.findings.map((f) => f.id), ['API-NO-REPRO-BUG-8']);
     assert.match(same.published.at(-1), /### BUG-8: [^\n]*\n\nNo before evidence: none of its 2 reproduction cases failed/);
@@ -207,7 +207,7 @@ test('a backend bug that does not reproduce on the base: no evidence, the reason
     // The change also has a frontend part: the UI case gets its before/after videos too.
     const both = await deliver(root, server, { baseMode: 'buggy', scope: { video: true, api: true }, prose: (task) => ({ bugs: goodProse(task).bugs.map((b) => ({ ...b, wrong: ['It answers 418.'] })) }) });
     assert.equal(both.r.apiEvidence[0].prose, 'automatic');
-    assert.match(both.comments[0].body, /What is wrong: It answers 500; after the fix the same request answers 400\./);
+    assert.match(both.reproduction, /What is wrong: It answers 500; after the fix the same request answers 400\./);
     const before = both.r.entries.find((e) => e.pair?.side === 'before');
     assert.ok(before?.video, JSON.stringify(both.r.entries.map((e) => [e.title, e.missing, e.blocked])));
     assert.match(before.title, /TC-BUG-8-02/);

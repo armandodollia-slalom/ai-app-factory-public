@@ -55,6 +55,11 @@ export async function conformance(kind, adapter, { write = false, log = () => {}
     }
   }
   const arr = (v) => Array.isArray(v) || 'not a list';
+  // Deletes the comment a check wrote, and reads the list again: an answer alone does not say it is gone.
+  async function deleteOwn(area, subject, comment) {
+    await step(`${area}.deleteComment`, [subject, comment?.id], { need: Object.assign(() => comment?.id != null, { why: 'no test comment' }), quiet: true });
+    if (results.at(-1).status === 'pass') await step(`${area}.comments`, [subject], { expect: (v) => (Array.isArray(v) && !v.some((c) => c.id === comment.id)) || 'the deleted comment is still there', quiet: true });
+  }
 
   if (kind === 'host') {
     await step('identity', [], { expect: (v) => Boolean(v && (v.login || v.id)) || 'no login or id' });
@@ -88,7 +93,8 @@ export async function conformance(kind, adapter, { write = false, log = () => {}
       const n = opened?.number;
       const open = Object.assign(() => n != null, { why: 'no test pull request' });
       await step('pr.comment', [n, 'factory adapter check: comment <!-- factory-conformance -->', { marker: '<!-- factory-conformance -->' }], { need: open, quiet: true });
-      await step('pr.comment', [n, 'factory adapter check: edited in place <!-- factory-conformance -->', { marker: '<!-- factory-conformance -->' }], { need: open, quiet: true });
+      const comment = await step('pr.comment', [n, 'factory adapter check: edited in place <!-- factory-conformance -->', { marker: '<!-- factory-conformance -->' }], { need: open, quiet: true });
+      await deleteOwn('pr', n, comment);
       await step('pr.update', [n, { body: 'factory adapter check: body updated.' }], { need: open, quiet: true });
       await step('repo.ensureLabel', ['factory-conformance', { color: 'ededed', description: 'factory adapter check' }], { quiet: true });
       let headNow;
@@ -134,7 +140,8 @@ export async function conformance(kind, adapter, { write = false, log = () => {}
       const id = created?.id;
       const made = Object.assign(() => id != null, { why: 'no test ticket' });
       await step('tickets.comment', [id, 'factory adapter check <!-- factory-conformance -->', { marker: '<!-- factory-conformance -->' }], { need: made, quiet: true });
-      await step('tickets.comment', [id, 'factory adapter check, edited <!-- factory-conformance -->', { marker: '<!-- factory-conformance -->' }], { need: made, quiet: true });
+      const comment = await step('tickets.comment', [id, 'factory adapter check, edited <!-- factory-conformance -->', { marker: '<!-- factory-conformance -->' }], { need: made, quiet: true });
+      await deleteOwn('tickets', id, comment);
       await step('tickets.update', [id, { title: 'factory adapter check (closing)' }], { need: made, quiet: true });
       await step('tickets.link', [id, { url: 'https://example.invalid/pull/1', title: 'factory adapter check link' }], { need: made, quiet: true });
       await step('board.move', [id, 'ready'], { need: made, quiet: true });

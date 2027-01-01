@@ -5,30 +5,15 @@ import { repoEnv } from '../../pipeline/lib/isolation.mjs';
 import { fsReader } from '../../pipeline/lib/git.mjs';
 import { casePrefix } from '../../pipeline/lib/stories.mjs';
 import { VIDEO_SECTION_END as SECTION_END, VIDEO_SECTION_START as SECTION_START, log, readJson, run, tail } from '../../pipeline/lib/util.mjs';
-import { hostFor } from '../../pipeline/lib/hosts/index.mjs';
 import { defaultSettings, setting } from '../../pipeline/lib/settings.mjs';
+import { keyFolder } from '../../pr-video/lib/pr-video.mjs';
 
 // ---------------------------------------------------------------------------------------------
-// UI stories: feature video
+// The demo step's video and reproduction
 // ---------------------------------------------------------------------------------------------
 
-// The PR demo video workflow (.github/workflows/pr-demo-video.yml, scripts/pr-video) records the e2e
-// specs a frontend PR changes and keeps a "Demo video" section between markers in the PR body. That
-// section is the story's feature video: the ticket and its epic link the same recording. The workflow
-// runs after the PR opens, so this returns null until it has published; `board sync` fills it in later.
-// Returns { markdown, url } (url: the first full video link) or null.
-export function featureVideo(config, story, { pr, readPrBody = defaultPrBody } = {}) {
-  if (!pr) return null;
-  let body;
-  try {
-    body = readPrBody(config, pr);
-  } catch (error) {
-    log(`${story?.key ?? pr}: could not read the PR body for its demo video: ${error.message.split('\n')[0]}`);
-    return null;
-  }
-  return videoFromPrBody(body);
-}
-
+// The demo video of a pull request, from the "Demo video" section between markers in its text: the ticket and its epic
+// link the same recording. Returns { markdown, url } (url: the first full video link) or null.
 export function videoFromPrBody(body) {
   const start = (body ?? '').indexOf(SECTION_START);
   const end = (body ?? '').indexOf(SECTION_END);
@@ -47,11 +32,10 @@ export function videoFromPrBody(body) {
   return { markdown: section, url };
 }
 
-// The PR body, from whichever code host holds the pull request.
-function defaultPrBody(config, pr) {
-  const view = hostFor(config).sync.pr.get(pr);
-  if (!view) throw new Error(`pull request ${pr} not found`);
-  return view.body ?? '';
+// How a backend bug showed before its fix: the demo step leaves the text with the branch's videos. Null when it left none.
+export function reproductionOf(config, key, branch) {
+  const file = path.join(config.root, setting(config, 'stateDir'), 'demo-videos', keyFolder(branch), `${key}.reproduction.md`);
+  return fs.existsSync(file) ? fs.readFileSync(file, 'utf8').trim() : null;
 }
 
 // ---------------------------------------------------------------------------------------------

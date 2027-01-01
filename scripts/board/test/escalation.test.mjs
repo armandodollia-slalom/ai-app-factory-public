@@ -15,6 +15,7 @@ import { appendJsonl } from '../../pipeline/lib/util.mjs';
 import { resetMemo } from '../lib/board.mjs';
 import {
   OTHER_ANSWER,
+  STOPS,
   evaluateAnswers,
   extractDecisions,
   failureComment,
@@ -83,7 +84,7 @@ test('mechanical failures get no questions and the agent is not called', () => {
   };
   for (const r of [{ outcome: 'error', reason: 'worker exited 1 without a result' }, { outcome: 'fv-crashed' }, { outcome: 'fv-timed-out' }, { outcome: 'blocked-x', reason: 'the agent provider is unavailable (quota)' }, {}]) {
     assert.ok(isMechanical(r), JSON.stringify(r));
-    assert.deepEqual(generateQuestions(baseConfig, 'DEMO-1', r, { runAgent }), { questions: [], mechanical: true, error: null });
+    assert.deepEqual(generateQuestions(baseConfig, 'DEMO-1', r, { runAgent }), { questions: [], error: null });
   }
   assert.equal(called, 0);
   assert.ok(!isMechanical({ outcome: 'fv-escalated', reason: 'Feature verification ended escalated' }));
@@ -148,17 +149,51 @@ test('the failure comment: summary, questions as task lists, details collapsed, 
   assert.deepEqual(Object.keys(parsed.questions), ['Q1', 'Q2'], 'the checkbox inside the details is ignored');
   assert.equal(parsed.resolved, false);
 
-  const mech = renderEscalationComment(baseConfig, { key: 'BUG-1', result: { outcome: 'fv-crashed' }, mechanical: true });
-  assert.match(mech, /mechanical failure/);
-  assert.match(mech, /- \[ \] \*\*Resolved\*\*/);
-  assert.deepEqual(parseEscalationMarker(mech).questions, []);
-  // A ticket skipped for a failed blocker names the blocker instead of claiming a crash.
-  const blocked = renderEscalationComment(baseConfig, { key: 'BUG-2', result: { outcome: 'skipped', reason: 'blocker BUG-1 ended fv-escalated' }, mechanical: true });
-  assert.match(blocked, /its blocker \*\*BUG-1\*\* did not finish/);
-  assert.doesNotMatch(blocked, /mechanical failure/);
+  const crashed = renderEscalationComment(baseConfig, { key: 'BUG-1', result: { outcome: 'fv-crashed' } });
+  assert.match(crashed, /Read the end of the log and fix the cause/);
+  assert.match(crashed, /- \[ \] \*\*Resolved\*\*/);
+  assert.deepEqual(parseEscalationMarker(crashed).questions, []);
   assert.match(renderEscalationComment(baseConfig, { key: 'BUG-1', result, questionsError: 'the agent timed out' }), /I could not prepare questions \(the agent timed out\)/);
   assert.equal(nextRound([{ body: 'x' }, { body: body }]), 2);
   assert.match(renderEscalationComment(baseConfig, { key: 'BUG-1', result, round: 2 }), /Round 2; earlier answers are under \*\*Decisions\*\*/);
+});
+
+// Every outcome that reaches a person (docs/ai-pipeline/escalations.md).
+const REACH_A_PERSON = {
+  mechanical: ['error', 'fv-not-started', 'fv-crashed', 'fv-interrupted', 'fv-timed-out', 'pr-check-incomplete', 'not-delivered', 'pr-refused', 'gate-assessment-failed', 'hold-failed', 'release-unconfirmed', 'ci-unverified', 'ci-conflict', 'merge-conflict', 'limit', 'model-policy', 'no-disk', 'held-up', 'undelivered'],
+  asks: ['ci-red', 'ci-flaky', 'ci-escalated', 'needs-decision', 'blocked', 'plan-rejected', 'pair-exhausted', 'unresolved', 'no-changes', 'review-escalated', 'fv-product-bug', 'fv-escalated', 'fv-blocked-on-plan', 'rule-unproved', 'pr-check-escalated', 'demo-video-blocked', 'fv-reverify-failed', 'epic-fv'],
+};
+
+test('every stop says what the person has to do, and an agent is asked for questions only where there is something to decide', () => {
+  assert.deepEqual(Object.keys(STOPS).sort(), Object.values(REACH_A_PERSON).flat().sort());
+  const pr = 'https://github.com/acme/shop/pull/7';
+  for (const [kind, outcomes] of Object.entries(REACH_A_PERSON)) {
+    for (const outcome of outcomes) {
+      const named = { limit: 'limit-agent-runs', 'epic-fv': 'epic-fv-escalated' }[outcome] ?? outcome;
+      assert.equal(isMechanical({ outcome: named }), kind === 'mechanical', named);
+      const text = renderEscalationComment(baseConfig, { key: 'BUG-1', result: { outcome: named, pr } });
+      assert.ok(text.includes(STOPS[outcome].todo({ pr })), named);
+      assert.match(text, /[^\n]{20,} Then tick \*\*Resolved\*\*/, named);
+      assert.doesNotMatch(text, /No decision is needed|nothing to decide/i, named);
+    }
+  }
+  assert.match(renderEscalationComment(baseConfig, { key: 'BUG-1', result: { outcome: 'hold-failed', pr } }), /pull\/7 to draft/);
+  // What happens by itself afterwards comes last.
+  for (const outcome of ['limit-agent-runs', 'model-policy']) assert.match(renderEscalationComment(baseConfig, { key: 'BUG-1', result: { outcome } }), /re-queue the ticket\. The next run goes on where this one stopped\.\n/, outcome);
+  assert.match(renderEscalationComment(baseConfig, { key: 'BUG-1', result: { outcome: 'never-seen' } }), /Then tick \*\*Resolved\*\*/);
+});
+
+test('a stop on a ticket in a status that belongs to people has no Resolved box: it says how the ticket comes back', () => {
+  const body = renderEscalationComment(baseConfig, { key: 'BUG-1', questions: QUESTIONS, result: { outcome: 'needs-decision' }, isHandsOff: true });
+  assert.doesNotMatch(body, /Resolved/);
+  assert.match(body, /move the ticket back to \*\*Ready\*\* and run it again/);
+  assert.match(body, /### Q1\. What should the cart show/);
+});
+
+test('a note with code blocks of its own hides neither the questions nor the Resolved box', () => {
+  const note = { stage: 'review', text: '```js\nx\n```\n\n```\nnever closed' };
+  const body = tickResolved(tick(renderEscalationComment(baseConfig, { key: 'BUG-1', questions: QUESTIONS, notes: [note] }), 'Q1-A', 'Q2-B'));
+  assert.equal(parseAnswers(body).resolved, true);
 });
 
 test('failureComment reads the escalation notes from the ticket worktree and the round from the issue', () => {
@@ -261,7 +296,7 @@ test('resolve-check: incomplete answers untick Resolved and reply with what is m
   }
 });
 
-test('resolve-check: complete answers swap the labels, record the decisions and confirm; replays are no-ops', () => {
+test('resolve-check: complete answers swap the labels and record the decisions, and say nothing; replays are no-ops', () => {
   const body = renderEscalationComment(baseConfig, { key: 'BUG-1', questions: QUESTIONS, round: 1 });
   const f = fixture({
     43: {
@@ -283,10 +318,8 @@ test('resolve-check: complete answers swap the labels, record the decisions and 
     assert.deepEqual(i.labels.sort(), ['escalation-resolved', 'story'], 'needs-human swapped for escalation-resolved (label created)');
     assert.match(i.body, /### Round 1 \(resolved by @armando, 2026-11-11T10:21:00Z\)/);
     assert.ok(i.body.includes(`Q2. Is the basket API change in scope?** ${OTHER_ANSWER}: Fix it in Basket.API, but in a separate PR.`));
-    assert.match(i.comments.at(-1).body, /^✅ Resolved by @armando\. Decisions recorded: Q1 → A, Q2 → "Fix it in Basket\.API, but in a separate PR\."/);
-    const comments = i.comments.length;
+    assert.equal(i.comments.length, state.issues['43'].comments.length, 'the label and the Decisions say it');
     assert.equal(resolveCheck(f.config, 43, { actor: 'armando' }).status, 'already-resolved');
-    assert.equal(f.gh().issues['43'].comments.length, comments, 'no second confirmation');
   } finally {
     f.cleanup();
   }

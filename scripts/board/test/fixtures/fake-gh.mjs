@@ -2,7 +2,9 @@
 // A fake `gh` for the board tests: serves the calls the board stage makes from a JSON file
 // (FAKE_GH_STATE) and records every call in it. Issues: { number: { title, state, labels, assignees,
 // parent, item, column, body, comments: [{ id, body, author, createdAt }] } }; the project's Status
-// options are `options`.
+// options are `options`. `refusedLabels`, `refusedBodies`: how many labels and ticket texts are not set. `dies` ({ at,
+// isDone }): the caller dies at the call that starts with `at`, which is carried out first or not, and no call after it
+// gets through.
 import fs from 'node:fs';
 
 const file = process.env.FAKE_GH_STATE;
@@ -24,7 +26,7 @@ const save = () => fs.writeFileSync(file, JSON.stringify(state, null, 2));
 const repo = state.repo;
 const issue = (n) => state.issues[String(n)];
 const url = (n) => `https://github.com/${repo}/issues/${n}`;
-state.calls = [...(state.calls ?? []), args.filter((a) => !a.startsWith('query=')).join(' ')];
+if (!state.isDead) state.calls = [...(state.calls ?? []), args.filter((a) => !a.startsWith('query=')).join(' ')];
 
 function graphql() {
   const fields = {};
@@ -69,9 +71,14 @@ function main() {
     for (const it of Object.values(state.issues)) for (const c of it.comments ?? []) if (c.id === id) c.body = body;
     return out('{}');
   }
+  if (a === 'api' && opt('-X') === 'DELETE') {
+    const id = Number(args.find((x) => x.startsWith('repos/')).split('/').pop());
+    for (const it of Object.values(state.issues)) it.comments = (it.comments ?? []).filter((c) => c.id !== id);
+    return out('');
+  }
   if (a === 'issue' && b === 'list') {
     const key = (opt('--search') ?? '').split(' ')[0];
-    return out(Object.entries(state.issues).filter(([, it]) => it.title.startsWith(`${key}:`)).map(([n, it]) => ({ number: Number(n), title: it.title, url: url(n) })));
+    return out(Object.entries(state.issues).filter(([, it]) => !key || it.title.startsWith(`${key}:`)).map(([n, it]) => ({ number: Number(n), title: it.title, url: url(n), labels: (it.labels ?? []).map((name) => ({ name })), state: it.state ?? 'OPEN', updatedAt: it.updatedAt ?? null })));
   }
   if (a === 'issue' && b === 'view') {
     const it = issue(args[2]);
@@ -91,7 +98,9 @@ function main() {
   }
   if (a === 'issue' && b === 'edit') {
     const it = issue(args[2]);
+    if (args.includes('--body-file') && state.refusedBodies > 0) throw ((state.refusedBodies -= 1), new Error('HTTP 502: Bad Gateway'));
     if (opt('--add-label')) {
+      if (state.refusedLabels > 0) throw ((state.refusedLabels -= 1), new Error('HTTP 403: Resource not accessible'));
       if (state.knownLabels && !state.knownLabels.includes(opt('--add-label'))) throw new Error(`could not add label: '${opt('--add-label')}' not found`);
       it.labels = [...new Set([...(it.labels ?? []), opt('--add-label')])];
     }
@@ -130,7 +139,10 @@ function main() {
     return pr ? out(JSON.stringify(pr)) : process.exit(1);
   }
   if (a === 'pr' && b === 'edit') {
-    (state.prs ?? []).find((x) => String(x.number) === args[2]).body = fs.readFileSync(0, 'utf8');
+    const pr = (state.prs ?? []).find((x) => String(x.number) === args[2]);
+    if (args.includes('--body-file')) pr.body = stdin();
+    const names = (flag) => (opt(flag) ?? '').split(',').filter(Boolean);
+    pr.labels = [...(pr.labels ?? []).filter((l) => !names('--remove-label').includes(l.name)), ...names('--add-label').map((name) => ({ name }))];
     return out('');
   }
   // A PR's commits through the code host adapter (`gh api repos/<repo>/pulls/<n>/commits --paginate --jq '.[]'`).
@@ -156,7 +168,11 @@ function main() {
 }
 
 try {
-  main();
+  const isDying = state.dies && args.join(' ').startsWith(state.dies.at);
+  if (state.isDead || (isDying && !state.dies.isDone)) state.isDead = true;
+  else main();
+  if (isDying) state.isDead = true;
+  if (state.isDead) throw new Error('died');
   save();
 } catch (error) {
   save();

@@ -12,7 +12,7 @@ import path from 'node:path';
 import test from 'node:test';
 
 const { isContentRefusal, refusedError, reductionSteps, sendWithReduction, PR_DROP_FIRST, PR_DROP_LAST } = await import('../../pipeline/lib/hosts/refusal.mjs');
-const { HostRefusedError, HostAuthError, serializeError, deserializeError } = await import('../../pipeline/lib/hosts/errors.mjs');
+const { HostError, HostRefusedError, HostAuthError, serializeError, deserializeError } = await import('../../pipeline/lib/hosts/errors.mjs');
 const { createHttp } = await import('../../pipeline/lib/hosts/http.mjs');
 const { createGithubHost } = await import('../../pipeline/lib/hosts/github.mjs');
 const { openPullRequest } = await import('../../pipeline/lib/bot.mjs');
@@ -237,6 +237,18 @@ test('openPullRequest: refused even with the shortest body and title -> refused,
   assert.equal(JSON.parse(fs.readFileSync(path.join(dir, '.factory/state/pr-open/feat__pwd-1.json'), 'utf8')).refused, true);
 });
 
+test('openPullRequest: a host that refuses drafts gets the same PR as a ready one, and the caller hears that it is no draft', async () => {
+  const { dir } = tmpRepo();
+  const drafts = [];
+  const host = { type: 'github', capabilities: { drafts: true }, pr: { open: async ({ draft }) => {
+    drafts.push(draft);
+    if (draft) throw new HostError('gh pr create --base failed: Draft pull requests are not supported in this repository.');
+    return { number: 7, url: 'https://github.com/acme/shop/pull/7' };
+  } } };
+  const opened = await openPullRequest(publisherFor(host, dir), { cwd: dir, branch: 'feat/pwd-1', base: 'main', title: TITLE, body: BODY, draft: true }, { mergeBase: () => null });
+  assert.deepEqual([drafts, opened.url, opened.draft], [[true, false], 'https://github.com/acme/shop/pull/7', false]);
+});
+
 test('openPullRequest hands the PR to the caller the moment the host returns it, before the left-out sections are posted (Sol 21)', async () => {
   const { dir } = tmpRepo();
   const { host } = filterHost();
@@ -384,7 +396,13 @@ test('tracker: a ticket whose text is refused is created shortened, its left-out
   // A comment with a refusable section is posted shortened.
   tracker.tickets.comment(311, `Escalated.\n\n## Details\n\n- ${REFUSED_TEXT}\n`);
   assert.match(commented.at(-1), /^Escalated\./);
+  assert.match(commented.at(-1), /Shortened\./);
+  assert.doesNotMatch(commented.at(-1), /follow as comments/, 'nothing follows a comment');
   assert.ok(!commented.at(-1).includes(REFUSED_TEXT));
+  // What the factory says of the ticket stays its own, and says what it is about.
+  const marker = '<!-- pipeline-board:{"seq":3,"event":"verified"} -->';
+  tracker.tickets.comment(311, `## Ready for review\n\nPull request: https://x/pull/7\n\n- Architecture review: approved\n\n### API evidence\n\n${REFUSED_TEXT}\n\n${marker}`);
+  assert.match(commented.at(-1), /^## Ready for review\n\nPull request: https:\/\/x\/pull\/7\n\n[^]*Shortened[^]*\n\n<!-- pipeline-board:\{"seq":3,"event":"verified"\} -->$/);
   // Refused even when shortest: a TrackerError with code 'refused'.
   assert.throws(() => tracker.tickets.comment(311, REFUSED_TEXT), (e) => e.name === 'TrackerError' && e.code === 'refused');
 });

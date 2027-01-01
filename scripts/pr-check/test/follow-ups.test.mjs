@@ -9,11 +9,13 @@ import { appendJsonl } from '../../pipeline/lib/util.mjs';
 import { councilRecords, councilReviewSection, followUpsGiven } from '../../pipeline/lib/council.mjs';
 import { renderReport } from '../lib/report.mjs';
 import { handRulings, leftToPeople, openSetAside, setAsideRulings } from '../../pipeline/lib/set-aside.mjs';
+import { trackerFor } from '../../board/lib/trackers/index.mjs';
 import { adfToMd, htmlToMd, mdToAdf, mdToHtml, mdToWiki, wikiToMd } from '../../board/lib/trackers/markdown.mjs';
+import { startFakeTracker } from '../../board/test/fixtures/fake-tracker.mjs';
 import { seedVerifiedCase } from '../../pipeline/test/fixtures/tickets.mjs';
 import { scoreRound } from '../lib/loop.mjs';
 import { followUpsOf } from '../pr-check.mjs';
-import { correctedNote, ownHandChecks, refreshLeftToPeople } from '../../implement/lib/follow-ups.mjs';
+import { correctTicketNotes, correctedNote, ownHandChecks, refreshLeftToPeople } from '../../implement/lib/follow-ups.mjs';
 import { followUpsSection, prCheckFollowUps } from '../../implement/lib/implement.mjs';
 import { followUpsFromPrBody, handChecksFromPrBody, mergeEpicEvidence, renderEpicEvidence } from '../../board/lib/epics.mjs';
 
@@ -368,6 +370,42 @@ test('the ticket\'s ready-for-review comment gets the same corrections in place,
   const bare = '## Ready for review\n\nPull request: x\n\n<!-- marker -->';
   assert.match(correctedNote(bare, left), /Pull request: x\n\n### Check by hand\n[^]*- \[ \] Open one\.[^]*\n\n<!-- marker -->$/);
   assert.equal(correctedNote(bare, { ...left, handChecks: [] }), bare);
+});
+
+test('on a ticket a person moved on, the factory corrects the checks by hand in its own comment and writes nothing else', async () => {
+  const user = 'me@example.com';
+  const fake = await startFakeTracker('jira-cloud', { auth: `Basic ${Buffer.from(`${user}:secret`).toString('base64')}` });
+  try {
+    const { config, rule } = correcting();
+    rule({ was: [PREVIEW], now: 'Open one.' });
+    const on = (handsOff) => ({ ...config, tracker: { type: 'jira', deployment: 'cloud', url: fake.url, project: 'A', auth: { user, token: 'secret' }, ...handsOff } });
+    const { tickets } = trackerFor(on({}));
+    const status = { id: '9', name: 'QA', statusCategory: { key: 'indeterminate' } };
+    await fake.seed({ issues: { 'A-1': { key: 'A-1', id: '1', fields: { summary: 'Files', description: null, issuetype: { name: 'Story' }, labels: [], status, parent: null, updated: '2026-11-01T00:00:00Z', issuelinks: [], assignee: null } } } });
+    const ready = (...lines) => ['## Ready for review', 'Pull request: x', ...(lines.length ? ['### Check by hand', lines.join('\n')] : [])].join('\n\n');
+    const own = (text) => `${text}\n\n<!-- pipeline-board:{"seq":1} -->`;
+    // The ticket's comments, `given` added to them, before and after a correction in its hands-off status.
+    const corrected = (...given) => {
+      const ids = given.map((c) => tickets.comment('A-1', c).id);
+      const bodies = () => tickets.comments('A-1').filter((c) => ids.includes(c.id)).map((c) => c.body);
+      const was = bodies();
+      correctTicketNotes(on({ handsOff: ['QA'] }), ['A-1']);
+      return [was, bodies()];
+    };
+    // A person's own comment under the same heading is never the one that is edited, also when it is the later one.
+    const [[, theirs], [ours, still]] = corrected(own(ready(`- [ ] ${PREVIEW}`, '- [x] Print one')), ready(`- [ ] ${PREVIEW}`));
+    assert.match(ours, /\* \[ \] Open one\.\n\* \[x\] Print one\n[^]*<!-- pipeline-board:\{"seq":1,"edited":"[^"]+"\} -->$/);
+    assert.ok(!ours.includes(PREVIEW));
+    assert.equal(still, theirs);
+    // One without a line of the factory's gets no list on a ticket that is a person's.
+    for (const note of [ready(), ready('- [ ] Ask the owner about the colour')]) {
+      const [was, now] = corrected(own(note));
+      assert.deepEqual(now, was);
+    }
+    assert.equal((await fake.state()).issues['A-1'].fields.status.name, 'QA');
+  } finally {
+    fake.close();
+  }
 });
 
 test('a comment read back from Jira or Azure Boards keeps its ticked lines and what a person wrote there; without a correction it stays as it was', () => {

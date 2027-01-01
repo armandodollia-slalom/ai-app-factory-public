@@ -71,7 +71,7 @@ describe('the trace bundle at the Code Review handoff', () => {
   it('the handoff to review attaches factory-trace-SHOP-1-run1.jsonl.gz with only SHOP-1 records', async () => {
     await fake.seed({ issues: { 'SHOP-1': issue('SHOP-1', 'In Progress'), 'SHOP-2': issue('SHOP-2', 'In Progress') } });
     const root = repo();
-    const r = ok(cli(root, 'review', 'SHOP-1', '--id', 'verified:1'));
+    const r = ok(cli(root, 'review', 'SHOP-1'));
     assert.match(r.stdout, /SHOP-1 \(#SHOP-1\) moved to Pending Review/);
     const [b, ...more] = await bundlesOn('SHOP-1');
     assert.equal(b.name, 'factory-trace-SHOP-1-run1.jsonl.gz');
@@ -89,13 +89,13 @@ describe('the trace bundle at the Code Review handoff', () => {
   it('a later handoff after a failure attaches run2; review to review attaches nothing', async () => {
     await fake.seed({ issues: { 'SHOP-1': issue('SHOP-1', 'In Progress') } });
     const root = repo();
-    ok(cli(root, 'review', 'SHOP-1', '--id', 'verified:1'));
-    ok(cli(root, 'event', 'SHOP-1', 'failed', '--id', 'failed:1'));
-    ok(cli(root, 'review', 'SHOP-1', '--id', 'verified:2'));
+    ok(cli(root, 'review', 'SHOP-1'));
+    ok(cli(root, 'fail', 'SHOP-1', '--id', 'failed:1'));
+    ok(cli(root, 'review', 'SHOP-1'));
     assert.deepEqual((await bundlesOn('SHOP-1')).map((b) => b.name), ['factory-trace-SHOP-1-run1.jsonl.gz', 'factory-trace-SHOP-1-run2.jsonl.gz']);
     const before = (await fake.state()).requests.length;
-    const again = ok(cli(root, 'review', 'SHOP-1', '--id', 'verified:3'));
-    assert.match(again.stdout, /verified ignored: not allowed from Pending Review/);
+    const again = ok(cli(root, 'review', 'SHOP-1'));
+    assert.match(again.stdout, /verified is on the ticket already/);
     assert.equal((await bundlesOn('SHOP-1')).length, 2, 'nothing is attached after the review lane');
     assert.ok(!(await fake.state()).requests.slice(before).some((x) => /attachment/.test(`${x.path}${x.search}`)), 'not even read');
   });
@@ -104,7 +104,7 @@ describe('the trace bundle at the Code Review handoff', () => {
     await fake.seed({ issues: { 'SHOP-1': issue('SHOP-1', 'In Progress') } });
     await fake.fail({ path: '/issue/SHOP-1/attachments$', status: 500, times: 5 });
     const root = repo();
-    const r = ok(cli(root, 'review', 'SHOP-1', '--id', 'verified:1'));
+    const r = ok(cli(root, 'review', 'SHOP-1'));
     assert.match(r.stdout, /SHOP-1 \(#SHOP-1\) moved to Pending Review/);
     assert.match(r.stderr, /SHOP-1: trace bundle not attached: /);
     assert.equal((await fake.state()).issues['SHOP-1'].fields.status.name, 'Pending Review');
@@ -125,7 +125,7 @@ describe('the trace bundle at the Code Review handoff', () => {
     assert.deepEqual(logs, [], 'bundles off (the default) says nothing, as before bundles existed');
 
     await fake.seed({ issues: { 'SHOP-1': issue('SHOP-1', 'In Progress') } });
-    const r = ok(cli(repo({ enabled: false }), 'review', 'SHOP-1', '--id', 'verified:1'));
+    const r = ok(cli(repo({ enabled: false }), 'review', 'SHOP-1'));
     assert.match(r.stdout, /moved to Pending Review/);
     assert.equal(r.stderr.split('\n').filter((l) => /trace bundle/.test(l)).length, 0, r.stderr);
     assert.ok(!(await fake.state()).requests.some((x) => /attachment/.test(`${x.path}${x.search}`)), 'no attachment is read or sent');
@@ -134,8 +134,9 @@ describe('the trace bundle at the Code Review handoff', () => {
   it('a hands-off story gets no attachment request', async () => {
     await fake.seed({ issues: { 'SHOP-1': { ...issue('SHOP-1', 'QA'), fields: { ...issue('SHOP-1', 'QA').fields, status: { id: '8', name: 'QA', statusCategory: { key: 'indeterminate' } } } } } });
     const root = repo({ handsOff: ['QA'] });
-    const r = ok(cli(root, 'review', 'SHOP-1', '--id', 'verified:1'));
-    assert.match(r.stdout, /SHOP-1: in a hands-off status/);
+    const r = cli(root, 'review', 'SHOP-1');
+    assert.equal(r.status, 3);
+    assert.match(r.stderr, /SHOP-1: in a hands-off status/);
     const st = await fake.state();
     assert.equal(st.issues['SHOP-1'].fields.status.name, 'QA');
     assert.ok(!st.requests.some((x) => /attachment/.test(`${x.path}${x.search}`)), 'no attachment is read or sent');
@@ -143,7 +144,7 @@ describe('the trace bundle at the Code Review handoff', () => {
 
   it('the uploaded bytes never hold a raw secret', async () => {
     await fake.seed({ issues: { 'SHOP-1': issue('SHOP-1', 'In Progress') } });
-    ok(cli(repo(), 'review', 'SHOP-1', '--id', 'verified:1'));
+    ok(cli(repo(), 'review', 'SHOP-1'));
     const [b] = await bundlesOn('SHOP-1');
     const text = zlib.gunzipSync(b.data).toString('utf8');
     assert.ok(!text.includes(TOKEN), 'the raw token never reaches the tracker');
@@ -155,9 +156,9 @@ describe('the trace bundle at the Code Review handoff', () => {
   it('the epic gets a rollup bundle when its last story reaches review', async () => {
     await fake.seed({ issues: { 'SHOP-20': issue('SHOP-20', 'In Progress', { labels: ['epic'] }), 'SHOP-1': issue('SHOP-1', 'In Progress', { parent: 'SHOP-20' }), 'SHOP-2': issue('SHOP-2', 'In Progress', { parent: 'SHOP-20' }) } });
     const root = repo();
-    ok(cli(root, 'review', 'SHOP-1', '--id', 'verified:1'));
+    ok(cli(root, 'review', 'SHOP-1'));
     assert.deepEqual(await bundlesOn('SHOP-20'), [], 'the epic still has a story in progress');
-    ok(cli(root, 'review', 'SHOP-2', '--id', 'verified:1'));
+    ok(cli(root, 'review', 'SHOP-2'));
     assert.equal((await fake.state()).issues['SHOP-20'].fields.status.name, 'Pending Review');
     const [rollup, ...more] = await bundlesOn('SHOP-20');
     assert.equal(rollup.name, 'factory-trace-SHOP-20-run1.jsonl.gz');
@@ -166,8 +167,8 @@ describe('the trace bundle at the Code Review handoff', () => {
     assert.deepEqual(notes((await bundlesOn('SHOP-2'))[0], 'SHOP-2'), ['SHOP-2 plan']);
 
     // A story back in review once the epic carries its rollup: the story gets its run2, the epic nothing more.
-    ok(cli(root, 'event', 'SHOP-1', 'failed', '--id', 'failed:1'));
-    ok(cli(root, 'review', 'SHOP-1', '--id', 'verified:2'));
+    ok(cli(root, 'fail', 'SHOP-1', '--id', 'failed:1'));
+    ok(cli(root, 'review', 'SHOP-1'));
     assert.deepEqual((await bundlesOn('SHOP-1')).map((b) => b.name), ['factory-trace-SHOP-1-run1.jsonl.gz', 'factory-trace-SHOP-1-run2.jsonl.gz']);
     assert.equal((await bundlesOn('SHOP-20')).length, 1);
   });
@@ -190,9 +191,9 @@ describe('the board on Jira Cloud without PIPELINE_BOARD_OWNER', () => {
     assert.match(ok(asDeveloper(root, 'event', 'SHOP-1', 'verified', '--id', 'verified:1')).stdout, /SHOP-1 \(#SHOP-1\) moved to Pending Review/);
     assert.match(ok(asDeveloper(root, 'claim', 'SHOP-2')).stdout, /SHOP-2: claimed \(applied\)/);
     assert.match(ok(asDeveloper(root, 'event', 'SHOP-2', 'testing', '--id', 'testing:2')).stdout, /SHOP-2 \(#SHOP-2\) moved to Testing/);
-    assert.match(ok(asDeveloper(root, 'review', 'SHOP-2', '--id', 'verified:2')).stdout, /SHOP-2 \(#SHOP-2\) moved to Pending Review/);
+    assert.match(ok(asDeveloper(root, 'review', 'SHOP-2')).stdout, /SHOP-2 \(#SHOP-2\) moved to Pending Review/);
     const all = await markers();
-    assert.equal(all.length, 6);
+    assert.equal(all.length, 2, 'one comment per ticket');
     assert.ok(all.every((m) => !m.includes('[redacted')), all.join('\n'));
     assert.deepEqual([...new Set(all.map((m) => JSON.parse(/pipeline-board:(\{.*\})/.exec(m)[1]).owner))], [`acc-1@${HOST}`], 'the account id, which is no secret');
   });

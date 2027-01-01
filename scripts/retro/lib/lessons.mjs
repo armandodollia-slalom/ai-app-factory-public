@@ -631,10 +631,7 @@ export async function publish(config, { branch, push, title, body, delivery = le
       targetArgs: [],
       save: place.save,
       load: place.load,
-      open: deps.open ?? (async ({ title: t, body: b, draft }) => {
-        const opened = await openPullRequest(publisher, { cwd: worktree, branch, base: String(setting(config, 'baseRef')).replace(/^origin\//, ''), title: t, body: b, draft }, { mergeBase: () => null });
-        return { ...opened, draft };
-      }),
+      open: deps.open ?? (({ title: t, body: b, draft }) => openPullRequest(publisher, { cwd: worktree, branch, base: String(setting(config, 'baseRef')).replace(/^origin\//, ''), title: t, body: b, draft }, { mergeBase: () => null })),
       io: { publishTicket: () => {}, ...(deps.io ?? {}), gate: (opts) => (deps.io?.gate ?? ciGate)({ ...opts, fixRounds: 0 }) },
     });
     if (out.outcome) log(`${id}: ${out.pr ? `${out.pr}: ` : 'no PR: '}${out.reason}`);

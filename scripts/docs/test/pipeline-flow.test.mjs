@@ -294,16 +294,16 @@ test('every setting has a plain name, never its config key, flag or environment 
   }
 });
 
-test('the presets walk exactly as before the redesign (AC 6), with one correction: a bug-fix PR is released from its hold', () => {
+test('the presets walk exactly as before the redesign (AC 6), with one correction: a PR opens on hold and is released', () => {
   const before = JSON.parse(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures/preset-walks.json'), 'utf8'));
   for (const [id, want] of Object.entries(before)) {
     const p = flow.presets.find((x) => x.id === id);
     assert.ok(p, `preset ${id} is kept`);
     const e = ev(p.values);
-    // The capture predates council finding SOL-6: a gated bug-fix PR opens held until its rating is published
-    // (implement.mjs holdAtOpen) and is released when green (afterOpen releaseAll), so its walk passes the release
-    // right after the PR checks. Nothing else moves, and every end stays where it was.
-    const released = e.facts.bugUnit ? want.path.flatMap((step) => (step === 'checks' ? ['checks', 'ready'] : [step])) : want.path;
+    // The capture is older than the hold every PR opens with (implement.mjs holdAtOpen) and is released from when green
+    // (afterOpen releaseAll), so the walk passes the release right after the PR checks. Nothing else moves, and every end
+    // stays where it was.
+    const released = want.path.flatMap((step) => (step === 'checks' ? ['checks', 'ready'] : [step]));
     assert.deepEqual({ path: pathOf(e), end: e.walk.end, endKind: e.walk.endKind, lane: e.walk.lane }, { ...want, path: released }, id);
   }
 });
@@ -341,10 +341,9 @@ test('the PR check names the critics the runner adds beside a council\'s counted
 });
 
 test('a stop is counted by what the runner asks: a crashed or timed-out test run asks no question', async () => {
-  const src = fs.readFileSync(path.join(ROOT, 'scripts/board/lib/escalation.mjs'), 'utf8');
-  const mechanical = new Set(JSON.parse(/const MECHANICAL = new Set\((\[[^\]]*\])\)/.exec(src)[1].replace(/'/g, '"')));
+  const { isMechanical } = await import('../../board/lib/escalation.mjs');
   for (const x of flow.nodes.filter((n) => n.kind === 'exit' && n.action === 'answer')) {
-    for (const o of x.outcome) assert.ok(!mechanical.has(o), `${x.id}: ${o} gets no questions (escalation.mjs MECHANICAL), so it cannot ask for an answer`);
+    assert.ok(x.outcome.some((outcome) => !isMechanical({ outcome })), `${x.id}: none of its outcomes gets questions (escalation.mjs STOPS), so it cannot ask for an answer`);
   }
   assert.deepEqual(node('fvCrashed').outcome, ['fv-crashed', 'fv-timed-out']);
   assert.equal(node('fvCrashed').action, 'fix', 'a crashed test run is fixed, not answered');
@@ -447,15 +446,16 @@ test('the page loads nothing from the network: no external script, style, font o
 
 // ---- the evaluator against the runner's rules -------------------------------------------------------------------------
 
-test('defaults, single feature ticket with --pr: PR check, push, CI proof, open, a person reviews; no rating, no evidence', () => {
+test('defaults, single feature ticket with --pr: PR check, push, CI proof, open on hold, release, a person reviews; no rating, no evidence', () => {
   const e = ev({ pr: true });
   const p = pathOf(e);
-  for (const id of ['run', 'claim', 'plan', 'verifier', 'review', 'fv', 'prCheck', 'push', 'ownerQ', 'branchCi', 'open', 'checks', 'runDone', 'gate', 'approval', 'merged']) assert.ok(p.includes(id), id);
-  for (const id of ['epicPlan', 'triage', 'headScan', 'evidence', 'uiPair', 'apiEvidence', 'apiChanges', 'gatePublish', 'analysisGate', 'analysisFix', 'ready']) assert.notEqual(e.nodes[id].state === 'active' && p.includes(id), true, id);
+  for (const id of ['run', 'claim', 'plan', 'verifier', 'review', 'fv', 'prCheck', 'push', 'ownerQ', 'branchCi', 'open', 'checks', 'ready', 'runDone', 'gate', 'approval', 'merged']) assert.ok(p.includes(id), id);
+  for (const id of ['epicPlan', 'triage', 'headScan', 'evidence', 'uiPair', 'apiEvidence', 'apiChanges', 'gatePublish', 'analysisGate', 'analysisFix']) assert.notEqual(e.nodes[id].state === 'active' && p.includes(id), true, id);
   assert.equal(e.decisions.gate.default, 'person');
   assert.equal(e.walk.end, 'merged');
   assert.deepEqual(e.walk.steps.filter((s) => s.node === 'testPlan').map((s) => s.lane), ['Testing']);
-  assert.equal(e.walk.steps.find((s) => s.node === 'open').lane, 'Pending Review');
+  // The card moves, and the ticket hears of it, once the PR is ready.
+  assert.deepEqual(['open', 'ready', 'runDone'].map((id) => e.walk.steps.find((s) => s.node === id).lane), ['Testing', 'Testing', 'Pending Review']);
 });
 
 test('without --pr the run ends done with no PR (the CLI default)', () => {
@@ -563,28 +563,29 @@ test('epic shapes: --prs over a bug epic and a feature epic, the same as the cod
   assert.equal(ev({ entry: 'bug-epic', pr: true }, { journeys: 'failed' }).walk.end, 'unitFailed');
 });
 
-test('the runtime branches the charts must show: rules owner review, draft first when no pipeline ran, both councils at unit feature verification', () => {
+test('the runtime branches the charts must show: rules owner review, the hold from the open to green checks, both councils at unit feature verification', () => {
   // implement.mjs implementStory and orchestrate.mjs after the plan: the question round sends the ticket to its owner.
   assert.deepEqual(flow.edges.filter((x) => x.from === 'questionRound').map((x) => [x.outcome, x.to]), [['clear', 'plan'], ['review', 'storyWriting']]);
   assert.equal(ev({ pr: true }).nodes.questionRound.state, 'skipped', 'rules off: no question round');
   const back = pathOf(ev(flow.presets.find((x) => x.id === 'rules-on').values, { questionRound: 'review' }));
   assert.deepEqual(back.slice(back.indexOf('questionRound'), back.indexOf('questionRound') + 3), ['questionRound', 'storyWriting', 'claim'], 'the owner reviews the story, then it is claimed again');
-  // pre-open.mjs proveBeforeOpen: a branch push that ran no pipeline opens a draft, released when its checks are green.
-  const none = pathOf(ev({ pr: true }, { branchCi: 'none' }));
-  assert.ok(none.indexOf('ready') > none.indexOf('checks'), `draft first after no pipeline: ${none.join(' ')}`);
-  assert.ok(!pathOf(ev({ pr: true })).includes('ready'), 'a proven head opens ready, nothing to release');
+  // implement.mjs holdAtOpen: every PR opens on hold and is released when its checks are green, on a proven head or not.
+  for (const choice of [{}, { branchCi: 'none' }]) {
+    const p = pathOf(ev({ pr: true }, choice));
+    assert.deepEqual(p.slice(p.indexOf('checks'), p.indexOf('checks') + 3), ['checks', 'ready', 'runDone'], JSON.stringify(choice));
+  }
+  assert.ok(!pathOf(ev({ pr: true, ciWaitEnabled: false })).includes('ready'), 'with the CI wait off a feature PR opens ready');
   // The route keeps what the settings allow apart from what the path did: the setup waits for CI on the branch, the path
   // proved nothing and opened the PR held, then released it.
   const none_ = F.routeFacts(flow, ev({ pr: true }, { branchCi: 'none' }));
   assert.equal(none_.allows.find((f) => f.id === 'proveOnBranch').value, true, 'the settings still wait for CI on the branch');
   assert.deepEqual(results(none_), { provenOnBranch: false, noPipeline: true, opened: true, openedHeld: true, checksGreen: true, released: true });
-  // implement.mjs deliverFinished holdAtOpen and afterOpen releaseAll: a gated bug-fix PR opens held until its rating is
-  // published and is released when green, on a proven head too. An adopted ready PR has no hold (#12).
+  // A gated bug-fix PR is rated on hold, also with the CI wait off. An adopted ready PR has no hold (#12).
   for (const ticket of ['ui-bug', 'backend-bug']) {
     const bug = ev({ ticket, pr: true });
     const p = pathOf(bug);
     assert.deepEqual(p.slice(p.indexOf('open'), p.indexOf('open') + 5), ['open', 'gatePublish', 'checks', 'ready', 'runDone'], `${ticket}: held, rated, released`);
-    assert.equal(bug.walk.facts.ratingHold, true);
+    assert.equal(ev({ ticket, pr: true, ciWaitEnabled: false }).walk.facts.heldAtOpen, true);
     assert.equal(ev({ ticket, pr: true }, { ready: 'unconfirmed' }).walk.end, 'releaseUnconf', `${ticket}: an unconfirmed release stops`);
     assert.ok(!pathOf(ev({ entry: 'resume', ticket, pr: true }, { resume: 'adopted-ready' })).includes('ready'), `${ticket}: an adopted ready PR is not released`);
   }
@@ -654,19 +655,19 @@ test('"the route in full" reports a result only when the walk visits the step th
   // CI red on the branch, then the fixing round goes green: the PR opens on the head CI proved again.
   const fixed = ev({ pr: true }, { branchCi: 'red' });
   assert.ok(pathOf(fixed).includes('ciFixRound') && pathOf(fixed).includes('open'), pathOf(fixed).join(' '));
-  assert.deepEqual(results(F.routeFacts(flow, fixed)), { provenOnBranch: true, noPipeline: false, opened: true, openedHeld: false, checksGreen: true });
+  assert.deepEqual(results(F.routeFacts(flow, fixed)), { provenOnBranch: true, noPipeline: false, opened: true, openedHeld: true, checksGreen: true, released: true });
   // A check fails after the open: the PR is held for a fixing round, which goes green, and the hold is released.
   const fixHold = ev({ pr: true }, { checks: 'failed' });
   assert.deepEqual(pathOf(fixHold).slice(pathOf(fixHold).indexOf('checks'), pathOf(fixHold).indexOf('ready') + 1), ['checks', 'hold', 'holdFix', 'ready']);
   assert.equal(results(F.routeFacts(flow, fixHold)).released, true, 'the release after a fixing-round hold');
-  // A CI system without branch pipelines: the PR opens as a draft and is marked ready once its checks are green.
+  // A CI system without branch pipelines: nothing to prove on the branch.
   assert.deepEqual(results(F.routeFacts(flow, ev({ pr: true, ciProvider: 'azure-pipelines' }))), { opened: true, openedHeld: true, checksGreen: true, released: true });
   // A UI bug whose release is not confirmed: opened held, checks green, never marked ready.
   const unconf = ev(flow.presets.find((x) => x.id === 'ui-bug').values, { ready: 'unconfirmed' });
   assert.equal(unconf.walk.end, 'releaseUnconf');
   assert.deepEqual(results(F.routeFacts(flow, unconf)), { provenOnBranch: true, noPipeline: false, opened: true, openedHeld: true, checksGreen: true, released: false });
-  // A held PR is held because of the open, not before it: a ready feature PR opened on a proven head is not held.
-  assert.equal(results(F.routeFacts(flow, ev({ pr: true }))).openedHeld, false);
+  // With the CI wait off a feature PR is never held.
+  assert.equal(results(F.routeFacts(flow, ev({ pr: true, ciWaitEnabled: false }))).openedHeld, false);
 });
 
 test('a CI system without branch pipelines: no proof before the open, the PR opens as a draft and is marked ready when green', () => {
@@ -777,8 +778,8 @@ test('a green resumed wait with a hold still recorded goes through the release, 
     assert.equal(ev(input, { resume: 'held', ready: 'unconfirmed' }).walk.end, 'releaseUnconf', `${JSON.stringify(input)}: release-unconfirmed`);
   }
   assert.equal(ev({ entry: 'resume', pr: true, ciWaitEnabled: false }, { resume: 'held' }).walk.steps.find((s) => s.node === 'checks').skipped, true, 'no wait with ciWaitEnabled off');
-  // Without a recorded hold a resumed GitHub Actions wait has nothing to release.
-  assert.ok(!pathOf(ev({ entry: 'resume', pr: true }, { resume: 'ci-wait' })).includes('ready'));
+  // A PR that waits for its checks is on hold since its open.
+  assert.ok(pathOf(ev({ entry: 'resume', pr: true }, { resume: 'ci-wait' })).includes('ready'));
 });
 
 test('a reopened ticket with --pr: requeue, claim, hold confirmed, the same PR updated, then released; without --pr no hold', () => {
@@ -842,8 +843,8 @@ test('removed view: a held resume with the CI wait off still collapses into the 
     const p = pathOf(e);
     assert.equal(p[1], target, 'the walk agrees');
   }
-  // The same edge without a recorded hold (a plain resumed wait) still goes to done with the wait off.
-  assert.deepEqual(collapsed(ev({ entry: 'resume', pr: true, ciWaitEnabled: false }, { resume: 'ci-wait' }), 'resume', 'ci-wait'), ['runDone']);
+  // An edge without a hold (a PR that opened ready) goes to done with the wait off.
+  assert.deepEqual(collapsed(ev({ entry: 'resume', pr: true, ciWaitEnabled: false }, { resume: 'adopted-ready' }), 'resume', 'adopted-ready'), ['runDone']);
 });
 
 test('step details: the outcomes and destinations are those of the walk\'s visit', () => {

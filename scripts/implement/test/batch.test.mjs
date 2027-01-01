@@ -6,7 +6,8 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { blockersOf, collectStories, orderStories, worktreeFor } from '../lib/batch.mjs';
 import { implChanges } from '../../pipeline/lib/git.mjs';
-import { approvedOnDisk, loadRun, plan, recordUnrun, saveRun, skippedOutcome, startWorker } from '../lib/implement.mjs';
+import { approvedOnDisk, loadRun, plan, recordUnrun, runBatch, saveRun, skippedOutcome, startWorker } from '../lib/implement.mjs';
+import { failedResults } from '../lib/board-events.mjs';
 
 function storiesDir(stories) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'implement-unit-'));
@@ -284,6 +285,45 @@ test('a run interrupted at its CI wait resumes there; a finished one is not run 
   assert.equal(plan(config, [dir], { resumeStopped: true })[0].ciResume, 'https://github.com/a/b/pull/174');
 });
 
+test('what the factory gets out of by itself is tried again before a person hears of it', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'retries-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const config = { root, stateDir: '.factory/state', implement: { worker: { maxRetries: 2, retryDelaySec: 0 } } };
+  const pr = 'https://github.com/a/b/pull/1';
+  const unverified = (delivery) => ({ outcome: 'ci-unverified', phase: 'ci-wait', delivery });
+  const results = {
+    'A-1': [{ outcome: 'release-unconfirmed', phase: 'ci-wait' }, { outcome: 'done', pr }],
+    'A-2': [{ outcome: 'pr-refused' }, { outcome: 'pr-refused' }, { outcome: 'pr-refused', reason: 'the last one' }],
+    'A-3': [{ outcome: 'fv-timed-out' }],
+    'A-4': [unverified({ isUnread: true }), { outcome: 'done', pr }],
+    'A-5': [unverified({ state: 'pending' })],
+    // Its open pull request could not be held: before any agent ran there is nothing to resume.
+    'A-6': [{ outcome: 'hold-failed' }, { outcome: 'error' }, { outcome: 'done', pr }],
+    'A-7': [{ outcome: 'hold-failed', phase: 'pre-open', pr }, { outcome: 'error' }, { outcome: 'done', pr }],
+  };
+  const starts = Object.fromEntries(Object.keys(results).map((key) => [key, []]));
+  const stories = Object.keys(results).map((key) => ({ key, deps: [], branch: `feat/${key}`, worktree: root, base: 'main', ...(key === 'A-6' ? { reopenedPr: pr } : {}) }));
+  const out = await runBatch(config, stories, { pr: true, deps: { sleep: async () => {}, startWorker: async (_, s) => (starts[s.key].push([Boolean(s.resume), s.reopenedPr ?? null]), results[s.key].shift()) } });
+  const [fresh, resumed] = [[false, null], [true, null]];
+  assert.deepEqual(starts, { 'A-1': [fresh, resumed], 'A-2': [fresh, resumed, resumed], 'A-3': [fresh], 'A-4': [fresh, resumed], 'A-5': [fresh], 'A-6': [[false, pr], [false, pr], [true, pr]], 'A-7': [fresh, [true, pr], [true, pr]] });
+  assert.deepEqual(failedResults(out, { pr: true }).map((r) => [r.key, r.reason ?? null]), [['A-2', 'the last one'], ['A-3', null], ['A-5', null]], 'one stop each');
+});
+
+test('an answered stop over checks that never reported goes back to the wait, never to the implementer', async () => {
+  const { seedTicket } = await import('../../pipeline/test/fixtures/tickets.mjs');
+  const root = storiesDir({});
+  const dir = path.join(root, '.factory/state/board/A-1');
+  const config = { baseRef: 'origin/main', root, stateDir: '.factory/state', board: { blockedLabel: 'needs-human', resolvedLabel: 'escalation-resolved' }, implement: { branchPrefix: 'feat/', worktreeDir: '../{repo}-wt' } };
+  seedTicket(root, { key: 'A-1', slug: 'A-1-one', text: '# A-1: One\n\nText.\n', number: 1 });
+  const metaFile = path.join(dir, 'meta.json');
+  const meta = JSON.parse(fs.readFileSync(metaFile, 'utf8'));
+  fs.writeFileSync(metaFile, JSON.stringify({ ...meta, issue: { ...meta.issue, labels: ['escalation-resolved'] } }));
+  const pr = 'https://github.com/a/b/pull/7';
+  saveRun(config, 'A-1', { status: 'finished', outcome: 'ci-unverified', phase: 'ci-wait', pr, branch: 'feat/a-1', worktree: root });
+  const [s] = plan(config, [dir]);
+  assert.deepEqual([s.skip, s.resume, s.ciResume], [null, true, pr]);
+});
+
 test('run --recheck sends a delivered ticket back to the wait after its open for one whole check, and implements nothing', async () => {
   const { seedTicket } = await import('../../pipeline/test/fixtures/tickets.mjs');
   const { loadRun, runBatch, runsDir } = await import('../lib/implement.mjs');
@@ -381,5 +421,16 @@ test('resume at the new delivery boundaries (implement.preOpen): died in a draft
     record({ status: 'running', outcome: null, phase, firstPushAt: '2026-11-18T09:00:00Z' });
     const s = plan(config, [dir])[0];
     assert.deepEqual([s.skip, s.resume, s.ciResume], [null, true, undefined], phase);
+  }
+});
+
+test('what waits for a stopped ticket waits for the one that is asked, along the whole chain', async () => {
+  const dir = storiesDir({ 'A-1-a.md': '# A-1 A\n', 'A-2-b.md': `# A-2 B\n${blocked('A-1')}`, 'A-3-c.md': `# A-3 C\n${blocked('A-2')}`, 'A-4-d.md': '# A-4 D\n', 'A-5-e.md': `# A-5 E\n${blocked('A-4')}` });
+  const config = { baseRef: 'origin/main', root: dir, stateDir: '.factory/state', implement: { branchPrefix: 'feat/', worktreeDir: '../{repo}-wt', worker: { maxRetries: 0 } } };
+  try {
+    const results = await runBatch(config, plan(config, [dir]), { parallel: 2, deps: { startWorker: async (_, s) => ({ outcome: { 'A-1': 'unresolved', 'A-4': 'skipped' }[s.key] ?? 'done', pr: 'u' }) } });
+    assert.deepEqual(results.map((r) => [r.key, r.outcome, r.waitsFor]), [['A-1', 'unresolved', undefined], ['A-2', 'skipped', 'A-1'], ['A-3', 'skipped', 'A-1'], ['A-4', 'skipped', undefined], ['A-5', 'skipped', 'A-4']], 'A-4 waits for its owner\'s review, so A-5 has no code to build on');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });

@@ -136,7 +136,7 @@ export function policyAllowsRuleGate(policy, workflow = RULE_GATE_WORKFLOW) {
 
 // What GitHub can do for the harness (providers/contracts.mjs CAPABILITIES.host). Rulesets need a public repository
 // or a paid plan (branchProtection says `unavailable: plan`); videos go to the storage branch (gh has no upload).
-export const CAPABILITIES = { requiredChecks: true, codeOwners: true, autoMerge: true, mergeHeadGuard: true, cancelAutoMerge: true, drafts: true, labels: true, checkAnnotations: true, commitStatus: true, attachments: false, botIdentity: true, diff: true, reviewCommentThreads: true, stateEvents: true, resolveThreads: true, startChecks: false };
+export const CAPABILITIES = { requiredChecks: true, codeOwners: true, autoMerge: true, mergeHeadGuard: true, cancelAutoMerge: true, drafts: true, labels: true, checkAnnotations: true, commitStatus: true, attachments: false, botIdentity: true, diff: true, reviewCommentThreads: true, commentDelete: true, stateEvents: true, resolveThreads: true, startChecks: false };
 
 const THREADS_QUERY = 'query($owner:String!,$name:String!,$number:Int!,$endCursor:String){repository(owner:$owner,name:$name){pullRequest(number:$number){reviewThreads(first:100,after:$endCursor){pageInfo{hasNextPage endCursor} nodes{id isResolved path line originalLine comments(first:100){nodes{body author{login __typename}}}}}}}}';
 
@@ -275,6 +275,9 @@ export function createGithubHost(settings, deps = {}) {
         }
         const out = ok(['pr', 'comment', String(pr), ...R, '--body-file', '-'], { input: body }).trim();
         return { id: commentIdOf(out), url: out || null };
+      },
+      deleteComment(pr, commentId) {
+        ok(['api', '-X', 'DELETE', `repos/${need()}/issues/comments/${commentId}`]);
       },
       comments,
       // `strict` (the review gate's rejection check): every page, each review with its id, state and login, and a dismissed

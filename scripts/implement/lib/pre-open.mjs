@@ -28,6 +28,9 @@ import { AFTER_OPEN, PRE_OPEN_DEFAULTS, addConfigWarning, deepMerge, preOpenProb
 import { branchFlaky, branchLabel, branchWait, ciGate, ciLine, deliveryDecision } from './ci-wait.mjs';
 import { headSha } from './gitops.mjs';
 import { defaultSettings, setting } from '../../pipeline/lib/settings.mjs';
+import { retire } from '../../board/lib/own-comments.mjs';
+import { hasDecision, withoutDecision } from '../../pr-check/lib/decision-body.mjs';
+import { readPrState } from '../../review-gate/lib/gate.mjs';
 
 // The implement section's own defaults (a caller may pass a partial section).
 const DEFAULTS = defaultSettings().implement;
@@ -140,6 +143,18 @@ export function confirmPrState(host, pr, { mode, label, held, attempts = 3, dela
     if (ok) return true;
   }
   return false;
+}
+
+// The mode a PR of this repository is held in, at its open and at every later hold: implement.preOpen.afterOpen. A label where
+// a draft's checks would never run, also after a later fix (the CI adapter's optional `skipsDrafts`). A PR cannot open closed: null
+// at the open on a host (`host`) that has neither drafts nor labels.
+export function heldAs(config, { isOpening = false, host = null } = {}) {
+  const { afterOpen } = preOpenSettings(config);
+  const mode = isOpening && afterOpen === 'close-reopen' ? 'draft' : afterOpen;
+  const wanted = mode === 'draft' && ciFor(config).skipsDrafts?.(config.root) ? 'label' : mode;
+  if (!isOpening || !host) return wanted;
+  const possible = holdMode(host, wanted);
+  return possible === 'close-reopen' ? null : possible;
 }
 
 // ---- the hold record: the pipeline's own closes and reopens of a PR (close-reopen holds) ---------------------------
@@ -255,13 +270,6 @@ export function holdPr(host, pr, { mode = 'draft', label = 'work-in-progress', w
   }
   // The close is the pipeline's only once recorded by the event its own update made (otherwise a person's).
   const recorded = m === 'close-reopen' ? (ok && !threw ? Boolean(recordOwnEvent(host, pr, 'closed', before, why)) : false) : null;
-  if (ok) {
-    try {
-      host.pr.comment(pr, `**On hold: the pipeline is working on this PR again** (${m === 'draft' ? 'converted to draft' : m === 'label' ? `labelled \`${label}\`` : 'closed until it is complete'}).\n\nWhy: ${why}\n\nIt is marked ready again only when the change has passed the whole stack again (static analysis, council, architecture review, feature verification, PR check, CI on the head).`, { marker: '<!-- factory:hold -->' });
-    } catch {
-      // the record keeps the hold
-    }
-  }
   return { mode: m, label, ok, from: at, why, ...(recorded === null ? {} : { recorded }) };
 }
 
@@ -279,6 +287,37 @@ export function releasePr(host, pr, { mode = 'draft', label = 'work-in-progress'
   // The reopen is recorded by the event its own update made (none, or unrecorded: the gate takes it for a person's).
   if (ok && mode === 'close-reopen') recordOwnEvent(host, pr, 'reopened', before);
   return ok;
+}
+
+// ---- what a delivered PR no longer says ---------------------------------------------------------------------------
+
+// The comments an engine from before 0.2.130 wrote on a PR for every hold and every stop. They have no marker, so they are
+// matched by their whole fixed wording.
+const OVERTAKEN = [
+  /^\*\*On hold: the pipeline is working on this PR again\*\* \((?:converted to draft|labelled `[^`]+`|closed until it is complete)\)\.\n\nWhy: [^]*\n\nIt is marked ready again only when the change has passed the whole stack again \(static analysis, council, architecture review, feature verification, PR check, CI on the head\)\.$/,
+  /^## Needs a person's decision: (\S+)(?: \(#\S+\))?\n\nThe pipeline stopped \1; this PR must not be merged until the ticket's owner decides\. Answer on the ticket(?: \(#\S+\))?, where the Resolved box re-queues it\.\n\n/,
+];
+
+// Takes everything off a delivered PR that said it waits: the older engine's comments, the labels a stop put on it (`board
+// fail`; what the review gate asks for stays), and last the decision, so a run that dies in between does it all again. Returns
+// what is left when that fails.
+export function clearPr(config, pr, keys, { host = hostFor(config).sync, log }) {
+  try {
+    const comments = host.pr.comments(pr);
+    const from = { config, key: keys[0] ?? `pr-${prNo(pr)}`, pr: { host, url: pr } };
+    for (const c of comments) if (OVERTAKEN.some((re) => re.test(String(c.body ?? '').replace(/\r\n/g, '\n').trim()))) retire(from, c, comments, { log });
+    const { body, labels = [] } = host.pr.get(pr) ?? {};
+    if (!hasDecision(body)) return;
+    const gate = readPrState(host, null, pr);
+    const ours = [...(gate?.action === 'review' ? [] : [setting(config, 'implement.reviewGate.labels.needsHuman')]), ...(gate ? [] : [setting(config, 'implement.reviewGate.labels.approvals').replace('{n}', '1')])];
+    const remove = ours.filter((l) => labels.includes(l));
+    if (remove.length) host.pr.update(pr, { labels: { remove } });
+    host.pr.update(pr, { body: withoutDecision(body, keys) });
+  } catch (error) {
+    const left = `${pr} may still say that it waits for a person: ${error.message.split('\n')[0]}`;
+    log(left);
+    return left;
+  }
 }
 
 // ---- the audit: no agent run after the PR is ready ---------------------------------------------------------------

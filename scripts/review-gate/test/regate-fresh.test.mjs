@@ -76,42 +76,6 @@ test('a Low, high-confidence, green PR with a retry-only pass or an escalated fi
   assert.equal(esc.action, 'review');
 });
 
-test('the decision posted on the PR is the ticket\'s, without its marker or Resolved box', async () => {
-  const { prDecisionComment, RESOLVED_LINE } = await import('../../board/lib/escalation.mjs');
-  const body = `<!-- pipeline-escalation:{"round":1} -->\n## Pipeline escalation\n\nQ1. Which fix? (a) NotFoundPage (b) drop StreamRendering. Recommended: (a)\n\n${RESOLVED_LINE}\n`;
-  const c = prDecisionComment({ key: 'ORDD-1', issue: 117, body });
-  assert.match(c, /^## Needs a person's decision: ORDD-1 \(#117\)/);
-  assert.match(c, /Q1\. Which fix\?/);
-  assert.doesNotMatch(c, /pipeline-escalation|\*\*Resolved\*\*/);
-});
-
-// Council C7 live (#119 on 0.2.53): the ticket was already in Failed, board fail was not a transition, and the PR never
-// got the decision.
-test('a ticket already waiting in Failed: its latest open decision goes on the PR once', async () => {
-  const { decisionForPr } = await import('../../board/lib/escalation.mjs');
-  const issueComments = ['The pipeline stopped: **needs-decision** (old). Q1 (a) (b)', 'unrelated', 'The pipeline stopped: **needs-decision** (latest). Q1 (a) (b) (c)'];
-  const first = decisionForPr({ key: 'BUG-34', issue: 116, applied: false, body: 'fresh', issueComments, prComments: ['## Review gate: 1 approval required'] });
-  assert.match(first, /^## Needs a person's decision: BUG-34 \(#116\)[\s\S]*\(latest\)/);
-  assert.equal(decisionForPr({ key: 'BUG-34', issue: 116, applied: false, body: 'fresh', issueComments, prComments: [first] }), null, 'once');
-  assert.match(decisionForPr({ key: 'BUG-34', issue: 116, applied: true, body: 'fresh decision', issueComments, prComments: [first] }), /fresh decision/, 'a new failure posts its own');
-});
-
-// Council C12 (PRB-8 live): the ticket waited in Failed on a red CI ("no decision is needed from you"); a CI gate then
-// found a retry-only pass and held the PR saying the options were on the ticket, but board fail posted nothing there.
-test('a ticket waiting in Failed that now stops for something else gets the new decision, and its PR a new copy', async () => {
-  const { supersedingStop, decisionForPr } = await import('../../board/lib/escalation.mjs');
-  const red = 'The pipeline stopped: **ci-red** (CI red (test): not delivered).\n\nNo decision is needed from you.';
-  const flaky = 'The pipeline stopped: **ci-flaky** (CI green only with retries (t1): not delivered).\n\nI need 1 decision from you.\n<!-- pipeline-escalation:{"key":"PRB-8"} -->';
-  const posted = supersedingStop({ body: flaky, issueComments: ['Claimed', red] });
-  assert.match(posted, /^The pipeline stopped: \*\*ci-flaky\*\*/);
-  assert.match(posted, /This replaces the earlier stop on this ticket \(\*\*ci-red\*\* \(CI red \(test\): not delivered\)\.\); answer this one\./);
-  assert.match(posted, /I need 1 decision from you\.[\s\S]*pipeline-escalation/);
-  assert.equal(supersedingStop({ body: red, issueComments: ['Claimed', red] }), null, 'the same stop again posts nothing');
-  assert.equal(supersedingStop({ body: flaky, issueComments: ['Claimed'] }), null, 'no earlier stop: the usual path posts it');
-  const pr = decisionForPr({ key: 'PRB-8', issue: 181, applied: true, body: posted, issueComments: [red], prComments: ["## Needs a person's decision: PRB-8 (#181)\n\nred"] });
-  assert.match(pr, /^## Needs a person's decision: PRB-8 \(#181\)[\s\S]*ci-flaky[\s\S]*replaces the earlier stop/);
-});
-
 // Council C11 (#154): the notice listed "confidence 81" next to a stale "confidence 73" carried from the first assessment.
 test('a re-evaluation never carries a derived trigger (confidence, severity) from an earlier one', async () => {
   const { decideGate } = await import('../lib/gate.mjs');

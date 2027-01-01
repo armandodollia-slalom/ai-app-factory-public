@@ -32,6 +32,7 @@
 | `botIdentity` | yes | nothing to change |
 | `diff` | yes | nothing to change |
 | `reviewCommentThreads` | yes | nothing to change |
+| `commentDelete` | yes | nothing to change |
 | `stateEvents` | yes | nothing to change |
 | `resolveThreads` | no | the comments of `implement.ci.commentAccounts` stay for a person |
 | `startChecks` | no | the wait counts on the host starting a draft's checks |

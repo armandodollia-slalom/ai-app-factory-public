@@ -124,6 +124,7 @@ test('canary run: nothing seeded as a secret reaches a record, a post, a log or 
 
   // Agents are told.
   assert.match(buildPrompt({ body: 'agent' }, 'task'), /Never write a key, token, password or connection string/);
+  assert.match(buildPrompt({ body: 'agent' }, 'task'), /Never write on a ticket or a pull request and ask nobody: put what a person must know in your result\./);
 
   // Nothing seeded appears anywhere.
   const files = execFileSync('find', [dir, '-type', 'f', '-not', '-path', '*/.git/*', '-not', '-name', 'redact-seen.jsonl'], { stdio: 'pipe' }).toString().trim().split('\n');

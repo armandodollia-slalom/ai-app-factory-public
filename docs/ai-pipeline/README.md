@@ -115,7 +115,7 @@ flowchart TD
   analysisGate -->|"analysis finding"| analysisGate
   push -->|"pushed"| ownerQ
   ownerQ -->|"no"| branchCi
-  branchCi -->|"green / no pipeline ran: opens as a draft"| bug
+  branchCi -->|"green / no pipeline ran on the push"| bug
   branchCi -->|"CI red on the branch"| ciFixRound
   branchCi -.->|"base moved"| branchCi
   ciFixRound -->|"green"| bug
@@ -126,7 +126,7 @@ flowchart TD
   uiPair -->|"shown / a note in the section"| apiEvidence
   apiEvidence -->|"shown / a note in the section"| apiChanges
   apiChanges --> open
-  open -->|"opened / opens held until its rating is out / …"| gatePublish
+  open -->|"opened / opens held until its checks are green / …"| gatePublish
   open -->|"host refuses the PR text"| prRefused
   gatePublish -->|"saved before the open / not readable: not assessed, no agent"| checks
   checks -->|"a hold to release: ready when green"| ready
@@ -162,7 +162,7 @@ The map and the table are generated from [pipeline-flow.json](../pipeline-flow.j
 
 Two things are not on the map. In an interactive agent session, `factory done` lets the session's Stop hook run
 the same stages ([hooks](../internals.md#hooks-and-lifecycle-events)). An agent provider outage pauses a batch:
-no card moves, and `factory implement resume` continues the unfinished batch once the provider is back
+no card moves, and the requeue timer or `factory implement resume` continues the unfinished batch once the provider is back
 ([implement.md](implement.md#resume-and-interrupted-runs)).
 
 | Id | Step | Agent or harness | Settings | Page |
@@ -211,7 +211,7 @@ no card moves, and `factory implement resume` continues the unfinished batch onc
 | `hold` | Hold the PR: confirmed, unconfirmed | harness | `implement.preOpen.afterOpen`, `implement.ci.maxFixRounds` | [implement.md](implement.md#after-the-open) |
 | `holdFix` | CI fixing round on hold: green, again, failed | `pr-check-fixer` | `implement.ci.maxFixRounds` | [implement.md](implement.md#after-the-open) |
 | `ready` | Release the hold, mark ready: confirmed, unconfirmed | harness | `implement.preOpen.afterOpen` | [implement.md](implement.md#after-the-open) |
-| `runDone` | Run ends: outcome done | record | none | [implement.md](implement.md#after-the-open) |
+| `runDone` | Run ends: outcome done | record | none | [board.md](board.md#pending-review-evidence) |
 | `gate` | Review gate decides: auto-merge, approvals, person | harness | `implement.autoMerge.enabled`, `implement.reviewGate.approvals.Low`, `implement.reviewGate.approvals.Medium`, `implement.reviewGate.approvals.High`, `implement.reviewGate.approvals.Severe` | [review-gate.md](review-gate.md#the-gate) |
 | `autoMerge` | Auto-merge | harness | `implement.autoMerge.enabled`, `host.type` | [review-gate.md](review-gate.md#auto-merge) |
 | `approval` | A person reviews: merged, sent-back | person | none | [review-gate.md](review-gate.md#enforcement-the-review-quorum-check) |
@@ -280,6 +280,15 @@ Behaviour that falls short of the design, stated once; each is described where i
 
 - **An agent after the open.** A failure after the open starts the `escalation-questions` agent, which writes
   questions on the ticket and changes no code ([implement.md](implement.md#after-the-open)).
+- **Two claims in the same second** both win: the tracker has no lock ([board.md](board.md#the-state-machine)).
+- **A run that died on a machine without the requeue timer** waits for `implement resume`. The terminal and the next agent
+  session there say so, and nobody else hears of it ([escalations.md](escalations.md#requeue-on-a-timer)).
+- **Words a person typed into the factory's comment** are recognised only on the machine that wrote it. Elsewhere the comment
+  can be overtaken, and the words are kept in the removed log alone ([board.md](board.md#what-the-ticket-says)).
+- **An answer an epic's code contradicts** is only reported in the PR when `prCheck.mode` is not `fix`
+  ([implement.md](implement.md#an-epic-that-is-not-finished)).
+- **Checks that skip drafts** are noticed on GitHub Actions only. On another CI system set `implement.preOpen.afterOpen` to
+  `label` when a pipeline skips drafts and does not start when the PR becomes ready ([implement.md](implement.md#after-the-open)).
 - **Resume is not agent-free.** Resuming a delivery re-runs the delivery steps, so the narrator can run again when
   no media of that commit is stored, triage runs (before the open) when no rating was saved for that head, and a
   fixing round runs if the scans or CI fail again. A resume of a delivery that already pushed reads the remote's head

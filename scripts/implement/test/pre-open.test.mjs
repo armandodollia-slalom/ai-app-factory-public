@@ -4,9 +4,9 @@
 //
 // Scenarios:
 // - red-first: the branch's first pushed head is red; the CI fixing round works against the branch runs; the PR opens
-//   once, ready, after every expected pipeline is green on its head; nothing agentic after it is ready.
-// - pr-only-fails: the branch is green, but a workflow only a PR runs fails after the open: the PR goes back to draft,
-//   the fixing round runs while it is a draft, and it is marked ready again when the checks are green.
+//   once, as a draft, after every expected pipeline is green on its head; nothing agentic after it is ready.
+// - pr-only-fails: the branch is green, but a workflow only a PR runs fails after the open: the fixing round runs while the
+//   PR is a draft, and it is marked ready when the checks are green.
 // - never-green: the branch never turns green: no PR at all, the branch is pushed and the run ends not delivered.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -16,7 +16,7 @@ import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { seedTicket } from '../../pipeline/test/fixtures/tickets.mjs';
-import { agentRunsAfterReady, headActivities, holdMode, holdPr, recordHeadActivity, releasePr } from '../lib/pre-open.mjs';
+import { agentRunsAfterReady, headActivities, heldAs, holdMode, holdPr, recordHeadActivity, releasePr } from '../lib/pre-open.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const source = path.resolve(here, '..', '..', '..');
@@ -93,8 +93,8 @@ function runsOf(head) {
   runs.push({ id: 100 + n, path: '.github/workflows/factory-gate.yml', name: 'AI app factory', status: 'completed', conclusion: pushOk ? 'success' : 'failure', event: 'push' });
   if (S.pr) {
     runs.push({ id: 300 + n, path: '.github/workflows/factory-gate.yml', name: 'AI app factory', status: 'completed', conclusion: 'success', event: 'pull_request' });
-    // pr-only fails on every head until the PR has been held once and a later head is pushed.
-    const prOnlyOk = sc !== 'pr-only-fails' || (S.held && n > (S.heldAtHead ?? 0));
+    // pr-only fails on the head the PR opened on, and passes on a later one.
+    const prOnlyOk = sc !== 'pr-only-fails' || n > S.heads.indexOf(S.pr.openedHead);
     runs.push({ id: 500 + n, path: '.github/workflows/pr-only.yml', name: 'pr-only', status: 'completed', conclusion: prOnlyOk ? 'success' : 'failure', event: 'pull_request' });
   }
   save();
@@ -120,8 +120,9 @@ if (a[0] === 'pr' && a[1] === 'create') {
 if (a[0] === 'pr' && a[1] === 'list') return out(pr() ? [{ url: 'https://github.com/acme/shop/pull/1', number: 1, headRefName: pr().head }] : []);
 if (a[0] === 'pr' && a[1] === 'ready') {
   const undo = a.includes('--undo');
+  // refuse-release: the host takes the first release and does nothing.
+  if (!undo && S.refuseRelease) { S.refuseRelease = false; save(); return out(''); }
   S.pr.draft = undo;
-  if (undo) { S.held = true; S.heldAtHead = (S.heads ?? []).indexOf(branchHead(S.pr.head)); }
   S.events = [...(S.events ?? []), { at: new Date().toISOString(), what: undo ? 'draft' : 'ready' }];
   save();
   return out('');
@@ -137,7 +138,7 @@ if (a[0] === 'pr' && a[1] === 'comment') return out('https://github.com/acme/sho
 out('');
 `;
 
-function setup(name, scenario, { type = 'story', state = {} } = {}) {
+function setup(name, scenario, { type = 'story', state = {}, maxRetries = 2 } = {}) {
   const root = path.join(tmp, name);
   const repo = path.join(root, 'shop');
   const origin = path.join(root, 'origin.git');
@@ -159,7 +160,7 @@ function setup(name, scenario, { type = 'story', state = {} } = {}) {
   editJson(path.join(repo, 'scripts/feature-verification/config.json'), (j) => (j.featureVerification.precheck.runTests = false));
   editJson(path.join(repo, 'scripts/pipeline/config.json'), (j) => (j.implExclude = ['.factory', 'graphify-out', 'e2e']));
   editJson(path.join(repo, 'scripts/implement/config.json'), (j) => {
-    Object.assign(j.implement, { pollSec: { featureVerification: 0.2 }, maxParallel: 1, waitSec: { ...j.implement.waitSec, prCheck: 1 }, ci: { ...j.implement.ci, parity: { enabled: false }, wait: { ...j.implement.ci.wait, pollSec: 0.2, settleSec: 0.3, timeoutSec: 120 } } });
+    Object.assign(j.implement, { pollSec: { featureVerification: 0.2 }, maxParallel: 1, worker: { maxRetries, retryDelaySec: 0 }, waitSec: { ...j.implement.waitSec, prCheck: 1 }, ci: { ...j.implement.ci, parity: { enabled: false }, wait: { ...j.implement.ci.wait, pollSec: 0.2, settleSec: 0.3, timeoutSec: 120 } } });
   });
   editJson(path.join(repo, 'scripts/pr-check/config.json'), (j) => Object.assign(j.prCheck.hook, { enabled: true, pollSec: 0.2 }));
   write(repo, '.factory/config.json', JSON.stringify({ host: { type: 'github', repo: 'acme/shop' } }, null, 2));
@@ -208,10 +209,10 @@ before(() => {
 });
 after(() => (process.env.PRE_OPEN_KEEP ? console.log(`kept ${tmp}`) : fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })));
 
-test('red branch CI is fixed on the branch before the PR exists; the PR opens once, ready, finished, and no agent starts after it is ready', { timeout: 3_600_000 }, () => {
+test('red branch CI is fixed on the branch before the PR exists; the PR opens once, on hold, finished, and no agent starts after it is ready', { timeout: 3_600_000 }, () => {
   const r = implement(setup('red-first', 'red-first'));
   assert.match(r.stdout, /DEMO-1 +done +feat\/demo-1-apply-coupon/, `${r.stdout}\n${r.stderr}`);
-  // Order: the branch's push runs were read, the fixing round ran, and only then was the PR created, once and ready.
+  // Order: the branch's push runs were read, the fixing round ran, and only then was the PR created, once, and released.
   const lines = r.log.split('\n');
   const created = lines.findIndex((l) => / pr create /.test(l));
   assert.ok(created > 0, r.log);
@@ -219,7 +220,7 @@ test('red branch CI is fixed on the branch before the PR exists; the PR opens on
   assert.ok(lines.slice(0, created).some((l) => /actions\/runs\?head_sha=/.test(l)), 'the branch CI was read before the PR');
   assert.ok(r.usage.some((u) => u.agent === 'pr-check-fixer'), 'the CI fixing round ran');
   assert.ok(r.state.heads.length >= 2, 'a new head was pushed by the fixing round');
-  assert.equal(r.state.events[0].what, 'opened-ready');
+  assert.deepEqual(r.state.events.map((e) => e.what), ['opened-draft', 'ready']);
   // The body says the CI was proven on the branch, and nothing is left to add later.
   assert.match(r.body, /CI before this PR: every pipeline a push of `feat\/demo-1-apply-coupon` runs passed on [0-9a-f]{7} \(AI app factory\), after 1 CI fixing round\(s\) on the branch; .*Only on the PR: pr-only\./);
   assert.doesNotMatch(r.body, /added below by the PR demo video workflow/);
@@ -235,7 +236,7 @@ test('red branch CI is fixed on the branch before the PR exists; the PR opens on
   assert.equal(result.finalSha, opened, 'finalSha is the delivered head');
   assert.deepEqual([r.record.readyAudit.ok, r.record.readyAudit.after], [true, 0], 'the run record says no agent ran after ready');
   assert.deepEqual(agentRunsAfterReady(r.usage, { key: 'DEMO-1', readyAt: r.record.readyAt, holds: r.record.holds }), []);
-  assert.equal(r.record.holds.length, 0);
+  assert.deepEqual(r.record.holds.map((h) => Boolean(h.to)), [true]);
 });
 
 test('the base moves while the branch CI runs: the latest base is merged before the open and that head is proven again; the PR opens on it', { timeout: 3_600_000 }, () => {
@@ -251,18 +252,17 @@ test('the base moves while the branch CI runs: the latest base is merged before 
   assert.equal(/passed on ([0-9a-f]{7})/.exec(r.body)?.[1], opened.slice(0, 7));
 });
 
-test('a check only the PR runs fails after the open: the PR goes back to draft, the fix happens while it is a draft, and it is ready again when green', { timeout: 3_600_000 }, () => {
+test('a check only the PR runs fails after the open: the fix happens while the PR is a draft, and it is ready when green', { timeout: 3_600_000 }, () => {
   const r = implement(setup('pr-only-fails', 'pr-only-fails'));
   assert.match(r.stdout, /DEMO-1 +done +feat\/demo-1-apply-coupon/, `${r.stdout}\n${r.stderr}`);
-  assert.deepEqual(r.state.events.map((e) => e.what), ['opened-ready', 'draft', 'ready']);
+  assert.deepEqual(r.state.events.map((e) => e.what), ['opened-draft', 'ready']);
   assert.equal(r.record.holds.length, 1);
   assert.equal(r.record.holds[0].mode, 'draft');
   assert.ok(r.record.holds[0].from && r.record.holds[0].to);
-  // The fixing round ran inside the hold; the audit holds with it, and would fail without the hold window.
+  // The fixing round ran inside the hold the PR opened with, before it was ready.
   const fixer = r.usage.filter((u) => u.agent === 'pr-check-fixer');
   assert.ok(fixer.length > 0);
   assert.deepEqual(agentRunsAfterReady(r.usage, { key: 'DEMO-1', readyAt: r.record.readyAt, holds: r.record.holds }), []);
-  assert.ok(agentRunsAfterReady(r.usage, { key: 'DEMO-1', readyAt: r.record.readyAt, holds: [] }).length > 0, 'without the hold the fixer would be an agent after ready');
   assert.deepEqual([r.record.readyAudit.ok, r.record.readyAudit.after], [true, 0], 'the run record says no agent ran after ready');
 });
 
@@ -281,7 +281,7 @@ test('a delivered ticket that runs again with its PR open: the PR is held before
   };
   const r = runAgain();
   assert.match(r.stdout, /DEMO-1 +pair-exhausted/, `${r.stdout}\n${r.stderr}\n${r.implLog.slice(-3000)}`);
-  assert.deepEqual(r.state.events.map((e) => e.what), ['opened-ready', 'draft']);
+  assert.deepEqual(r.state.events.map((e) => e.what), ['opened-draft', 'ready', 'draft']);
   assert.equal(r.record.reopenedPr, 'https://github.com/acme/shop/pull/1');
   // What a failed attempt committed and never pushed was not delivered: it is this run's change, and its verifiers judge it.
   const wt = path.join(ctx.root, 'shop-worktrees', 'demo-1');
@@ -289,7 +289,7 @@ test('a delivered ticket that runs again with its PR open: the PR is held before
   sh(wt, 'git', ['commit', '-qam', 'a failed attempt']);
   const last = runAgain();
   assert.match(last.stdout, /DEMO-1 +done/, `${last.stdout}\n${last.stderr}\n${last.implLog.slice(-3000)}`);
-  assert.deepEqual(last.state.events.map((e) => e.what), ['opened-ready', 'draft', 'ready']);
+  assert.deepEqual(last.state.events.map((e) => e.what), ['opened-draft', 'ready', 'draft', 'ready']);
 });
 
 test('CI never turns green on the branch: no PR at all, the branch is pushed, the run is not delivered', { timeout: 3_600_000 }, () => {
@@ -327,6 +327,28 @@ test('holding a PR follows the host: draft where it has drafts, the work-in-prog
   assert.deepEqual(calls, ['{"labels":{"remove":["work-in-progress"]}}']);
 });
 
+test('a PR is held by its label where a draft would leave its checks unrun for good', () => {
+  const mode = (workflow, afterOpen, opts) => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'held-as-'));
+    try {
+      if (workflow) write(root, '.github/workflows/ci.yml', workflow);
+      return heldAs({ root, host: { type: 'github', repo: 'acme/shop' }, implement: { preOpen: { ...(afterOpen ? { afterOpen } : {}) } } }, opts);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  };
+  const ci = (types, condition = 'if: github.event.pull_request.draft == false') => `name: ci\non:\n  pull_request:\n${types ? `    types: [${types}]\n` : ''}jobs:\n  test:\n    ${condition}\n    runs-on: x\n`;
+  assert.equal(mode(ci('')), 'label');
+  assert.equal(mode(ci('opened, synchronize, ready_for_review')), 'draft', 'the release starts it');
+  assert.equal(mode(ci('', '# github.event.pull_request.draft is not looked at\n    if: always()')), 'draft');
+  assert.equal(mode(null), 'draft');
+  assert.equal(mode(null, 'label'), 'label');
+  assert.equal(mode(ci(''), 'close-reopen'), 'close-reopen');
+  assert.equal(mode(null, 'close-reopen', { isOpening: true }), 'draft', 'a PR does not open closed');
+  const at = (capabilities, afterOpen) => mode(null, afterOpen, { isOpening: true, host: { capabilities } });
+  assert.deepEqual([at({}), at({ labels: true }), at({ drafts: true }), at({ drafts: true }, 'label')], [null, 'label', 'draft', 'draft'], 'what the host can do');
+});
+
 test('the head ledger: a head the pipeline did not push is a synchronize; an unknown PR has no ledger', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ledger-'));
   const config = { root, stateDir: '.factory/state' };
@@ -361,6 +383,25 @@ test('a run that stops right after its PR opened is resumed after the open (the 
   assert.equal(r.state.events.filter((e) => /^opened/.test(e.what)).length, 1);
 });
 
+test('what a run gets out of by itself: crashed tests start again, a refused push is pushed, an unconfirmed release is released', { timeout: 3_600_000 }, () => {
+  // A bug's minor finding goes to the PR check's fixer, so the code is not the one the review approved when the push is refused.
+  const ctx = setup('own-ways-out', 'green', { type: 'bug', maxRetries: 3, state: { refuseRelease: true } });
+  editJson(path.join(ctx.repo, 'scripts/pipeline/config.json'), (j) => (j.recovery = { ...j.recovery, maxRetries: 1, retryDelaySec: 0 }));
+  sh(ctx.repo, 'git', ['commit', '-qam', 'a failing stage is given up early']);
+  // The remote refuses the first push.
+  fs.writeFileSync(path.join(ctx.root, 'origin.git/hooks/pre-receive'), '#!/bin/sh\n[ -f "$PWD/refused" ] && exit 0\ntouch "$PWD/refused"\necho "not now" >&2\nexit 1\n', { mode: 0o755 });
+  const r = implement(ctx, { script: { ...SCRIPT, 'test-automation': [{ killRunner: 'automation' }, { killRunner: 'automation' }, ...SCRIPT['test-automation']],
+    'pr-check-style': [{ result: { ...clean('style').result, score: 9, findings: [{ severity: 'minor', title: 'The comment says too little', detail: 'x', evidence: 'src/Basket/Coupons.cs:1', requirement: '', fix: 'say which coupons' }] } }, clean('style')],
+    'pr-check-judge': [{ result: { score: 9, lensScores: {}, summary: 'x', rulings: [{ id: 'STY-1-1', ruling: 'upheld', severity: 'minor', reason: 'seen', fix: 'say which coupons' }] } }, ...SCRIPT['pr-check-judge']],
+  } });
+  assert.match(r.stdout, /DEMO-1 +done/, `${r.stdout}\n${r.stderr}\n${r.implLog.slice(-3000)}`);
+  assert.deepEqual([...r.stderr.matchAll(/DEMO-1: (\S+) \([^]*?retrying \((\d)\/3\)/g)].map((m) => `${m[1]} ${m[2]}`), ['fv-crashed 1', 'not-delivered 2', 'release-unconfirmed 3'], r.stderr);
+  assert.deepEqual(r.state.events.map((e) => e.what), ['opened-draft', 'ready']);
+  assert.ok(r.usage.some((u) => u.agent === 'pr-check-fixer'), 'the fixer changed the code before the push');
+  assert.doesNotMatch(r.implLog.slice(r.implLog.indexOf('resuming after the approved review')), /agent implementer/, 'the implementation is kept');
+  assert.match(r.implLog, /resuming the delivery of \S+: the branch could not be pushed/);
+});
+
 // Held-out C22 (council C12, Sol 2): planning and the worker's start cleared the run record's outcome and reason before the
 // story read them, so a resume of a refused open took the general route and reset the first push time. Through the real
 // entry points: a run whose open the host refuses even when shortest, then `implement resume`.
@@ -369,6 +410,9 @@ test('a refused open, then `implement resume`: the open-pending route is taken, 
   const first = implement(ctx);
   assert.match(first.stdout, /DEMO-1 +pr-refused/, `${first.stdout}\n${first.stderr}`);
   assert.ok(first.state.refusals > 1, 'the reduction was tried');
+  const logs = path.join(ctx.repo, '.factory/state/logs');
+  const attemptsNow = () => fs.readdirSync(logs).filter((f) => f.startsWith('implement-DEMO-1')).sort();
+  assert.equal(attemptsNow().length, 3, 'the host was asked again before a person was');
   assert.equal(first.state.pr, undefined);
   assert.deepEqual([first.record.outcome, first.record.phase, Boolean(first.record.greenAt)], ['pr-refused', 'pre-open', true]);
   const firstPushAt = first.record.firstPushAt;
@@ -381,9 +425,7 @@ test('a refused open, then `implement resume`: the open-pending route is taken, 
   fs.writeFileSync(ctx.stateFile, JSON.stringify({ ...st, refuseOpen: false }));
   const second = implement(ctx, { args: ['implement', 'resume', '--pr'] });
   assert.match(second.stdout, /DEMO-1 +done/, `${second.stdout}\n${second.stderr}`);
-  const logs = path.join(ctx.repo, '.factory/state/logs');
-  const attempts = fs.readdirSync(logs).filter((f) => f.startsWith('implement-DEMO-1')).sort();
-  const resumed = fs.readFileSync(path.join(logs, attempts.at(-1)), 'utf8');
+  const resumed = fs.readFileSync(path.join(logs, attemptsNow().at(-1)), 'utf8');
   assert.match(resumed, /resuming the delivery of feat\/demo-1-apply-coupon: the PR did not open earlier[\s\S]*skipping implementation and review to open on the CI-proven head \(delivery-stage agents may still run if needed\)/, resumed);
   assert.doesNotMatch(resumed, /no agent runs, the PR opens on the CI-proven head/, 'D14: resume log must not falsely claim no agent can run');
   assert.doesNotMatch(resumed, /restarting feature verification|agent \S+ \(/, 'the general route and agents were not taken');

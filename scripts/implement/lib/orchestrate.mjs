@@ -54,7 +54,7 @@ class AbortedError extends Error {}
 // What a resumed story's orchestrator is told (implement.mjs gives a later implementer run the same note).
 export const RESUME_NOTE = 'A previous run of this story was interrupted. Its work so far is on this branch (committed, or still uncommitted in the worktree). Review it and continue the implementation rather than starting over.';
 
-export function createContext({ config, key, storyFile, branch, worktree, base, bases = [base], from = null, epicNote = null, resume = false, deps = {}, onProgress = () => {}, log = defaultLog }) {
+export function createContext({ config, key, storyFile, branch, worktree, base, bases = [base], from = null, epicNote = null, decisions = readDecisions(storyFile), resume = false, deps = {}, onProgress = () => {}, log = defaultLog }) {
   const s = config.implement;
   const started = Date.now();
   const ctx = {
@@ -65,7 +65,7 @@ export function createContext({ config, key, storyFile, branch, worktree, base, 
     storyFile,
     storyText: fs.readFileSync(storyFile, 'utf8'),
     // A human's answers to an earlier run's escalation questions (decisions.md next to the story).
-    decisions: readDecisions(storyFile),
+    decisions,
     // Epic delivery: the epic design note, handed to the planner.
     epicNote,
     branch,

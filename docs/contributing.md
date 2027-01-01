@@ -67,6 +67,7 @@ The stage tests copy `scripts/` into a temporary repository and run the pipeline
 4. **Agents are stack-neutral.** A base definition says what the role does and how; what the codebase looks like comes from the addendum.
 5. **Windows, macOS and Linux.** New tooling is Node, not shell. Do not spawn extensionless scripts or rely on `sh`.
 6. **Every worktree gets the overlay.** A new function that adds a git worktree calls `copyOverlay(root, worktree)` (`scripts/pipeline/lib/overlay.mjs`) right after the add, so a workspace member's settings, agents and guard reach the agents and tools that run there. A worktree that must not have it (one that has to match CI's tree or a commit exactly) carries `// overlay: none (<reason>)` directly above its function instead. `scripts/pipeline/test/overlay-coverage.test.mjs` fails on an add with neither ([internals.md](internals.md#workspace-mode)).
+7. **People hear outcomes, not progress.** A new text on a ticket or pull request is a final result or a real stop, and goes through `board review` or `board fail`. Anything else goes to the log. `scripts/board/test/one-voice.test.mjs` lists the places that write a comment and fails on a new call of the functions they use. A call under another name or a direct request to the host passes it, so a review looks for those.
 
 ## Add a language pack
 

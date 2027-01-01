@@ -36,12 +36,13 @@ The mode column says what an operation does: `read` changes nothing, `write` cha
 | `tickets.parent` | read | `parentChild` | a ticket's epic | `id` | `ticket \| null` |
 | `tickets.setParent` | write | `parentChild` | makes a ticket a child of an epic | `child, parent` | `nothing` |
 | `tickets.comment` | write | required | adds or edits in place the comment carrying a marker (owner questions, escalations, evidence) | `id, body, { marker }` | `{ id, url }` |
-| `tickets.comments` | read | required | a ticket's comments | `id` | `[{ id, author, body, createdAt, url }]` |
-| `tickets.editComment` | write | `commentEdit` | edits a comment | `id, commentId, body` | `nothing` |
+| `tickets.comments` | read | required | a ticket's comments, oldest first (`parent`: the id of the comment it answers, where the tracker has replies) | `id` | `[{ id, author, body, createdAt, url, parent? }]` |
+| `tickets.editComment` | write | `commentEdit` | edits a comment (`was`: the text its caller read, which a tracker that keeps the factory out of some tickets needs to let it correct its own comment there; `quiet`: tell no watcher, where the tracker can) | `id, commentId, body, { was, quiet }` | `nothing` |
+| `tickets.deleteComment` | write | `commentDelete` | deletes a comment (`was`: as for tickets.editComment) | `id, commentId, { was }` | `nothing` |
 | `tickets.attach` | write | `attachments` | attaches a file (a mockup) | `id, { name, data }` | `{ url, name }` |
 | `tickets.attachments` | read | `attachments` | a ticket's files | `id` | `[{ id?, name, url, size, sha256?, author? }] (author: the uploader's account id, as identity() gives it)` |
 | `tickets.download` | read | `attachments` | one attachment to a local file | `attachment, dest` | `nothing` |
-| `tickets.link` | write | required | links a pull request (which may live on another product) to the ticket | `id, { url, title }` | `nothing` |
+| `tickets.link` | write | required | links a pull request (which may live on another product) to the ticket, without a comment | `id, { url, title }` | `nothing` |
 | `tickets.history` | read | `bodyHistory` | earlier versions of the description, newest first | `id` | `[body]` |
 | `labels.ensure` | write | `labels` | a label or tag exists | `name, { color, description }` | `nothing` |
 | `format.render` | read | required | the stored description for a ticket (the factory's metadata block survives a person's edit) | `ticketInfo, markdown` | `{ body, meta }` |
@@ -68,6 +69,7 @@ Capabilities of a tracker adapter (`safety`: the harness keeps the safety proper
 | `parentChild` | no | epics with child tickets | an epic lists its children in its body; children name the epic in a label |
 | `attachments` | no | files on a ticket (mockups, evidence) | files are linked from the repository's storage branch |
 | `commentEdit` | no | a comment can be edited in place (the rolling evidence comment) | a new comment per update |
+| `commentDelete` | no | a comment can be deleted (one of the factory's that no longer holds) | it is cut to one line |
 | `bodyHistory` | no | earlier versions of a ticket's description | a ticket edited after it was verified is fetched as it is now, and the plan is verified again |
 | `archive` | no | a card can be taken off the board without deleting the ticket | an abandoned ticket stays in its lane, closed |
 | `labels` | no | labels or tags on tickets | the factory's markers live in its metadata block |
@@ -93,6 +95,7 @@ Capabilities of a tracker adapter (`safety`: the harness keeps the safety proper
 | `pr.close` | write | required | closes a pull request (the retro self-test) | `pr` | `nothing` |
 | `pr.comment` | write | required | adds or edits in place the comment carrying a marker | `pr, body, { marker }` | `{ id, url }` |
 | `pr.comments` | read | required | the conversation comments | `pr` | `[{ id, author, body, createdAt, url }]` |
+| `pr.deleteComment` | write | `commentDelete` | deletes a conversation comment | `pr, commentId` | `nothing` |
 | `pr.reviews` | read | required | reviews with their state and commit | `pr` | `[{ id, author, bot, state approved\|changes_requested\|commented\|dismissed, submittedAt, commit, body }]` |
 | `pr.reviewComments` | read | `reviewCommentThreads` | line review comments | `pr` | `[{ id, author, body, path, line, reviewId, createdAt }]` |
 | `pr.reviewThreads` | read | `resolveThreads` | the review threads, open or not, each with what people and bots wrote | `pr` | `[{ id, path, line, open, comments: [{ author, body }] }]` |
@@ -129,6 +132,7 @@ Capabilities of a host adapter (`safety`: the harness keeps the safety property 
 | `botIdentity` | no | a separate PR identity (an App, a project access token, a service principal) | PRs open as the developer's own identity; doctor says so |
 | `diff` | no | the PR's unified diff from the API | git diff of the base and head locally |
 | `reviewCommentThreads` | no | line review comments | reopens are counted from review states only |
+| `commentDelete` | no | a comment can be deleted (one of the factory's that no longer holds) | it stays |
 | `stateEvents` | yes | the close, reopen and merge events of a pull request | a person's close or reopen of a PR cannot be told from the pipeline's holds, so a bug fix on this host never merges itself (the review gate asks a person) |
 | `resolveThreads` | no | review threads can be read with their state, answered and resolved | the comments of `implement.ci.commentAccounts` stay for a person |
 | `startChecks` | no | the harness can start the checks of a draft, on a host that starts none on a draft by itself | the wait counts on the host starting a draft's checks |

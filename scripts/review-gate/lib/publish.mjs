@@ -11,7 +11,7 @@ import { assessPr, liveDiffKey, logTriageDecision, mainCheckout, recordTicket } 
 import { LIVE, withCurrentRejections } from './rejections.mjs';
 import { applyDeliveryCheck } from './delivery-check.mjs';
 import { autoMergePr, disarmUnlessMerging } from './automerge.mjs';
-import { applyReview, decideGate, gateState, readPrState, rejectionSection, withRejectionSection } from './gate.mjs';
+import { applyReview, decideGate, gateState, isOnHold, readPrState, rejectionSection, withRejectionSection } from './gate.mjs';
 import { prHost, prNumber, prView } from './github.mjs';
 import { ticketAssignees } from './fields.mjs';
 import { parseCodeowners } from './systems.mjs';
@@ -52,11 +52,12 @@ export function gatePr(config, a, { gh, prior = null, cwd = config.root, log = (
   // A person's rejection, read now from the ticket and the host (never only from what an earlier step recorded); read
   // once per decision (publishGate reads it before it records the tickets).
   if (!a[LIVE]) Object.assign(a, withCurrentRejections(config, gh, a, { cwd }));
-  let decision = decideGate(a, { settings: s, autoMerge: config.implement.autoMerge, prior });
   const pr = safe(() => prView(prHost(config, gh), repo, a.pr), null);
+  const isHeld = isOnHold(config, pr);
+  let decision = decideGate(a, { settings: s, autoMerge: config.implement.autoMerge, prior, isHeld });
   const assignees = Object.fromEntries(a.tickets.map((t) => [t.key, t.issue ? safe(() => ticketAssignees(config, gh, t.issue.number), []) : []]));
   let state = gateState(a, decision, prior);
-  const context = { assignees, codeowners: readCodeowners(cwd, a.base ?? config.baseRef), author: pr?.author ?? null, currentLabels: pr?.labels ?? [] };
+  const context = { assignees, codeowners: readCodeowners(cwd, a.base ?? config.baseRef), author: pr?.author ?? null, currentLabels: pr?.labels ?? [], isHeld };
   const early = gateEffects(config, gh, a, decision, { log });
   if (decision.action === 'auto-merge') {
     const r = mergeAtBoundary(config, gh, a, decision, state, context, { cwd, prior });
@@ -76,7 +77,7 @@ export function gatePr(config, a, { gh, prior = null, cwd = config.root, log = (
   return { decision, state: { ...state, reviewers: applied.reviewers }, problems: [...early, ...applied.problems] };
 }
 
-// The merge boundary, in one place for publish and regate: a decision to merge reads each ticket's rejections once more
+// The merge boundary, in one place for publish and regate: a decision to merge reads the PR's hold and each ticket's rejections once more
 // immediately before the host's merge call (inside mergePr, after the merge state was read and waited for) and merges
 // only if nothing changed: { merge } with autoMergePr's result, or { decision } decided again (review) when a "changes
 // requested", a close or a reopen arrived since the decision's read, or the history is unknown now. The window between
@@ -93,9 +94,10 @@ function atMergeBoundary(config, gh, a, decision, { cwd = config.root, prior = n
   if (decision.action !== 'auto-merge') return decision;
   const again = withCurrentRejections(config, gh, a, { cwd });
   const fresh = again.tickets.some((t, i) => t.rejectionChecked !== true || (t.reopens?.length ?? 0) > (a.tickets[i].reopens?.length ?? 0));
-  if (!fresh) return decision;
+  const isHeld = isOnHold(config, safe(() => prView(prHost(config, gh), config.board.repo, a.pr), null));
+  if (!fresh && !isHeld) return decision;
   Object.assign(a, again);
-  return decideGate(a, { settings: config.implement.reviewGate, autoMerge: config.implement.autoMerge, prior });
+  return decideGate(a, { settings: config.implement.reviewGate, autoMerge: config.implement.autoMerge, prior, isHeld });
 }
 
 // What every gate decision does on the PR first (publish and regate): the host's auto-merge disarmed unless the decision

@@ -37,9 +37,22 @@ test('escalation-resolved is permission to re-run: no resume of the old run, as 
   assert.equal(by['BUG-1'].resume, false, 'the earlier run record is ignored, like --force');
   assert.equal(by['BUG-2'].resolved, false);
   assert.equal(by['BUG-2'].resume, true);
-  // A run stopped at its budget goes on from its plan and merged subtasks: a person's answer does not start it over.
-  fs.writeFileSync(path.join(runs, 'BUG-1.json'), JSON.stringify({ key: 'BUG-1', worktree: dir, status: 'finished', outcome: 'limit-agent-runs' }));
-  assert.equal(plan(config, [path.join(dir, 'BUG-1')])[0].resume, true);
+  // A run stopped at its budget, or by a full disk, goes on from its plan and merged subtasks: a person's answer does not start it over.
+  for (const outcome of ['limit-agent-runs', 'no-disk']) {
+    fs.writeFileSync(path.join(runs, 'BUG-1.json'), JSON.stringify({ key: 'BUG-1', worktree: dir, status: 'finished', outcome }));
+    assert.equal(plan(config, [path.join(dir, 'BUG-1')])[0].resume, true, outcome);
+  }
+  // So does a finished delivery the host or the remote refused: there was nothing to decide about the code.
+  for (const at of [{ outcome: 'not-delivered', phase: 'push' }, { outcome: 'pr-refused', phase: 'pre-open', greenAt: '2026-11-11T10:21:00Z' }]) {
+    fs.writeFileSync(path.join(runs, 'BUG-1.json'), JSON.stringify({ key: 'BUG-1', worktree: dir, status: 'finished', ...at }));
+    const [s] = plan(config, [path.join(dir, 'BUG-1')]);
+    assert.equal(s.resume, true, at.outcome);
+    // On a pull request that was delivered before, the answer is a rejection all the same: it never merges itself.
+    fs.writeFileSync(path.join(runs, 'BUG-1.json'), JSON.stringify({ key: 'BUG-1', worktree: dir, pr: 'https://github.com/acme/shop/pull/9', ...at }));
+    const rejected = [];
+    startResolvedReruns(config, [s], { event: () => {}, recordRejection: (_, r) => rejected.push(r.pr) });
+    assert.deepEqual([rejected, s.skip, s.resume], [['https://github.com/acme/shop/pull/9'], null, true], at.outcome);
+  }
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
