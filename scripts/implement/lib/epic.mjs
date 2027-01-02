@@ -312,19 +312,46 @@ export async function mergeStory(env, story) {
   }
 }
 
-// Each ticket's cached text in its story worktree (with the implementer's Implementation Notes, which
-// its plan's story-sha covers) replaces the unit worktree's copy taken before the story ran, so the
-// unit's PR check and the pre-push feature verification check read the text the plan was verified against.
+// A ticket is worked on in two checkouts, and the text of one counts: its story worktree's while the ticket is worked on
+// (the implementer's Implementation Notes), its unit's from the merge on (what the unit's stages change, publish and fetch).
+// `ticketIn`: the unit it was merged into last. Asked for a ticket that is merged, not for one that is worked on.
+function ticketHome(config, state, key) {
+  const { ticketIn, worktree } = state.stories?.[key] ?? {};
+  const unitWorktree = state.units?.[ticketIn]?.worktree;
+  // A delivered unit's worktree may be gone (prune.afterDelivery).
+  return unitWorktree && fs.existsSync(unitWorktree) ? unitWorktree : worktree ?? worktreeFor(config, { key });
+}
+
+// The ticket (its text, metadata and history, which say what the board has of it) as `from` has it, in `to`.
+function copyTicket(key, from, to) {
+  if (!fs.existsSync(from) || !fs.existsSync(to) || fs.realpathSync(from) === fs.realpathSync(to)) return;
+  const [src, dst] = [from, to].map((worktree) => ticketDir(loadConfig('implement', worktree), key));
+  if (!fs.existsSync(path.join(src, 'story.md'))) return;
+  fs.rmSync(dst, { recursive: true, force: true });
+  fs.cpSync(src, dst, { recursive: true });
+}
+
+// Brings a merged ticket back to its story worktree, where a later run of it works. Once after each merge: what such a run
+// wrote there since stays.
+function giveTicketBack(config, epicKey, key, storyWorktree) {
+  const state = loadEpicRun(config, epicKey);
+  const { ticketIn, isGivenBack } = state.stories?.[key] ?? {};
+  if (!ticketIn || isGivenBack) return;
+  copyTicket(key, ticketHome(config, state, key), storyWorktree);
+  saveStory(config, epicKey, key, { isGivenBack: true });
+}
+
+// A unit's worktree made by this run. It has the tickets as the board has them, so the text of one that was not delivered is its
+// story worktree's again.
+function recordUnitWorktree(config, epicKey, unitId, created) {
+  saveEpicRun(config, epicKey, (cur) => ({ ...cur, stories: Object.fromEntries(Object.entries(cur.stories ?? {}).map(([key, story]) => [key, story.ticketIn === unitId && !story.isGivenBack ? { ...story, ticketIn: null } : story])) }));
+  saveUnit(config, epicKey, unitId, { created });
+}
+
+// The tickets whose plans the unit's branch carries, as their plans were verified: the unit's PR check and the pre-push feature
+// verification check read them.
 export function syncTickets(env, keys, state) {
-  for (const key of keys) {
-    const storyWt = state.stories?.[key]?.worktree ?? worktreeFor(env.config, { key });
-    const src = ticketDir(loadConfig('implement', storyWt), key);
-    if (!fs.existsSync(path.join(src, 'story.md'))) continue;
-    const dst = ticketDir(env.wtConfig, key);
-    fs.rmSync(dst, { recursive: true, force: true });
-    fs.mkdirSync(path.dirname(dst), { recursive: true });
-    fs.cpSync(src, dst, { recursive: true });
-  }
+  for (const key of keys) copyTicket(key, ticketHome(env.config, state, key), env.worktree);
 }
 
 // The checkout a ticket's text (with Implementation Notes) goes back to its issue from.
@@ -351,8 +378,10 @@ function reportUnit(env, pr = null) {
   const state = loadEpicRun(config, epic.key);
   const untold = {};
   for (const key of mergedKeys(env)) {
-    const source = publishSource(env, { key, worktree: state.stories[key].worktree ?? worktreeFor(config, { key }) });
+    const storyWorktree = state.stories[key].worktree ?? worktreeFor(config, { key });
+    const source = publishSource(env, { key, worktree: storyWorktree });
     deps.board(source, key, ['publish', key]);
+    giveTicketBack(config, epic.key, key, storyWorktree);
     Object.assign(untold, sayReady(config, source, key, [...(pr ? ['--pr', pr] : []), '--epic-branch', branch], { board: deps.board }));
   }
   if (pr && epic.number) {
@@ -614,7 +643,7 @@ async function epicFlow(env) {
   // The epic worktree of a feature epic exists before the plan (the plan reads the code there); a bug
   // epic plans from this checkout and gets its group worktrees from the plan.
   const epicUnit = { id: 'epic', kind: 'epic', branch: epicBranchFor(config, epic.key), worktree: epicWorktreeFor(config, epic.key), keys: stories.map((s) => s.key), deps: [] };
-  const epicWt = feature ? prepareUnitWorktree(config, { branch: epicUnit.branch, worktree: epicUnit.worktree, base: epicBase, tickets: [...(epic.file ? [epic] : []), ...tickets], record: (created) => saveUnit(config, epic.key, epicUnit.id, { created }) }) : null;
+  const epicWt = feature ? prepareUnitWorktree(config, { branch: epicUnit.branch, worktree: epicUnit.worktree, base: epicBase, tickets: [...(epic.file ? [epic] : []), ...tickets], record: (created) => recordUnitWorktree(config, epic.key, epicUnit.id, created) }) : null;
   if (feature) await deps.lsp.start?.(epicUnit.worktree, { key: epic.key });
 
   // 1. The epic plan (once; a resumed or joined run reuses the note). Each step's phase is saved before it starts.
@@ -844,7 +873,7 @@ async function deliverUnit(env, unit, units, epicWt) {
   const unitBase = depBranches[0] ?? epicBase;
   let wtConfig = epicWt;
   try {
-    wtConfig ??= prepareUnitWorktree(config, { branch: unit.branch, worktree: unit.worktree, base: unitBase, merge: depBranches.slice(1), tickets: [...(epic.file ? [epic] : []), ...tickets.filter((t) => unit.keys.includes(t.key))], record: (created) => saveUnit(config, epic.key, unit.id, { created }) });
+    wtConfig ??= prepareUnitWorktree(config, { branch: unit.branch, worktree: unit.worktree, base: unitBase, merge: depBranches.slice(1), tickets: [...(epic.file ? [epic] : []), ...tickets.filter((t) => unit.keys.includes(t.key))], record: (created) => recordUnitWorktree(config, epic.key, unit.id, created) });
   } catch (error) {
     const results = stoppedResults(env, unit.keys, { outcome: 'blocked', reason: error.message });
     saveUnit(config, epic.key, unit.id, { status: 'failed', outcome: 'blocked', reason: error.message });
@@ -1186,7 +1215,7 @@ function recordGroupOutcome(env, unit, results, pr, outcome) {
 // the unit branch before its dependents start. A failed story's dependents are skipped; independent
 // stories keep going.
 async function runUnitStories(env, { parallel }) {
-  const { config, epic, branch, note, deps, log, inputs, force: forced, turnedDown, script, noteFile, unit } = env;
+  const { config, epic, branch, worktree, note, deps, log, inputs, force: forced, turnedDown, script, noteFile, unit } = env;
   const mine = inputs.filter((p) => unit.keys.some((k) => p.split(path.sep).includes(k) || path.basename(p).startsWith(`${k}-`)));
   const planned = planStories(config, mine, { base: branch, force: forced, placeReopenedRuns: false }).filter((s) => !env.only || env.only.includes(s.key));
   const state = loadEpicRun(config, epic.key);
@@ -1235,7 +1264,8 @@ async function runUnitStories(env, { parallel }) {
       return r;
     }
     merged.add(s.key);
-    saveStory(config, epic.key, s.key, { outcome: 'done', status: 'finished', merged: true, mergedSha: m.sha, mergedAt: nowIso(), conflicts: m.conflicts ?? [], unit: unit.id, branch: s.branch, mode: result.mode ?? null, agentRuns: result.agentRuns ?? null, reviewBlocks: result.reviewBlocks ?? null, bugFixCycles: result.bugFixCycles ?? null, cost_usd: result.cost_usd ?? null, followUps: result.followUps ?? [], disputes: result.disputes ?? null });
+    copyTicket(s.key, s.worktree, worktree);
+    saveStory(config, epic.key, s.key, { outcome: 'done', status: 'finished', merged: true, ticketIn: unit.id, isGivenBack: false, mergedSha: m.sha, mergedAt: nowIso(), conflicts: m.conflicts ?? [], unit: unit.id, branch: s.branch, mode: result.mode ?? null, agentRuns: result.agentRuns ?? null, reviewBlocks: result.reviewBlocks ?? null, bugFixCycles: result.bugFixCycles ?? null, cost_usd: result.cost_usd ?? null, followUps: result.followUps ?? [], disputes: result.disputes ?? null });
     log(`${s.key} merged into ${branch}`);
     return { ...result, mergedSha: m.sha };
   };
@@ -1255,7 +1285,9 @@ async function runUnitStories(env, { parallel }) {
     for (const key of start) {
       pending.delete(key);
       const s = byKey.get(key);
-      saveStory(config, epic.key, key, { outcome: null, status: 'running', unit: unit.id, branch: s.branch, worktree: s.worktree, startedAt: nowIso() });
+      giveTicketBack(config, epic.key, key, s.worktree);
+      // Not merged from here on, or a run that is stopped now would go on without this work.
+      saveStory(config, epic.key, key, { outcome: null, status: 'running', merged: false, unit: unit.id, branch: s.branch, worktree: s.worktree, startedAt: nowIso() });
       const work = s.mergeOnly ? Promise.resolve({ key, outcome: 'done', branch: s.branch, worktree: s.worktree }) : waitForMemory(config, key).then(() => runTicket(config, s, { pr: false, script, start: deps.startWorker, wait: deps.sleep }));
       running.set(key, work.then((result) => finishStory(s, result)).then((r) => [key, r]));
     }

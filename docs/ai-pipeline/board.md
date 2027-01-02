@@ -268,7 +268,7 @@ factory board fetch SHOP-12 SHOP-13      # or --epic <EPIC>, or --all; --refresh
 - Implementation Notes that are not published yet stay: when the story on the issue changed too, `fetch` (also with `--refresh`) and `publish` put them on the story as it is now. Any other local edit is a conflict then: fetch keeps your copy until you `publish` it with `--force` or fetch with `--refresh`. So is a change somebody made to the notes themselves: `publish` refuses, and `--refresh` takes theirs. Comments, labels and answers are no change of the story.
 - `factory start <KEY>`, `implement run <KEY>` and `fv plan <KEY>` re-check the issue themselves; hooks only read the cache, so no hook waits on GitHub.
 - With `git config fv.autoPlan true`, a fetch that brings a changed story starts its test plan in the background (commits do not: stories are not committed files).
-- `.factory/state/` is ignored by git; the cache is per checkout. `implement run` copies a story's cache folder into its worktree (and into each subtask worktree).
+- `.factory/state/` is ignored by git; the cache is per checkout. `implement run` copies a story's cache folder into its worktree (and into each subtask worktree). In an [epic run](implement.md#epic-delivery) a ticket's own worktree has the copy that counts while the ticket is worked on, and its unit's worktree from the merge on. Its own worktree gets that copy back once: when the unit is delivered, or before that when the ticket is worked on again in its unit. A later run then reads the story as it is on the board, and its new notes are published.
 
 ### Creating and changing tickets
 

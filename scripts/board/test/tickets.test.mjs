@@ -13,6 +13,7 @@ import { applyMigration, deleteLocal, planMigration, verifyMigration } from '../
 import { fetchTickets, readMeta, storyVersion, ticketFile, writeTicket } from '../lib/source.mjs';
 import { BEGIN, BODY_LIMIT, END, metaFor, parseBody, renderBody, sha256 } from '../lib/ticket-format.mjs';
 import { epicTickets, keyOfArg, keysFromPaths, listEpics, listStories, loadTicket, mockupFiles, orderByBlockers, resetTicketMemo, resolveStory } from '../../pipeline/lib/tickets.mjs';
+import { withNotes } from '../../pipeline/lib/stories.mjs';
 import { storyDiffSince } from '../../feature-verification/lib/workflows.mjs';
 import { fakeGitHub } from './fake-github.mjs';
 
@@ -257,6 +258,16 @@ describe('fetch and the cache', () => {
       console.error = err;
       resetAvailability();
     }
+  });
+
+  it('takes a story somebody changed when its notes here are the ones published from another checkout', () => {
+    const { config, hub, number, text } = setup();
+    fetchTickets(config, ['SHOP-1'], { gh: hub.gh });
+    const notes = '## Implementation Notes\n\n- done\n';
+    fs.writeFileSync(ticketFile(config, 'SHOP-1'), withNotes(text, notes));
+    hub.edit(number, renderBody({ key: 'SHOP-1', type: 'story', slug: 'SHOP-1-scaffold' }, withNotes(`${text}edited\n`, notes)).body);
+    assert.equal(fetchTickets(config, ['SHOP-1'], { gh: hub.gh })[0].status, 'fetched');
+    assert.match(fs.readFileSync(ticketFile(config, 'SHOP-1'), 'utf8'), /edited\n[^]*- done/);
   });
 
   it('notes on an issue a person wrote keep all of their text, also above a rule', async () => {

@@ -64,13 +64,14 @@ function knownSource(config, key) {
 }
 
 // `local`, the cached story with notes that are not published yet, on `remote`, the story as the tracker has it now. Null
-// when something else changed here, or when somebody changed the notes there.
+// when something else changed here, or when somebody changed the notes there. Notes the tracker has already, published from
+// another checkout, are no change.
 function withLocalNotes(config, tr, key, local, remote) {
   const known = knownSource(config, key);
   const notes = notesOf(local);
   const isSame = (part, a, b) => spelledBy(tr, part(a)) === spelledBy(tr, part(b));
   if (!notes || known == null || !isSame(withoutNotes, local, known)) return null;
-  return !notesOf(remote) || isSame(notesOf, remote, known) ? withNotes(remote, notes) : null;
+  return !notesOf(remote) || [known, local].some((text) => isSame(notesOf, remote, text)) ? withNotes(remote, notes) : null;
 }
 
 export function cachedKeys(config) {

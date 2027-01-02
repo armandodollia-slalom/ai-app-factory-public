@@ -15,14 +15,18 @@ import { councilRecords } from '../../pipeline/lib/council.mjs';
 import { metricsFile, updateState } from '../../pipeline/lib/state.mjs';
 import { appendJsonl, readJsonl } from '../../pipeline/lib/util.mjs';
 import { recordOutage } from '../../pipeline/lib/outage.mjs';
-import { ticketDir } from '../../board/lib/source.mjs';
+import { fetchTickets, ticketDir, ticketFile } from '../../board/lib/source.mjs';
+import { publishCommand } from '../../board/lib/ticket-commands.mjs';
+import { renderBody } from '../../board/lib/ticket-format.mjs';
+import { withNotes } from '../../pipeline/lib/stories.mjs';
+import { fakeGitHub } from '../../board/test/fake-github.mjs';
 import { checkResult, defaultDeps, epicFv, epicShape, epicToFinish, epicToJoin, forgetVerdicts, loadEpicRun, runEpic, saveEpicRun } from '../lib/epic.mjs';
 import { EPIC_PRS, deliveryShape, featureGroupTitle, epicDeps, epicPrBody, groupDeps, journeyGroup, nextStories, ownsConflict, singleGroups, validateGroups, validateNote } from '../lib/epic-plan.mjs';
 import { finish, toSay } from '../lib/run-record.mjs';
 import { groupRow, labelDecisions } from '../lib/decisions.mjs';
 import { failedResults } from '../lib/board-events.mjs';
 import { planTask } from '../lib/tasks.mjs';
-import { prCheckHold, saveRun } from '../lib/implement.mjs';
+import { plan, prCheckHold, prepareWorktree, runBatch, saveRun } from '../lib/implement.mjs';
 import { cleanCodeSeatAnswer } from '../../pipeline/test/fixtures/clean-code-seat.mjs';
 import { RESOLVES_ANSWER, isResolvesQuestion } from '../../pipeline/test/fixtures/resolves-question.mjs';
 
@@ -167,6 +171,7 @@ function fakeDeps(note, extra = {}) {
       stateDecision: async (pr, d) => order.push(['decision', pr, d.outcome]),
       usage: () => extra.usage ?? [],
       prBody: () => 'the earlier body',
+      clearPr: () => null,
       // The PR's change as the host has it: this checkout's (the release compares it with the rated change).
       prDiffKey: undefined,
     },
@@ -986,6 +991,147 @@ test('epic join: a reopened ticket of a group whose PR is open puts the PR on ho
   assert.equal(git(env.repo, 'rev-parse', 'bugfix/shop/cart'), git(origin, 'rev-parse', 'bugfix/shop/cart'), 'the group branch was pushed');
   assert.deepEqual(f2.gates.map((g) => [g.pr, g.keys]), [['https://github.com/example/repo/pull/101', ['BUG-1', 'BUG-2', 'BUG-3']]]);
   assert.ok(f2.board.some((b) => b[0] === 'BUG-1' && b[1] === 'review' && b.includes('https://github.com/example/repo/pull/101')));
+});
+
+// A group's tickets on a real board: publish and fetch as `board` runs them in a worktree. `work` runs a ticket in its own
+// worktree, a new one or the one it has, from the text that `pipeline start` fetches there, and writes `notes` on it.
+function groupOnBoard() {
+  const env = makeRepo({ bugs: true });
+  const hub = fakeGitHub('example/repo');
+  const numbers = {};
+  const onBoard = (root) => ({ ...loadConfig('implement', root), tickets: { ...env.config.tickets, repo: 'example/repo' } });
+  for (const t of env.tickets) {
+    const text = fs.readFileSync(env.config.abs(t.file), 'utf8');
+    numbers[t.key] = hub.add({ title: t.title, labels: ['bug'], body: renderBody({ key: t.key, type: 'bug', title: t.title, slug: t.key }, text).body });
+  }
+  const fetch = (root, key, options) => fetchTickets(onBoard(root), [key], { gh: hub.gh, ...options });
+  for (const t of env.tickets) fetch(env.repo, t.key, { refresh: true });
+  const board = (root, key, [command]) => {
+    if (command === 'publish') {
+      // The board needs its repository as the origin, which the delivery would take for a code host to ask.
+      git(root, 'remote', 'add', 'origin', 'https://github.com/example/repo.git');
+      publishCommand(onBoard(root), { key, gh: hub.gh });
+      git(root, 'remote', 'remove', 'origin');
+    }
+    if (command === 'fetch') fetch(root, key, { refresh: true });
+    return { status: 0, stdout: '', stderr: '' };
+  };
+  const read = {};
+  const work = (notes) => async (config, s) => {
+    const exists = fs.existsSync(s.worktree);
+    if (!exists) git(config.root, 'worktree', 'add', '-q', '-b', s.branch, s.worktree, s.base);
+    const wt = onBoard(s.worktree);
+    if (!exists) fs.cpSync(ticketDir(config, s.key), ticketDir(wt, s.key), { recursive: true });
+    fetch(s.worktree, s.key);
+    read[s.key] = fs.readFileSync(ticketFile(wt, s.key), 'utf8');
+    write(s.worktree, `src/${s.key}.cs`, `// ${notes}\n`);
+    git(s.worktree, 'add', '-A');
+    git(s.worktree, 'commit', '-qm', `${s.key}: ${notes}`);
+    fs.writeFileSync(ticketFile(wt, s.key), withNotes(read[s.key], `## Implementation Notes\n\n${notes}\n`));
+    return { key: s.key, outcome: 'done', branch: s.branch, worktree: s.worktree, mode: 'self', agentRuns: 1, cost_usd: 1 };
+  };
+  const issue = (key) => hub.issues.get(numbers[key]);
+  const edit = (key, from, to) => hub.edit(numbers[key], issue(key).body.replace(from, to));
+  return { env, board, work, read, edit, body: (key) => issue(key).body, oneGroup: { summary: 'one area', stories: [], prGroups: [{ id: 'cart', title: 'Cart', tickets: ['BUG-1', 'BUG-2', 'BUG-3'], reason: 'same area', risk: 'low' }] } };
+}
+
+const again = (env, f, extra = {}) => epicRun(env, { deps: { ...f.deps, prState: () => 'OPEN' } }, extra);
+const joinAgain = (env, f, extra = {}) => again(env, f, { tickets: [env.tickets[0]], inputs: [env.inputs[0]], only: ['BUG-1'], ...extra });
+const unitFile = (env, file) => fs.readFileSync(path.join(unitState(env, 'cart').worktree, file), 'utf8');
+// What the PR check's fixer does with a ticket's notes in the unit's worktree.
+const correctsNotes = (key) => async (uenv) => {
+  const file = ticketFile(uenv.wtConfig, key);
+  fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('First fix.', 'First fix, corrected by the PR check.'));
+  return { verdict: 'PASS', score: 10, openFindings: [] };
+};
+
+const aloneAgain = async (env, startWorker, board) => {
+  board(env.repo, 'BUG-1', ['fetch']);
+  const stories = plan(env.config, [env.inputs[0]], { base: 'main', force: true });
+  await runBatch(env.config, stories, { deps: { startWorker: (config, s) => (prepareWorktree(config, s), startWorker(config, s)) } });
+  board(stories[0].worktree, 'BUG-1', ['publish']);
+};
+
+for (const [name, runAgain] of [
+  ["joins its group's open PR", (env, startWorker, board) => joinAgain(env, fakeDeps(null, { startWorker, board }), { force: true })],
+  ['runs again with its group', (env, startWorker, board) => again(env, fakeDeps(null, { startWorker, board }), { force: true })],
+  ['runs again on its own', aloneAgain],
+  ['runs again on its own after a second run with its group', async (env, startWorker, board, work) => {
+    await again(env, fakeDeps(null, { startWorker: work('First fix. And more.'), prCheck: correctsNotes('BUG-1'), board }), { force: true });
+    await aloneAgain(env, startWorker, board);
+  }],
+]) {
+  test(`bug epic: a delivered ticket that ${name} is worked on as it is on the board now, and its new notes reach the board`, async () => {
+    const { env, board, work, read, edit, body, oneGroup } = groupOnBoard();
+    const first = await epicRun(env, fakeDeps(oneGroup, { startWorker: work('First fix.'), prCheck: correctsNotes('BUG-1'), board }));
+    assert.equal(first.epic.outcome, 'done', JSON.stringify(first.epic));
+    edit('BUG-1', '- it works', '- it works\n- also with a coupon');
+    await runAgain(env, work('Second fix.'), board, work);
+    assert.match(read['BUG-1'], /also with a coupon[^]*First fix, corrected by the PR check\./, 'the agents read the text a person changed after the first run');
+    assert.match(body('BUG-1'), /also with a coupon[^]*Second fix\./);
+    assert.doesNotMatch(body('BUG-1'), /First fix/);
+  });
+}
+
+for (const [name, runAgain] of [["with its group's open PR", joinAgain], ['with its group', again]]) {
+  test(`bug epic: a second run ${name} that is killed is finished by the next one, and the board never has notes of work that is not in the PR`, async () => {
+    const { env, board, work, read, body, oneGroup } = groupOnBoard();
+    await epicRun(env, fakeDeps(oneGroup, { startWorker: work('First fix.'), board }));
+    const killed = async (config, s) => {
+      await work('Half a fix.')(config, s);
+      throw new Error('killed');
+    };
+    await assert.rejects(runAgain(env, fakeDeps(oneGroup, { startWorker: killed, board }), { force: true }), /killed/);
+    assert.match(body('BUG-1'), /First fix\./);
+    await runAgain(env, fakeDeps(oneGroup, { startWorker: work('Second fix.'), board }));
+    assert.match(read['BUG-1'], /Half a fix\./, 'it goes on from what the killed run wrote');
+    assert.match(unitFile(env, 'src/BUG-1.cs'), /Second fix\./);
+    assert.match(body('BUG-1'), /Second fix\./);
+  });
+}
+
+test('bug epic: notes that the PR check changed reach the board when the run stopped before it told the board, also of a ticket that is only merged again', async () => {
+  const { env, board, work, body, oneGroup } = groupOnBoard();
+  const recorded = (startWorker) => async (config, s) => {
+    const r = await startWorker(config, s);
+    saveRun(config, s.key, { ...r, status: 'finished' });
+    return r;
+  };
+  const down = () => {
+    throw new Error('the machine went down');
+  };
+  const first = recorded(work('First fix.'));
+  await assert.rejects(epicRun(env, fakeDeps(oneGroup, { startWorker: first, prCheck: correctsNotes('BUG-2'), board: down })), /the machine went down/);
+  const fails = async (config, s) => ({ key: s.key, outcome: 'fv-failed', reason: 'no', branch: s.branch, worktree: s.worktree });
+  await epicRun(env, fakeDeps(oneGroup, { startWorker: fails, board }), { force: true });
+  assert.equal(loadEpicRun(env.config, 'epic-shop').stories['BUG-2'].merged, false, 'skipped for BUG-1');
+  await epicRun(env, fakeDeps(oneGroup, { startWorker: work('Second fix.'), board }));
+  assert.match(body('BUG-2'), /First fix, corrected by the PR check\./);
+});
+
+const firstAgain = (env, f) => again(env, f, { force: new Set(['BUG-1']) });
+const inNewWorktree = (env, f) => (git(env.repo, 'worktree', 'remove', '--force', unitState(env, 'cart').worktree), firstAgain(env, f));
+for (const [name, runAgain] of [["joins the group's open PR", joinAgain], ['runs again with the group', firstAgain], ['runs again with the group in a new worktree', inNewWorktree]]) {
+  test(`bug epic: a ticket that was stopped in a run on its own keeps its new notes when another ${name}, and the board does not get them`, async () => {
+    const { env, board, work, body, oneGroup } = groupOnBoard();
+    await epicRun(env, fakeDeps(oneGroup, { startWorker: work('First fix.'), board }));
+    const [alone] = plan(env.config, [env.inputs[1]], { base: 'main', force: true });
+    await work('Half a fix.')(env.config, alone);
+    await runAgain(env, fakeDeps(oneGroup, { startWorker: work('Second fix.'), board }), { force: true });
+    assert.match(body('BUG-1'), /Second fix\./);
+    assert.match(body('BUG-2'), /First fix\./);
+    assert.match(fs.readFileSync(ticketFile(loadConfig('implement', alone.worktree), 'BUG-2'), 'utf8'), /Half a fix\./);
+  });
+}
+
+test("bug epic: the notes of a merged ticket reach the board when its group's worktree is made again before the delivery", async () => {
+  const { env, board, work, body, oneGroup } = groupOnBoard();
+  const first = work('First fix.');
+  const last = async (config, s) => (s.key === 'BUG-3' ? { key: s.key, outcome: 'fv-failed', reason: 'no', branch: s.branch, worktree: s.worktree } : first(config, s));
+  await epicRun(env, fakeDeps(oneGroup, { startWorker: last, board }));
+  git(env.repo, 'worktree', 'remove', '--force', unitState(env, 'cart').worktree);
+  await epicRun(env, fakeDeps(oneGroup, { startWorker: first, board }));
+  assert.match(body('BUG-1'), /First fix\./);
 });
 
 test('ADV-1 (D3) epic join: an unconfirmed hold stops before any agent runs, and an earlier failed hold does not count as held on retry', async () => {
