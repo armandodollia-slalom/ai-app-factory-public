@@ -19,7 +19,7 @@ import { readJson, writeJson, sha, nowIso } from '../../pipeline/lib/util.mjs';
 import { exec } from './assets.mjs';
 import { legacyRoot, legacyTicket } from './legacy.mjs';
 import { metaFor, parseBody, parseLegacyBody, sha256 } from './ticket-format.mjs';
-import { withoutNotes } from '../../pipeline/lib/stories.mjs';
+import { notesOf, withNotes, withoutNotes } from '../../pipeline/lib/stories.mjs';
 import { resetTrackers, trackerFor } from './trackers/index.mjs';
 import { canonical } from './trackers/markdown.mjs';
 import { setting } from '../../pipeline/lib/settings.mjs';
@@ -53,10 +53,24 @@ function spelledBy(tr, text) {
 // Whether `content`, the source as the tracker gives it back, is the story as it was fetched or published last. A tracker
 // with a format of its own gives a text back in its own spelling, which is nobody's change.
 export function isKnownSource(config, tr, key, content) {
-  const { contentHash, storySha: version } = readMeta(config, key);
-  if (sha256(Buffer.from(content, 'utf8')) === contentHash) return true;
-  const known = path.join(ticketDir(config, key), 'history', `${version}.md`);
-  return !tr.traits?.blockBody && fs.existsSync(known) && spelledBy(tr, fs.readFileSync(known, 'utf8')) === spelledBy(tr, content);
+  if (sha256(Buffer.from(content, 'utf8')) === readMeta(config, key).contentHash) return true;
+  const known = knownSource(config, key);
+  return !tr.traits?.blockBody && known != null && spelledBy(tr, known) === spelledBy(tr, content);
+}
+
+function knownSource(config, key) {
+  const file = path.join(ticketDir(config, key), 'history', `${readMeta(config, key).storySha}.md`);
+  return fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null;
+}
+
+// `local`, the cached story with notes that are not published yet, on `remote`, the story as the tracker has it now. Null
+// when something else changed here, or when somebody changed the notes there.
+function withLocalNotes(config, tr, key, local, remote) {
+  const known = knownSource(config, key);
+  const notes = notesOf(local);
+  const isSame = (part, a, b) => spelledBy(tr, part(a)) === spelledBy(tr, part(b));
+  if (!notes || known == null || !isSame(withoutNotes, local, known)) return null;
+  return !notesOf(remote) || isSame(notesOf, remote, known) ? withNotes(remote, notes) : null;
 }
 
 export function cachedKeys(config) {
@@ -249,29 +263,34 @@ export function fetchTickets(config, keys, { refresh = false, gh = defaultGh, ru
           continue;
         }
       }
-      // Local edits to the cached story (for example the implementer's Implementation Notes) are never
-      // overwritten silently: the issue changed too, so this is a conflict until someone publishes the
-      // local copy or discards it with --refresh.
+      // Local edits to the cached story are never overwritten silently. Notes that are not published yet go on the story as
+      // it is now. Any other edit is a conflict when the issue changed too, until someone publishes the local copy or
+      // discards it with --refresh.
+      const tr = tracker(config, gh);
       const local = fs.existsSync(ticketFile(config, key)) ? fs.readFileSync(ticketFile(config, key), 'utf8') : null;
-      if (local != null && cached && sha256(Buffer.from(local, 'utf8')) !== cached.contentHash && !refresh) {
-        // Comments, labels and answers are no change of the story.
-        if (isKnownSource(config, tracker(config, gh), key, src.content)) {
-          writeJson(path.join(ticketDir(config, key), 'meta.json'), { ...cached, issue: issueSummary(issue) });
-          writeDecisionsFile(ticketDir(config, key), issue.body);
-          results.push({ key, status: 'unchanged' });
-          continue;
-        }
-        const { label } = tracker(config, gh);
-        const message = `${key} changed on ${label} and has unpublished local edits in ${path.relative(config.root, ticketFile(config, key))}; keeping the local copy (publish it with \`board publish ${key}\`, or --refresh to take ${label}'s)`;
-        log(`warning: ${message}`);
-        results.push({ key, status: 'conflict', message });
+      const isEdited = local != null && cached && sha256(Buffer.from(local, 'utf8')) !== cached.contentHash;
+      // Comments, labels and answers are no change of the story.
+      if (isEdited && !refresh && isKnownSource(config, tr, key, src.content)) {
+        writeJson(path.join(ticketDir(config, key), 'meta.json'), { ...cached, issue: issueSummary(issue) });
+        writeDecisionsFile(ticketDir(config, key), issue.body);
+        results.push({ key, status: 'unchanged' });
         continue;
       }
+      const noted = isEdited ? withLocalNotes(config, tr, key, local, src.content) : null;
+      if (isEdited && noted == null) {
+        const file = path.relative(config.root, ticketFile(config, key));
+        const message = refresh ? `${key}: ${tr.label}'s text replaces the unpublished local edits in ${file}` : `${key} changed on ${tr.label} and has unpublished local edits in ${file}; keeping the local copy (\`board publish ${key} --force\` overwrites ${tr.label}'s text, --refresh takes it)`;
+        log(`warning: ${message}`);
+        if (!refresh) {
+          results.push({ key, status: 'conflict', message });
+          continue;
+        }
+      }
       writeTicket(config, key, { content: src.content, meta: { ...src.meta, edited: src.edited }, issue: issueSummary(issue) });
+      if (noted != null) writeText(ticketFile(config, key), noted);
       const dir = ticketDir(config, key);
       writeDecisionsFile(dir, issue.body);
       // Assets on the repository's assets branch (a tracker with format.assets), or attachments on the ticket.
-      const tr = tracker(config, gh);
       if (src.meta.assets?.files?.length && (!tr.format?.assets || (src.meta.assets.tracker && src.meta.assets.tracker !== tr.type))) downloadAttachments(tr, summary.number, src.meta.assets, dir);
       else if (src.meta.assets?.files?.length) {
         tr.format.assets.download(src.meta.assets, path.join(dir, 'mockups'), { run, filter: (f) => f.kind === 'mockup' });

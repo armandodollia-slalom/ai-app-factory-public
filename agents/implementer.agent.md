@@ -129,6 +129,8 @@ Append to the cached story file (`.factory/state/board/{ID}/story.md`; the pipel
 * **Code map:** <each AC → the files, types and endpoints that implement it>
 ```
 
+When the story has these notes from an earlier run, update them in place. Leave the line that ends them and everything below it: that text is part of the ticket.
+
 ## 7. Commit
 
 Small logical commits on the feature branch (e.g. model, API, wiring, docs), messages prefixed with the story ID: `SHOP-3: Add /evaluate endpoint`. Do not push or open a PR unless the caller asked.

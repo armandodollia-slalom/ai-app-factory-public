@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { git } from '../../pipeline/lib/git.mjs';
 import { spawnBackground } from '../../pipeline/lib/background.mjs';
+import { notesOf, withNotes } from '../../pipeline/lib/stories.mjs';
 import { listTickets, resetTicketMemo } from '../../pipeline/lib/tickets.mjs';
 import { buildAssetsCommit, exec, pushAssetsBranch } from './assets.mjs';
 import { blockersOf } from '../../implement/lib/batch.mjs';
@@ -84,17 +85,17 @@ function withoutAddedHeading(text, key, { title, body }) {
 }
 
 // board publish <KEY> [--force]: writes the cached story (for example with the implementer's
-// Implementation Notes) back to its issue. The assets stay pinned to the commit the issue already uses. A ticket a person
-// wrote stays theirs: it gets no metadata. A description that would not survive the way through Markdown (`format.survives`) is
-// left alone.
-export function publishCommand(config, { key, force = false, gh = defaultGh }) {
+// Implementation Notes) back to its issue, the notes on the story as somebody changed it meanwhile (fetchTickets; `isMerged`:
+// they already are). The assets stay pinned to the commit the issue already uses. A ticket a person wrote stays theirs: it
+// gets no metadata. A description that would not survive the way through Markdown (`format.survives`) is left alone.
+export function publishCommand(config, { key, force = false, gh = defaultGh, isMerged = false }) {
   const meta = readMeta(config, key);
   if (!meta || !fs.existsSync(ticketFile(config, key))) {
     console.error(`${key} is not in the ticket cache.`);
     return 2;
   }
-  const text = fs.readFileSync(ticketFile(config, key), 'utf8');
-  if (sha256(Buffer.from(text, 'utf8')) === meta.contentHash && !force) {
+  const cached = fs.readFileSync(ticketFile(config, key), 'utf8');
+  if (sha256(Buffer.from(cached, 'utf8')) === meta.contentHash && !force) {
     console.log(`${key}: unchanged since it was fetched; nothing to publish.`);
     return 0;
   }
@@ -123,6 +124,8 @@ export function publishCommand(config, { key, force = false, gh = defaultGh }) {
   const remote = sourceOf(tr, key, current);
   const changed = remote != null ? !isKnownSource(config, tr, key, remote) : current.updatedAt !== meta.issue.updatedAt;
   if (changed && !force) {
+    const [fetched] = isMerged ? [] : fetchTickets(config, [key], { gh, index: new Map([[key, { number: meta.issue.number }]]) });
+    if (fetched?.status === 'fetched') return publishCommand(config, { key, gh, isMerged: true });
     console.error(`${key}: #${meta.issue.number} changed on ${tr.label} since it was fetched (${current.updatedAt}); fetch it, merge your edits, or pass --force to overwrite.`);
     return 1;
   }
@@ -130,6 +133,8 @@ export function publishCommand(config, { key, force = false, gh = defaultGh }) {
     console.log(`${key}: its description has formatting that writing it back to ${tr.label} would lose; not published (--force overwrites).`);
     return 0;
   }
+  const notes = notesOf(cached);
+  const text = notes ? withNotes(cached, notes) : cached;
   const ticket = { key, type: meta.type, title: meta.title, slug: meta.slug, source: meta.source, parent: meta.parent, blockedBy: ['story', 'bug'].includes(meta.type) ? blockersOf(text, key) : meta.blockedBy };
   // The ## Decisions a human recorded on the issue are outside the source; keep them.
   const rendered = tr.format.render(ticket, text, { assets: meta.assets, footer: ['story', 'bug'].includes(meta.type) ? STORY_FOOTER(config) : '' });

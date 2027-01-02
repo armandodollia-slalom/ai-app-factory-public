@@ -219,14 +219,14 @@ describe('fetch and the cache', () => {
   it('never overwrites unpublished local edits silently', () => {
     const { config, hub, number, text } = setup();
     fetchTickets(config, ['SHOP-1'], { gh: hub.gh });
-    fs.appendFileSync(ticketFile(config, 'SHOP-1'), '\n## Implementation Notes\n');
+    fs.appendFileSync(ticketFile(config, 'SHOP-1'), '\nMy own line.\n');
     hub.edit(number, renderBody({ key: 'SHOP-1', type: 'story' }, `${text}more\n`).body);
     assert.equal(fetchTickets(config, ['SHOP-1'], { gh: hub.gh, log: () => {} })[0].status, 'conflict');
-    assert.match(fs.readFileSync(ticketFile(config, 'SHOP-1'), 'utf8'), /Implementation Notes/);
+    assert.match(fs.readFileSync(ticketFile(config, 'SHOP-1'), 'utf8'), /My own line/);
     assert.equal(fetchTickets(config, ['SHOP-1'], { gh: hub.gh, refresh: true })[0].status, 'fetched');
   });
 
-  it('publishes Implementation Notes after the pipeline commented on the issue; refuses when the story itself changed (dogfood step 5)', async () => {
+  it('publishes Implementation Notes after the pipeline commented on the issue; puts them on a story somebody changed, and refuses when both changed it (dogfood step 5)', async () => {
     const { publishCommand } = await import('../lib/ticket-commands.mjs');
     const { resetAvailability } = await import('../lib/source.mjs');
     const { config, hub, number, text, root } = setup();
@@ -242,15 +242,35 @@ describe('fetch and the cache', () => {
     try {
       assert.equal(publishCommand(config, { key: 'SHOP-1', gh: hub.gh }), 0, errors.join('\n'));
       assert.match(hub.issues.get(number).body, /## Implementation Notes/);
-      // Someone edits the story on GitHub: the next publish is refused.
-      fs.appendFileSync(ticketFile(config, 'SHOP-1'), '- more\n');
-      hub.edit(number, renderBody({ key: 'SHOP-1', type: 'story', slug: 'SHOP-1-scaffold' }, `${text}edited\n`).body);
+      const change = (said) => hub.edit(number, renderBody({ key: 'SHOP-1', type: 'story', slug: 'SHOP-1-scaffold' }, fs.readFileSync(ticketFile(config, 'SHOP-1'), 'utf8').replace(text, `${text}${said}\n`)).body);
+      const local = (from, to) => fs.writeFileSync(ticketFile(config, 'SHOP-1'), fs.readFileSync(ticketFile(config, 'SHOP-1'), 'utf8').replace(from, to));
+      change('edited');
+      local('- done', '- done\n- more');
+      assert.equal(publishCommand(config, { key: 'SHOP-1', gh: hub.gh }), 0, errors.join('\n'));
+      assert.match(hub.issues.get(number).body, /edited\n[\s\S]*- done\n- more/);
+      // The story was edited here as well: the next publish is refused.
+      change('edited again');
+      local('edited', 'edited here');
       assert.equal(publishCommand(config, { key: 'SHOP-1', gh: hub.gh }), 1);
       assert.match(errors.join('\n'), /changed on GitHub since it was fetched/);
     } finally {
       console.error = err;
       resetAvailability();
     }
+  });
+
+  it('notes on an issue a person wrote keep all of their text, also above a rule', async () => {
+    const { publishCommand } = await import('../lib/ticket-commands.mjs');
+    const { resetAvailability } = await import('../lib/source.mjs');
+    const { config, hub, number, root } = setup();
+    git(root, 'remote', 'set-url', 'origin', `https://github.com/${REPO}.git`);
+    resetAvailability();
+    hub.edit(number, 'Contact Ann first.\n\n---\n\nThe limit is 5.\n');
+    fetchTickets(config, ['SHOP-1'], { gh: hub.gh });
+    fs.appendFileSync(ticketFile(config, 'SHOP-1'), '\n## Implementation Notes\n\n- done\n');
+    assert.equal(publishCommand(config, { key: 'SHOP-1', gh: hub.gh }), 0);
+    assert.match(hub.issues.get(number).body, /Contact Ann first\.\n\n---\n\nThe limit is 5\.[\s\S]*- done/);
+    resetAvailability();
   });
 
   it("finds an older story version in the cache history or the issue's edit history, for plan updates", () => {

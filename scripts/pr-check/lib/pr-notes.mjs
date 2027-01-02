@@ -5,6 +5,7 @@
 // note on each ticket's issue.
 import { oneLine } from '../../implement/lib/bot-comments.mjs';
 import { sameProblem } from '../../implement/lib/follow-ups.mjs';
+import { linesOf, notesIn } from '../../pipeline/lib/stories.mjs';
 import { VIDEO_SECTION_START, escapeRe } from '../../pipeline/lib/util.mjs';
 
 const START = '<!-- pr-check-fixes:start -->';
@@ -84,12 +85,11 @@ export function withNotesUpdate(story, fixes, commits = []) {
   const a = text.indexOf(NSTART);
   const b = text.indexOf(NEND);
   if (a >= 0 && b > a) return `${text.slice(0, a)}${block}${text.slice(b + NEND.length)}`;
-  const lines = text.split('\n');
-  const start = lines.findIndex((l) => /^##\s+Implementation Notes\b/i.test(l));
-  if (start < 0) return `${text.trimEnd()}\n\n## Implementation Notes\n\n${block}\n`;
-  let end = lines.findIndex((l, i) => i > start && /^##\s/.test(l));
-  if (end < 0) end = lines.length;
-  while (end > start + 1 && !lines[end - 1].trim()) end -= 1;
+  const lines = linesOf(text);
+  const [notes] = notesIn(lines);
+  if (!notes) return `${text.trimEnd()}\n\n## Implementation Notes\n\n${block}\n`;
+  let { end } = notes;
+  while (end > notes.start + 1 && !lines[end - 1].trim()) end -= 1;
   lines.splice(end, 0, block);
   return `${lines.join('\n').trimEnd()}\n`;
 }

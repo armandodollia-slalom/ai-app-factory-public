@@ -178,7 +178,9 @@ export function parseBody(rawBody) {
 // generated preamble). Used only when no metadata block exists yet.
 export function parseLegacyBody(rawBody, title) {
   const body = String(rawBody ?? '').replace(/\r\n/g, '\n');
-  const marker = body.indexOf('\n---\n\n', body.search(/Assign this issue|The stories of this epic/));
+  const preamble = body.search(/Assign this issue|The stories of this epic/);
+  // Without the preamble a rule is the author's.
+  const marker = preamble < 0 ? -1 : body.indexOf('\n---\n\n', preamble);
   let text = marker >= 0 ? body.slice(marker + 5) : body;
   text = text.replace(/^## Mockups\n[\s\S]*?\n---\n\n/, '');
   return `# ${title}\n\n${text.trimEnd()}\n`;

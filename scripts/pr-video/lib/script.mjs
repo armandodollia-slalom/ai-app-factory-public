@@ -11,6 +11,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { genericHits, redactText } from '../../pipeline/lib/redact.mjs';
 import { defaultSettings } from '../../pipeline/lib/settings.mjs';
+import { withoutNotes } from '../../pipeline/lib/stories.mjs';
 
 // The defaults are in scripts/pr-video/config.json (`video.script`).
 export const SCRIPT_DEFAULTS = defaultSettings().video.script;
@@ -343,7 +344,7 @@ export function ticketFor(root, key, stateDir = '.factory/state', { env = proces
   if (!key || !fs.existsSync(file)) return { key, title: '', criteria: '' };
   const text = fs.readFileSync(file, 'utf8');
   const title = /^#\s*[^:\n]+:\s*(.+)$/m.exec(text)?.[1]?.replace(/^(\[[^\]]*\]\s*-?\s*)+/, '').trim() ?? '';
-  const body = text.split('\n').slice(1).join('\n').split(/\n##\s+Implementation Notes/i)[0];
+  const body = withoutNotes(text).split('\n').slice(1).join('\n');
   const ac = /##\s+Acceptance criteria\s*\n([\s\S]*?)(\n##\s|$)/i.exec(body)?.[1] ?? body;
   return { key, title: safe(title, env), criteria: redactText(ac.trim(), { env }).text.slice(0, maxChars) };
 }

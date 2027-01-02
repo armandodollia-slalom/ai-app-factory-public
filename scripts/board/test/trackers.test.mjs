@@ -18,7 +18,7 @@ import { githubTracker } from '../lib/trackers/github.mjs';
 import { fetchTickets, readMeta, ticketDir, ticketFile } from '../lib/source.mjs';
 import { newCommand, publishCommand } from '../lib/ticket-commands.mjs';
 import { extractDecisions, upsertDecisions } from '../lib/escalation.mjs';
-import { ticketSha } from '../../pipeline/lib/stories.mjs';
+import { NOTES_END, ticketSha, withoutNotes } from '../../pipeline/lib/stories.mjs';
 import { SETTLED, applyEvent } from '../lib/flow.mjs';
 import { syncEpicColumns } from '../lib/board.mjs';
 import { readEpicEvidence, upsertEpicEvidence } from '../lib/epics.mjs';
@@ -286,19 +286,65 @@ describe('Jira Cloud (REST v3, ADF)', () => {
     assert.equal(t.publish(), 0, t.said.join('\n'));
     const after = await t.description();
     assert.deepEqual(after.slice(0, WRITTEN.content.length), WRITTEN.content);
-    assert.deepEqual(after.slice(WRITTEN.content.length).map((b) => b.type), ['heading', 'bulletList'], 'no heading with the key and title');
+    assert.deepEqual(after.slice(WRITTEN.content.length).map((b) => b.type), ['heading', 'bulletList', 'paragraph'], 'the notes and the line that ends them, no heading with the key and title');
     assert.equal(t.fetch({ refresh: true }), 'fetched');
     assert.equal(ticketSha(t.text()), ticketSha(before), 'a test plan made from it still holds');
-    // The notes change again, and then a person's text does.
+    // The notes change again.
     fs.writeFileSync(t.file, t.text().replace('feat/x', 'feat/y'));
     assert.equal(t.publish(), 0, t.said.join('\n'));
     assert.match(JSON.stringify(await t.description()), /feat\/y/);
     assert.deepEqual((await t.description()).slice(0, WRITTEN.content.length), WRITTEN.content);
-    await t.edit((f) => f.description.content.push(p('And one more thing.')));
-    fs.appendFileSync(t.file, '- more\n');
+  });
+
+  it('notes go on the text somebody changed meanwhile, and what they wrote below the notes is part of the ticket', async () => {
+    const t = await written('SHOP-66');
+    t.fetch();
+    fs.appendFileSync(t.file, '\n## Implementation Notes\n\n- one\n');
+    await t.edit((f) => Object.assign(f, { updated: '2026-11-05T00:00:00Z' }).description.content.unshift(p('New at the top.')));
+    assert.equal(t.publish(), 0, t.said.join('\n'));
+    assert.deepEqual((await t.description()).slice(0, WRITTEN.content.length + 1), [p('New at the top.'), ...WRITTEN.content]);
+    assert.match(JSON.stringify(await t.description()), /"one"/);
+    const planned = ticketSha(t.text());
+    await t.edit((f) => Object.assign(f, { updated: '2026-11-06T00:00:00Z' }).description.content.push(p('And CSV too.'), TASKS));
+    fs.writeFileSync(t.file, t.text().replace('one', 'two'));
+    assert.equal(t.fetch(), 'fetched');
+    assert.match(withoutNotes(t.text()), /And CSV too\./);
+    assert.notEqual(ticketSha(t.text()), planned, 'the test plan is made again');
+    assert.equal(t.publish(), 0, t.said.join('\n'));
+    const after = await t.description();
+    assert.deepEqual(after.slice(-2), [p('And CSV too.'), TASKS]);
+    assert.match(JSON.stringify(after), /"two"/);
+    assert.doesNotMatch(JSON.stringify(after), /"one"/);
+    // Typed on the line that ends the notes, where the editor puts the cursor.
+    await t.edit((f) => Object.assign(f, { updated: '2026-11-07T00:00:00Z' }).description.content.find((b) => JSON.stringify(b).includes('End of the implementation notes')).content.push({ type: 'text', text: ' And XML.' }));
+    fs.writeFileSync(t.file, t.text().replace('two', 'three'));
+    assert.equal(t.publish(), 0, t.said.join('\n'));
+    assert.match(withoutNotes(t.text()), /^And XML\.$/m);
+    assert.deepEqual((await t.description()).slice(-3), [p('And XML.'), p('And CSV too.'), TASKS]);
+  });
+
+  it('a fetch with --refresh keeps the notes that could not be published', async () => {
+    const t = await written('SHOP-67');
+    t.fetch();
+    fs.appendFileSync(t.file, '\n## Implementation Notes\n\n- one\n');
+    assert.equal(t.fetch({ refresh: true }), 'fetched');
+    assert.match(t.text(), /^- one$/m);
+    assert.equal(t.publish(), 0, t.said.join('\n'));
+    assert.match(JSON.stringify(await t.description()), /"one"/);
+  });
+
+  it('notes a person changed stay theirs: publish refuses, and a refresh takes them', async () => {
+    const t = await written('SHOP-68');
+    t.fetch();
+    fs.appendFileSync(t.file, '\n## Implementation Notes\n\n- one\n');
+    t.publish();
+    await t.edit((f) => (f.description = JSON.parse(JSON.stringify(Object.assign(f, { updated: '2026-11-07T00:00:00Z' }).description).replace('"one"', '"one, by Ann"'))));
+    fs.writeFileSync(t.file, t.text().replace('one', 'two'));
     assert.equal(t.publish(), 1);
     assert.match(t.said.at(-1), /changed on Jira since it was fetched/);
-    assert.match(JSON.stringify(await t.description()), /And one more thing/);
+    assert.match(JSON.stringify(await t.description()), /one, by Ann/);
+    t.fetch({ refresh: true });
+    assert.match(t.text(), /one, by Ann/);
   });
 
   it('a tracker that gives a text back in its own spelling does not count as a person\'s change', async () => {
@@ -306,7 +352,7 @@ describe('Jira Cloud (REST v3, ADF)', () => {
     t.fetch();
     await fake.seed({ completesDocuments: true });
     for (const note of ['\n## Implementation Notes\n\n- one\n', '- two, in **`src/limit.ts`**, see <https://acme.example/b>\n', '- three, **keep `x` on**, **[the plan](https://acme.example/p)**, ~~`old`~~\n', '- four\n']) {
-      fs.appendFileSync(t.file, note);
+      fs.writeFileSync(t.file, `${t.text().split(NOTES_END)[0].trimEnd()}\n${note}`);
       assert.equal(t.publish(), 0, t.said.join('\n'));
     }
     await fake.seed({ completesDocuments: false });
@@ -354,6 +400,7 @@ describe('Jira Cloud (REST v3, ADF)', () => {
     assert.equal(t.text(), local);
     assert.match(fs.readFileSync(path.join(path.dirname(t.file), 'decisions.md'), 'utf8'), /Which\?/);
     await t.edit((f) => Object.assign(f, { updated: '2026-11-04T00:00:00Z' }).description.content.unshift(p('New.')));
+    fs.writeFileSync(t.file, `${local}\n## Mine\n\nA story of my own.\n`);
     assert.equal(t.fetch(), 'conflict');
     assert.match(t.said.at(-1), /changed on Jira and has unpublished local edits/);
   });
@@ -514,7 +561,7 @@ describe('Jira Data Center (REST v2, wiki markup, self-hosted base path)', () =>
     try {
       assert.equal(publishCommand(config, { key: 'SHOP-9' }), 0);
       const published = (await fake.state()).issues['SHOP-9'];
-      assert.equal(published.fields.description.trimEnd(), 'h2. Goal\n\n* one\n* two\n\nh2. Implementation Notes\n\n* one');
+      assert.equal(published.fields.description.trimEnd(), `h2. Goal\n\n* one\n* two\n\nh2. Implementation Notes\n\n* one\n\n${NOTES_END}`);
       // Wiki markup cannot be kept block by block, so what Markdown has no word for is not rewritten.
       const panel = `${published.fields.description}\n{panel:title=Mind}{color:red}Staff{color}{panel}`;
       await fake.seed({ issues: { 'SHOP-9': { ...published, fields: { ...published.fields, description: panel } } } });

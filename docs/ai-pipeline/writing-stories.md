@@ -33,7 +33,7 @@ The pipeline only knows what the story says: the implementer builds from it, the
 | Test scope | optional | `test-planner` | it says which layer tests what, and what is out of scope |
 | Related Stories | optional | implementer | context only; agents can't open other stories unless they were handed to the pipeline |
 | Open Questions | optional | implementer, `test-planner` | each question is answered, or clearly minor (see below) |
-| `## Implementation Notes` | never by hand | written by the implementer | read by the reviewers as the implementer's account; it never marks a story done (a story is skipped as already implemented only when its issue is closed or this checkout's run record delivered it) |
+| `## Implementation Notes` | never by hand (add to the story above them, or below the line that ends them) | written by the implementer | read by the reviewers as the implementer's account; it never marks a story done (a story is skipped as already implemented only when its issue is closed or this checkout's run record delivered it) |
 
 ## What makes a story go well
 

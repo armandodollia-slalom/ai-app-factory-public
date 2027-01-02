@@ -1169,7 +1169,10 @@ test('the story notes say what the fix changed; the fixer\'s plan cases are kept
   assert.match(once, /Changed by the PR check \(b79dc9c\).*this is current/);
   assert.match(once, /HasScope reads only the `scope` claim/);
   assert.equal(withNotesUpdate(once, fixes, ['b79dc9c']), once, 'replaced, not repeated');
-  const { ticketSha } = await import('../../pipeline/lib/stories.mjs');
+  const { NOTES_END, ticketSha } = await import('../../pipeline/lib/stories.mjs');
+  const theirs = `\n${NOTES_END}\n\nAnd CSV too.\n`;
+  assert.equal(withNotesUpdate(story + theirs, fixes, ['b79dc9c']), once + theirs, 'above the line that ends the notes');
+  assert.ok(withNotesUpdate(`${story}\n${NOTES_END} And CSV.\n`, fixes).endsWith(`\n${NOTES_END}\n\nAnd CSV.\n`), 'and above words typed on that line');
   assert.equal(ticketSha(once), ticketSha(story), 'notes do not make the plan stale');
   // The fixer's corrected bullet replaces the one its fix made untrue.
   const corrected = withNotesUpdate(story, { ...fixes, replacements: [{ field: 'Deviations', text: 'the policy checks only the `scope` claim.' }] }, ['b79dc9c']);
